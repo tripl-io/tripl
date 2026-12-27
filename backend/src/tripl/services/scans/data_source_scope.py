@@ -1,15 +1,9 @@
-"""Which data sources a project may point at — one rule, every door.
+"""Single ownership-based rule deciding which data sources a project may use.
 
-Every request that names or opens a data source for a metric or a fact table
-goes through :func:`load_project_data_source`; the collector re-applies the same
-predicate to stored ids.
-
-The rule is OWNERSHIP, not "a ``ScanConfig`` binds it to this project": a ``sql``
-metric needs no scan at all, creating a scan config is org-admin-only so an owner
-could not bless a metrics-only warehouse, and the check re-runs on every
-definition update, so a binding rule would 404 a colour-only PATCH that resends
-the stored data source. What ownership lets through is written down in
-:func:`data_source_out_of_project_scope`.
+Request doors call :func:`load_project_data_source`; sync collectors re-apply
+:func:`data_source_out_of_project_scope` to stored ids. Access is decided by
+ownership rather than ``ScanConfig`` binding because ``sql`` metrics need no
+scan, creating scans is org-admin-only, and updates re-check the stored source.
 """
 
 import uuid
@@ -23,20 +17,9 @@ from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 
-# The one sentence every door refuses with, at one status (404). It names the
-# real cause instead of claiming the row is missing: the older "Data source not
-# found" was justified as anti-enumeration, but ``GET /api/v1/data-sources``
-# hands every authenticated user the whole workspace inventory (id, name,
-# db_type, project_id; only the connection fields are redacted) and
-# ``GET /api/v1/data-sources/{id}`` separates 200 from 404 for any UUID — so the
-# only person the vague message fenced was the legitimate editor, sent hunting
-# for a row that exists.
-#
-# The wording stays UNIFORM across "no such row" and "out of scope", which is the
-# half that does buy something: a project-scoped API key is refused on those
-# slug-less data-source routes (``api.deps``), so for that caller distinct
-# messages here would be the one way to tell a non-existent id from another
-# project's source.
+# Uniform 404 wording across "missing" and "out of scope": project-scoped API
+# keys cannot access slug-less ``/data-sources`` routes, so distinct messages
+# here would let them enumerate another project's data source ids.
 DATA_SOURCE_NOT_AVAILABLE = "Data source is not available in this project."
 
 
@@ -47,39 +30,13 @@ def data_source_out_of_project_scope(
     project_organization_id: uuid.UUID,
     scanning_project_ids: Collection[uuid.UUID],
 ) -> bool:
-    """Whether ``data_source`` is identifiably ANOTHER project's warehouse.
+    """Return True when ``data_source`` belongs to another organization or project.
 
-    A pure function of three facts, so that the sync collector can apply the
-    identical verdict to an ALREADY-STORED ``data_source_id`` without importing
-    the async request path. One rule, every caller: a predicate
-    that drifts between save, preview and collect is the shape of the defect
-    this came from.
-
-    A data source is refused when it is:
-
-    * in a different organization from the project — whatever its
-      ``project_id`` says, another organization's warehouse is never shared;
-    * owned by a different project — ``project_id`` set to someone else, the
-      demo case, where that column exists precisely to scope a synthetic
-      warehouse to one workspace;
-    * workspace-global (``project_id`` NULL) but scanned by some other project
-      and not by this one — an owner pointed it at that project, and an editor
-      here should not borrow its credential.
-
-    ``scanning_project_ids`` is every project with a ``ScanConfig`` bound to this
-    source. It is consulted only for a workspace-global source, where it is the
-    sole evidence of a claim; for an owned source the column decides, and the
-    caller may pass an empty set rather than query (see
-    :func:`scanning_project_ids_for`).
-
-    WHAT THIS DELIBERATELY ALLOWS, and did not before on the fact-table doors: a
-    workspace-global source that NO project scans is reachable from every
-    project. That is what the NULL means — shared — and it is the configuration
-    an owner creates for a warehouse that is queried but never scanned. So is a
-    source owned by this project with no ``ScanConfig`` yet. In the other
-    direction the rule is stricter than the binding rule it replaced: a source
-    OWNED by project Z stays refused here even if this project happens to scan
-    it, where "has a ScanConfig in this project" would have let it through.
+    Pure predicate shared by request doors and sync collectors. Refuses sources
+    in another organization, owned by another project, or workspace-global
+    (``project_id IS NULL``) and scanned only by other projects. Allows
+    unscanned workspace-global sources and sources owned by ``project_id`` even
+    without a ``ScanConfig``.
     """
     if data_source.organization_id != project_organization_id:
         return True
@@ -139,12 +96,10 @@ async def load_project_data_source(
 def usable_by_project_clause(
     project_id: uuid.UUID, organization_id: uuid.UUID
 ) -> ColumnElement[bool]:
-    """SQL: the ``DataSource`` row is NOT out of ``project_id``'s scope.
+    """SQL equivalent of :func:`data_source_out_of_project_scope` (negated).
 
-    :func:`data_source_out_of_project_scope` as a filter, for lists that pick
-    among many sources at once (the docs catalog's ``[[data-source:NAME]]``
-    links and link suggestions): the project's organization, and either owned
-    by this project, or workspace-global and scanned by this project or by no
+    Matches sources in ``organization_id`` that are owned by ``project_id``, or
+    have ``project_id IS NULL`` and are scanned by ``project_id`` or by no
     project at all.
     """
     scanned_here = exists().where(

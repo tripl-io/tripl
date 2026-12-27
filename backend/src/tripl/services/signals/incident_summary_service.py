@@ -1,14 +1,9 @@
-"""Incident summary (F14, #267): read, generate and cache one incident's summary.
+"""Read, generate, and cache incident summaries.
 
-``get_summary`` never calls the LLM: it reports whether the cached body is
-``ready`` for the current facts, ``stale`` (facts changed since) or ``missing``.
-``ensure_summary`` generates when needed, off the event loop, and stores the
-result; a failed generation never overwrites a previous good body.
-
-The model and provider come from the AI settings (``app_settings_service``);
-nothing here names one. Demo projects are treated as AI-off, as the rule-level
-AI explanation is (``_reject_demo_ai_explanation``): a zero-egress demo must not
-send its data to an external model.
+``get_summary`` never calls the LLM and reports ``ready``, ``stale``, or
+``missing``. ``ensure_summary`` generates off the event loop when needed and
+never overwrites a prior summary on failure. Demo projects are treated as
+AI-off so zero-egress demos never send data to an external model.
 """
 
 from __future__ import annotations
@@ -128,11 +123,10 @@ async def _load_row(
 
 
 def _stored_fact(item: dict[str, Any], org_slug: str | None) -> IncidentSummaryFact:
-    """A stored fact, its href org-qualified when it predates F20 PR8.
+    """Deserialize a stored fact, qualifying org-less ``/p/{slug}/...`` hrefs on read.
 
-    Rows written before org-qualified links hold ``/p/{slug}/...`` hrefs. They
-    are completed on read instead of rewritten: the organization slug is
-    immutable, and the hash never covers hrefs.
+    Organization slugs are immutable and ``facts_hash`` omits hrefs, so older
+    stored rows are qualified in memory without rewriting them.
     """
     fact = IncidentSummaryFact.model_validate(item)
     if org_slug is None or fact.href is None:

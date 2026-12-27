@@ -1,22 +1,13 @@
-"""What a warehouse driver's failure says, read without repeating it.
+"""Classify warehouse driver exceptions without exposing raw driver text.
 
-Driver exceptions name the host, the port and often the user, which only the
-organization's owners and admins may see, so no user-facing message quotes a
-failure tripl did not write. These readers name its kind instead, for the
-caller to word:
+Driver errors name host, port, and username, which non-admins must not see.
+:func:`probe_failure_kind` matches broad auth and network phrases during
+connection probes where no user SQL ran. :func:`statement_failure_kind` matches
+only non-SQL errors (including connect-on-first-query drivers like Trino and
+BigQuery) and returns ``None`` so the engine's own SQL diagnostic can be shown.
 
-* :func:`probe_failure_kind` reads a failure to connect, or of a connection
-  probe. No statement of the user's ran, so a bare mention of a password or a
-  permission can only be about the sign-in.
-* :func:`statement_failure_kind` reads a failure while a user's statement ran.
-  There the engine's own diagnosis ("permission denied for table orders",
-  "Unrecognized name: author_id") is what the user needs to see, so only text
-  no SQL diagnostic contains is matched, and ``None`` means "the engine's
-  verdict: show it". Some drivers (Trino's, BigQuery's) connect on the first
-  query, which is why the connect-shaped strings are read here too.
-
-``worker.tasks._errors`` keeps lists of its own: they also decide which failed
-alert deliveries are retried, a different question.
+Do not share the hint lists with ``worker.tasks._errors``: its lists also decide which
+failed alert deliveries are retried.
 """
 
 from __future__ import annotations

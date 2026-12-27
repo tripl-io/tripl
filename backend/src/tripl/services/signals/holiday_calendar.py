@@ -1,16 +1,10 @@
-"""A project's holiday calendar: public holidays as planned events (F18, #271).
+"""Sync a project's public holidays into UTC-day ``PlannedEvent`` rows.
 
-A project names a country (``ProjectAnomalySettings.holiday_country``) and its
-public holidays become project-wide planned events that expect a move either
-way: a holiday's dip or surge is drawn but not alerted on. The holidays come
-from the ``holidays`` package. Each one is a UTC calendar day — the warehouse's
-buckets are UTC, and a project carries no time zone of its own.
-
-:func:`sync_project_holidays` keeps the ``source = 'holiday'`` rows in step
-with the country for last year, this year and next year, then retags the
-project's anomalies. It runs when the country changes and nightly, so the
-calendar rolls into a new year by itself. It is idempotent: a run that finds
-the rows already right writes nothing.
+When ``ProjectAnomalySettings.holiday_country`` is set, public holidays from the
+``holidays`` package become project-wide ``source = 'holiday'`` planned events
+spanning UTC calendar days (matching UTC warehouse buckets), so holiday dips and
+surges are drawn but not alerted on. :func:`sync_project_holidays` keeps last,
+current, and next year in sync idempotently and retags anomalies on change.
 """
 
 from __future__ import annotations
@@ -39,13 +33,11 @@ def is_supported_country(code: str) -> bool:
 
 
 def holidays_for(country: str, years: range) -> dict[date, str]:
-    """``{day: name}`` for the country's public holidays in ``years``.
+    """Return ``{day: name}`` for ``country``'s public holidays in ``years``.
 
-    Named in English wherever the package has an English calendar for the
-    country: left to itself it picks the country's own language (or the
-    process locale's), so the same project read "Tag der Deutschen Einheit" on
-    one host and "German Unity Day" on another. The package already joins two
-    holidays falling on one day into one name, so a day is one planned event.
+    Forces ``language="en_US"`` so holiday names do not depend on host locale.
+    The ``holidays`` package combines multiple holidays on one date into a
+    single entry.
     """
     calendar = holidays.country_holidays(country, years=list(years), language="en_US")
     return dict(sorted(calendar.items()))

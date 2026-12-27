@@ -81,18 +81,11 @@ def _reject_incoherent_timings(
     patch: Mapping[str, Any],
     settings: _SettingsLike,
 ) -> None:
-    """Refuse a patch that would leave the two timing dials cancelling out.
+    """Refuse a patch whose merged settling allowance and signal window conflict.
 
-    Checked on the MERGED settings rather than on the request body, because the
-    same collision arrives from both directions and a partial patch shows only
-    one of them: raising the allowance under a stored window, or lowering the
-    window under a stored allowance.
-
-    Only patches that TOUCH one of the pair are checked. A row written before
-    this guard existed can still hold the illegal combination, and a retroactive
-    check would lock every other detection setting on that project behind fixing
-    it — the guard exists to stop the pair being written, not to hold the form
-    hostage.
+    Checks the merged settings because a partial patch may change only one of
+    the pair. Runs only when the patch touches one of ``_PAIRED_TIMING_FIELDS``
+    so unrelated edits are not blocked by a pre-existing invalid pair.
     """
     if not any(patch.get(field) is not None for field in _PAIRED_TIMING_FIELDS):
         return

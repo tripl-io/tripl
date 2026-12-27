@@ -1,15 +1,10 @@
-"""Opaque keyset cursors for the alert inbox, the delivery lists and the notification bell.
+"""Opaque base64 cursors for the inbox, delivery, notification, verdict and dry-run lists.
 
-Offset paging over a list that refetches every minute can SKIP a row: when an
-incident on page 1 sorts down past the page seam between the first request and
-"Load more", every later row shifts up by one and the first row of page 2 is
-never served. A cursor names the last row the reader holds instead of a
-position, so the next page starts strictly after it whatever moved above.
-
-The cursor is opaque on purpose — base64 of a tagged, pipe-joined key — so a
-client cannot come to depend on its shape, and the tag stops a cursor of one
-list from being replayed against another. Anything that does not decode is a
-422, never a silent first page.
+Every cursor except the dry-run one is a keyset cursor: it names the last row
+served, so a live list that shifts between pages does not skip rows. The dry-run
+cursor is an offset, which is safe only because a finished run's list is fixed.
+Each cursor carries its list's tag, so it cannot be replayed against another
+list. A malformed or mistagged cursor is a 422, never a silent first page.
 """
 
 from __future__ import annotations

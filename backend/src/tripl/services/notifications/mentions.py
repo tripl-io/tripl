@@ -1,8 +1,8 @@
-"""@mentions in comment bodies (#259).
+"""Parse and render ``@mentions`` in comment bodies.
 
 The composer inserts ``@[Display Name](user-uuid)``; that token is the only
-thing parsed. Plain ``@name`` text is never resolved to a user: a name is not
-an identity, and guessing would notify the wrong person.
+form parsed. Plain ``@name`` text is never resolved to a user because display
+names are not unique identities.
 """
 
 from __future__ import annotations

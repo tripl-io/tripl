@@ -78,29 +78,12 @@ logger = logging.getLogger(__name__)
 INBOX_LOOKBACK_DAYS = 30
 INBOX_MAX_SOURCE_ITEMS = 2000
 
-#: How many still-silenced incidents the list holds PAST the window, per status
-#:.
-#:
-#: The window above is a window on DELIVERIES, and silencing an incident is
-#: precisely the act of stopping its deliveries. A suppressed group's newest
-#: delivery therefore freezes at the moment it was suppressed and, 30 days later,
-#: the group contributes no rows, gets no entry in ``groups``, and drops out of
-#: the list — while ``_suppressed_correlation_group_ids``
-#: (worker/tasks/metrics/dispatch.py) goes on enforcing the suppression with no
-#: time bound at all. For an INDEFINITE mute that is terminal: nothing releases
-#: it, and the only Unmute control lives on the card that disappeared.
-#:
-#: PER STATUS, not one shared budget, and that is why this is a rule and not just
-#: a number. The orphan population is dominated by ``resolved`` and
-#: ``acknowledged`` groups whose scope stopped existing — those never fire
-#: again, so ``_release_incident_decisions`` never sees them and they accumulate
-#: without bound. One shared budget would let them starve every muted one, and
-#: ``?status=muted`` would answer "nothing" with an indefinite mute still in
-#: force: the filed bug surviving its own fix.
-#:
-#: 50 because this is a safety net under decisions a human took by hand, not a
-#: second inbox. Measured on production 2026-08-15: 12 correlation states, 5 of
-#: them indefinitely muted, against 271 delivery items inside the window.
+#: Maximum silenced incidents kept in the list past ``INBOX_LOOKBACK_DAYS``, per status.
+#: A silenced group gets no new deliveries, so it would leave the window while
+#: ``dispatch._suppressed_correlation_group_ids`` still suppresses it. An
+#: indefinite mute would then have no card to unmute it from. The budget is per
+#: status because ``resolved`` and ``acknowledged`` groups accumulate and would
+#: crowd out ``muted`` ones.
 INBOX_MAX_SILENCED_RESCUES = 50
 
 #: How many scope names one inbox card carries. The card names the first and
@@ -118,18 +101,11 @@ _NEVER_ACTED = datetime.min.replace(tzinfo=UTC)
 # that carried it and the three names the card renders.
 InboxGroupRow = tuple[AlertDeliveryItem, AlertDelivery, AlertDestination, AlertRule, ScanConfig]
 
-# COLUMNS ONLY, and that is load-bearing rather than incidental.
-# ``_build_inbox_group_response`` reads ``row[1].id``/``.created_at``,
-# ``row[2].name``, ``row[3].id``/``.name`` and ``row[4].name`` beside the item's
-# own columns, and nothing in this module dereferences a RELATIONSHIP off any of
-# the five. The select carries no loader options, so a collection one of those
-# models declares ``lazy="selectin"`` joins every execution of it — the windowed
-# read and the unwindowed one, each once per request.
-# ``ScanConfig.scan_jobs`` was such a collection, and being unbounded it charged
-# every inbox request the entire scan history of every config on the page
-# (the reasoning now lives on the relationship in
-# models/scan_config.py). Want more than a column? Add it to the select, or take
-# a second query; do not reach through one of these entities.
+# Callers may read only column attributes of these five entities. The three
+# ``noload`` collections read as empty without an error, and any other
+# relationship is not loaded. For more data, add a column here or run a second
+# query. A new ``lazy="selectin"`` collection on any of them needs a ``noload``
+# here, or every inbox request loads that whole collection.
 _INBOX_GROUP_SELECT = (
     select(AlertDeliveryItem, AlertDelivery, AlertDestination, AlertRule, ScanConfig)
     .options(
@@ -143,16 +119,10 @@ _INBOX_GROUP_SELECT = (
     .join(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
 )
 
-# Which INBOX_MAX_SOURCE_ITEMS rows the cap admits, decided the same way
-# everywhere it is applied. ``created_at`` alone is not a total order — a scan
-# writes several deliveries in the same instant — so at the cap boundary two
-# queries could admit DIFFERENT rows and the sidebar badge would disagree with
-# the page it badges. ``alerting_health`` already tie-breaks this way.
-#
-# The item id is the last term because the cap counts ITEM rows, not deliveries:
-# one delivery fans out into many items that share its whole delivery-level key,
-# so ordering only by delivery leaves the cut INSIDE a delivery undetermined and
-# reopens the same disagreement one level down.
+# Total order at the ``INBOX_MAX_SOURCE_ITEMS`` cap, shared by the inbox list
+# and ``count_open_incidents``. ``AlertDelivery.id`` breaks same-timestamp
+# ties across deliveries, and ``AlertDeliveryItem.id`` makes the cut
+# deterministic inside multi-item deliveries.
 _INBOX_SOURCE_ORDER = (
     AlertDelivery.created_at.desc(),
     AlertDelivery.id.desc(),
@@ -223,13 +193,8 @@ async def list_deliveries(
         filters.append(AlertDelivery.rule_id == rule_id)
     if scan_config_id is not None:
         filters.append(AlertDelivery.scan_config_id == scan_config_id)
-    # The alerting page shows deliveries UNDER the incident they belong to, so it
-    # asks for one incident's deliveries at a time.
-    #
-    # The incident is a property of the ITEM, not of the delivery: one message can
-    # carry rows from several incidents, so this matches a delivery that has at
-    # least one item in the group rather than comparing a column that does not
-    # exist on AlertDelivery.
+    # Correlation group lives on ``AlertDeliveryItem`` (one delivery can carry
+    # items from several incidents), so match deliveries with any item in the group.
     if correlation_group_id is not None:
         filters.append(
             AlertDelivery.id.in_(
@@ -277,13 +242,8 @@ async def list_deliveries(
             .join(AlertRule, AlertRule.id == AlertDelivery.rule_id)
             .join(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
             .where(*page_filters)
-            # `id` is the tie-break, and it is load-bearing rather than tidy:
-            # `created_at` is NOT unique. A collection and a scheduled digest
-            # each mint one delivery per rule in a single commit, so a page
-            # boundary can fall inside a tied group — where OFFSET/LIMIT over an
-            # unstable sort silently repeats one row on page 2 and drops
-            # another. Any deterministic second key fixes it; `id` is the one
-            # already carried by every row.
+            # ``id`` breaks ``created_at`` ties from same-commit collections
+            # and digests so page boundaries never repeat or skip a row.
             .order_by(AlertDelivery.created_at.desc(), AlertDelivery.id.desc())
             .offset(offset)
             # One row past the page answers "is there more?" without a second
@@ -382,13 +342,11 @@ async def retry_delivery(
     slug: str,
     delivery_id: uuid.UUID,
 ) -> AlertDeliveryDetailResponse:
-    """Re-dispatch a failed alert delivery.
+    """Reset a failed delivery to ``pending`` and re-enqueue ``send_alert_delivery``.
 
-    Resets the row to ``pending`` (clearing the prior error and the automatic
-    attempt counter) and re-enqueues the existing ``send_alert_delivery`` task —
-    the same dispatch path used when the delivery was first created. Only failed
-    deliveries can be retried; a still-``pending`` row is already queued (the
-    reaper backstops it) and a ``sent`` row must not be re-sent.
+    Returns 409 unless status is ``failed`` and the destination is enabled.
+    Clears ``error_message``, ``sent_at``, ``dispatch_attempts``, and
+    ``claimed_at`` so the send task gets a fresh retry budget.
     """
     project = await _get_project(session, slug)
     delivery = await session.scalar(
@@ -439,34 +397,11 @@ def _silenced_orphan_group_ids(
     windowed_group_ids: set[uuid.UUID],
     now: datetime,
 ) -> list[uuid.UUID]:
-    """Incidents still under a human decision that the window can no longer see.
+    """Select silenced incidents outside ``windowed_group_ids``. Runs no queries.
 
-    An orphan is a correlation state whose group produced no delivery inside
-    ``INBOX_LOOKBACK_DAYS`` — so ``list_alert_inbox`` built no card for it — and
-    whose EFFECTIVE status is not ``open``. Both halves matter:
-
-    * Not in ``windowed_group_ids``, because a group the window already covers
-      must keep the windowed reading. Rescuing it too would widen every aggregate
-      on a card that is on screen, which is the drift ``_build_inbox_groups``
-      documents.
-    * ``_effective_inbox_status``, not ``state.status``, because a LAPSED mute is
-      open again — and an open incident that stopped delivering is exactly the
-      resolved-by-time case the window is FOR. Rescuing those would turn the
-      inbox into an unbounded archive of everything that ever fired.
-
-    Ranked by ``acted_at`` newest-first and truncated per status to
-    {@link INBOX_MAX_SILENCED_RESCUES}; see that constant for why the budget is
-    per status rather than shared. There is no status parameter: the per-status
-    budget already makes each status's slice of this selection exactly what a
-    status-filtered request would pick, so ``list_alert_inbox`` rescues every
-    status and filters afterwards. ``correlation_group_id`` is the last sort term
-    for the reason ``_INBOX_SOURCE_ORDER`` has one: several incidents acted on in
-    a single bulk click share an ``acted_at`` to the microsecond (that is what
-    the bulk-acknowledge batch DOES), so without it the cap could admit a different set
-    on each request and a card would flicker in and out of the list.
-
-    Pure, and takes the states rather than a session, so the selection rule can
-    be tested without a database behind it.
+    A lapsed mute reads as ``open`` and is left out. Keeps the most recently acted-on
+    :data:`INBOX_MAX_SILENCED_RESCUES` per status. The group id breaks the ties a bulk
+    action leaves in ``acted_at``, so the cap picks the same set on each request.
     """
     by_status: dict[str, list[AlertCorrelationState]] = {}
     for state in states:
@@ -500,12 +435,10 @@ async def _load_unwindowed_group_rows(
     project_id: uuid.UUID,
     correlation_group_ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, list[InboxGroupRow]]:
-    """The delivery rows behind these incidents, read WITHOUT the window.
+    """Load delivery rows for ``correlation_group_ids`` without the lookback window.
 
-    One query for the whole set, capped PER GROUP with a window function rather
-    than by a plain ``LIMIT``: a single limit over the whole id set lets one
-    long-lived incident spend the entire budget and return nothing at all for
-    the others.
+    Runs one query capped at ``INBOX_MAX_SOURCE_ITEMS`` per group via
+    ``row_number()`` so one large incident cannot starve the others.
     """
     if not correlation_group_ids:
         return {}
@@ -561,12 +494,8 @@ async def _load_acting_user_names(
     if not user_ids:
         return {}
     rows = (await session.execute(select(User.id, User.name).where(User.id.in_(user_ids)))).all()
-    # ``name`` is nullable on User, and an unnamed operator gets NO name here
-    # rather than an email fallback. The inbox is readable by every project
-    # member, and this endpoint previously exposed only an opaque acted_by UUID,
-    # so falling back to the address would have published colleagues' emails on
-    # every incident card they touched. The card renders "handled" without a
-    # name.
+    # ``name`` is nullable on User; omit unnamed users rather than falling back
+    # to email because every project member can read the inbox.
     return {user_id: name for user_id, name in rows if name is not None}
 
 
@@ -584,13 +513,10 @@ def _acted_by_name(state: AlertCorrelationState | None, names: dict[uuid.UUID, s
 
 
 def _loudness_order(item: AlertDeliveryItem) -> tuple[bool, float]:
-    """Sort key that puts an incident's loudest item FIRST under an ascending sort.
+    """Ascending sort key placing the loudest item first.
 
-    A measured deviation is ``abs(percent_delta)``. A firing with no baseline has
-    nothing to measure against, so it ranks ahead of every measured one — the
-    stance ``max_abs_percent_delta`` takes by leaving it out rather than reading
-    its placeholder 0.0 as the smallest move — and such firings rank among
-    themselves by the absolute move.
+    No-baseline items (``not has_baseline``) rank ahead of baselined ones by
+    ``-abs(absolute_delta)``; baselined items rank by ``-abs(percent_delta)``.
     """
     if has_baseline(item.expected_count):
         return (True, -abs(item.percent_delta))
@@ -598,18 +524,11 @@ def _loudness_order(item: AlertDeliveryItem) -> tuple[bool, float]:
 
 
 def _headline_item(rows: list[InboxGroupRow]) -> AlertDeliveryItem:
-    """The one item an inbox card is about: the newest firing, loudest first.
+    """Select the single item supplying an inbox card's title, link, and counts.
 
-    The card's name, its scope link, its badge and its counts all describe this
-    item, so they have to come from one item. A bare ``max`` by bucket took
-    whichever row of a multi-scope bucket the query returned first, while the
-    name came from an alphabetical list: a card could be titled with one scope
-    and link to, and measure, another. Name and ref close the remaining tie, so
-    two requests pick the same item.
-
-    "Newest" by the bucket each line was last seen at (``item_last_bucket``): a
-    digest line's ``bucket`` is its peak, and ranking by it put a 14:00-16:00
-    incident peaking at 15:00 behind a 15:30 one-bucket firing.
+    Picks newest by :func:`item_last_bucket` (span end on digest lines, not
+    peak), breaking ties by :func:`_loudness_order`, ``scope_name``, and
+    ``scope_ref`` so card title and metrics always come from the same item.
     """
     newest = max(item_last_bucket(row[0]) for row in rows)
     return min(
@@ -619,13 +538,10 @@ def _headline_item(rows: list[InboxGroupRow]) -> AlertDeliveryItem:
 
 
 def _ordered_scope_names(rows: list[InboxGroupRow], headline: AlertDeliveryItem) -> list[str]:
-    """The incident's distinct scope names: the headline item's first, the rest
-    loudest first, the name breaking ties.
+    """Order distinct scope names with ``headline.scope_name`` first, then loudest.
 
-    The card titles itself with the first entry and the list is cut at
-    ``INBOX_SCOPE_NAME_LIMIT``, so this order decides both what the card is
-    called and which names survive the cut. Alphabetical order titled a card
-    after whichever scope sorted first, however small its move.
+    Determines the card title and which names survive ``INBOX_SCOPE_NAME_LIMIT``;
+    alphabetical order breaks remaining ties.
     """
     loudest: dict[str, tuple[bool, float]] = {}
     for row in rows:
@@ -669,15 +585,9 @@ def _build_inbox_group_response(
         # Only an open incident has a reopen to explain.
         reopened_at = None
         reopen_reason = None
-    # Deviations that were MEASURED. A row with no baseline stores 0.0 as a
-    # placeholder, and folding it in made a zero-baseline group — the loudest
-    # class there is — sort as the smallest deviation in the inbox.
-    #
-    # ``has_baseline``, not ``> 0``: a signed catalog metric has a real baseline
-    # below zero and a real measured percent beside it. Asking
-    # ``> 0`` here dropped exactly those rows, so ``max_abs_percent_delta`` came
-    # back null on a group whose ``percent_delta`` field — built from the SAME
-    # item, in the SAME response object below — reported its 200.0%.
+    # Uses ``has_baseline`` (not ``> 0``) so zero-baseline 0.0 placeholders are
+    # excluded while negative-baseline catalog metrics still populate
+    # ``max_abs_percent_delta``.
     baselined_deltas = [
         abs(row[0].percent_delta) for row in rows if has_baseline(row[0].expected_count)
     ]
@@ -686,10 +596,8 @@ def _build_inbox_group_response(
         status=status,
         # Effective flag, so this payload reads like AlertRuleResponse's.
         muted=status == "muted",
-        # Only while the mute is IN FORCE. A lapsed mute reports `open` above but
-        # kept emitting the raw column, so the card rendered an "open" badge next
-        # to "muted until <a past date>" — two contradictory claims about the
-        # same row.
+        # Only while the mute is in force. A lapsed mute reads as ``open``, and the
+        # raw column would put a past "muted until" date beside that badge.
         muted_until=state.muted_until if state is not None and status == "muted" else None,
         note=state.note if state else None,
         false_positive_count=state.false_positive_count if state else 0,
@@ -736,11 +644,11 @@ async def _with_owners(
     page: list[AlertInboxGroupResponse],
     rows_by_group: dict[uuid.UUID, list[InboxGroupRow]],
 ) -> list[AlertInboxGroupResponse]:
-    """The page's cards with their owners filled in (F07, #260).
+    """Attach resolved owners to the served page of inbox cards in one bulk lookup.
 
-    Resolved off each card's NEWEST item — the one its ``scope_type`` /
-    ``scope_ref`` already describe — and for the served page only, in one bulk
-    resolution, so paging through the inbox costs at most four extra queries.
+    Owners come from each group's item with the newest peak ``bucket``. That can
+    be a different item from :func:`_headline_item`, which supplies the card's
+    title and scope.
     """
     if not page:
         return page
@@ -777,28 +685,11 @@ async def _render_inbox_groups(
 
 
 def _inbox_sort_key(group: AlertInboxGroupResponse) -> tuple[bool, datetime, str]:
-    """Order the inbox: OPEN work first, then by activity, then deterministically.
+    """Descending sort key: effective ``open`` first, then activity, then group id.
 
-    Effective openness is the PRIMARY term, so an incident nobody has handled can
-    never be pushed off page one by one somebody already dealt with. Activity
-    alone could not carry that: ``acted_at`` is stamped by acknowledge, resolve,
-    mute, reopen and false_positive alike, so ranking on "newest of last-spoke
-    and last-acted-on" put the last 20 incidents a human TRIAGED at ranks 1-20
-    and buried every untouched one — a worse failure than the sinking it was
-    meant to fix. It did not fix that either: at mute time ``acted_at`` is within
-    minutes of the last delivery, so the muted group's key is frozen just the
-    same and still crosses rank 20 in ~1.25 days of a 7-day mute. The change
-    bought minutes.
-
-    Reaching a handled or muted incident is therefore the job of the ``status``
-    filter and paging — the frontend half of that work — and NOT of
-    displacing open work. ``status`` here is the EFFECTIVE one, so a lapsed mute
-    is open again and returns to the top run on its own.
-
-    Within a run, newest activity leads, tie-broken on the correlation group id
-    so equal activity never reorders between two requests and paginates a group
-    into both pages or neither. Sorted with ``reverse=True``, hence ``True``
-    (open) sorting ahead of ``False``.
+    Keeping effective openness primary stops handled or muted incidents from
+    pushing untouched open work off page 1 and restores lapsed mutes to the top.
+    Tie-breaking on ``correlation_group_id`` keeps keyset pagination stable.
     """
     activity = group.latest_delivery_at
     if group.acted_at is not None:
@@ -808,14 +699,11 @@ def _inbox_sort_key(group: AlertInboxGroupResponse) -> tuple[bool, datetime, str
 
 @dataclass(frozen=True)
 class InboxSourceRows:
-    """What the inbox can see, and whether that is what it promised to see.
+    """Windowed inbox source rows plus ``truncated_at`` when the item cap hit.
 
-    ``truncated_at`` is ``None`` when the whole ``INBOX_LOOKBACK_DAYS`` window
-    fitted under ``INBOX_MAX_SOURCE_ITEMS`` — the only case any deployment has
-    ever been in. Otherwise it is the instant the VISIBLE window really starts:
-    the ``created_at`` of the oldest delivery the cap admitted. One nullable
-    field rather than a bool beside a datetime, so "truncated" and "starts here"
-    cannot be reported inconsistently by a future caller.
+    ``truncated_at`` is ``None`` if all rows within ``INBOX_LOOKBACK_DAYS`` fit
+    under ``INBOX_MAX_SOURCE_ITEMS``, else the oldest admitted delivery's
+    ``created_at``.
     """
 
     rows: list[InboxGroupRow]
@@ -828,27 +716,11 @@ async def _load_inbox_source_rows(
     project_id: uuid.UUID,
     cutoff: datetime,
 ) -> InboxSourceRows:
-    """The rows the inbox list is built from: windowed, ordered and capped.
+    """Load windowed, deterministically capped source rows for the inbox.
 
-    The ONE definition of "what the inbox can see", so the list, the action's
-    rebuild of a single card and the sidebar's open-incident count cannot
-    disagree about it.
-
-    Selects ONE MORE row than the cap admits, the same probe
-    ``analyzers/cardinality`` uses on a warehouse row limit, because the cap and
-    the window are two different bounds and only the query knows which one bit.
-    The page says "last 30 days"; the code says min(30 days, newest 2000 item
-    rows), and until this probe existed a caller could not tell "exactly 2000
-    rows in the window" from "the window was cut short" — so a shortened list
-    was indistinguishable from a quiet project and nothing on the page said
-    otherwise.
-
-    The instant reported is the oldest ADMITTED row's, not the first REJECTED
-    one's: an incident is only fully readable if every one of its rows got in,
-    and the extra row proves nothing about how many more share its timestamp.
-    Reporting the boundary this way makes the claim "the list starts here" true
-    at the cost of being one row conservative, which is the direction that
-    cannot mislead.
+    Single source shared by the inbox list and post-action card rebuilds.
+    Fetches ``INBOX_MAX_SOURCE_ITEMS + 1`` rows to detect cap truncation and
+    reports the oldest admitted row's ``created_at`` as ``truncated_at``.
     """
     fetched = list(
         (
@@ -879,27 +751,11 @@ async def count_open_incidents(
     session: AsyncSession,
     project_ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, int]:
-    """Open Alerting Inbox incidents per project, counted the inbox's own way.
+    """Count open inbox incidents per project in two queries for the sidebar badge.
 
-    The sidebar badge next to "Alerting" showed the destination count, so it read
-    "Alerting 1" beside a page listing 52 open incidents. A badge
-    is only worth anything if it agrees with the page it labels, so this lives
-    HERE, next to ``list_alert_inbox``, and reuses its rules rather than
-    restating them in the caller: the same ``INBOX_LOOKBACK_DAYS`` window on the
-    DELIVERY's ``created_at``, the same ``INBOX_MAX_SOURCE_ITEMS`` bound with the
-    same tie-break, the same "an item with a correlation_group_id is an incident"
-    grouping, and the same ``_effective_inbox_status`` — under which a LAPSED
-    mute is open again. The caller therefore needs none of the private helpers,
-    the two constants, or the three models: a second copy of these rules is how a
-    badge and its page drift apart in the first place.
-
-    The inbox's joins to destination, rule and scan config are NOT replayed,
-    because they cannot drop a row: those three columns on AlertDelivery are all
-    NOT NULL with ondelete=CASCADE, so every delivery row has all three parents
-    and the INNER JOINs are pure fan-out this count would then have to undo.
-
-    Two queries for the WHOLE page of projects, no matter how many: this rides on
-    the summary endpoint that every page loads.
+    Mirrors :func:`list_alert_inbox` (``INBOX_LOOKBACK_DAYS``, per-project
+    ``INBOX_MAX_SOURCE_ITEMS``, ``_INBOX_SOURCE_ORDER``, and
+    :func:`_effective_inbox_status`). Omits parent joins (all FKs are NOT NULL).
     """
     if not project_ids:
         return {}
@@ -965,32 +821,11 @@ async def count_open_incidents(
 
 @dataclass(frozen=True)
 class InboxFilters:
-    """What the reader asked the inbox to narrow to, besides ``status``.
+    """Non-status filters applied after grouping into ``AlertInboxGroupResponse``.
 
-    Applied to BUILT group responses rather than to the delivery rows, for the
-    same reason ``status`` is: every member here is a property of the incident,
-    and an incident does not exist until its rows are grouped. It costs the
-    build of a few cards that are then dropped, and buys one filtering site
-    whose result the page's own ``total`` counts.
-
-    Two members deliberately read a DERIVED value rather than the widest one
-    available:
-
-    * ``direction`` matches the group's ``direction``, which is the NEWEST
-      item's — the one the card shows. An incident that dropped five times and
-      spiked last is a spike on screen, so ``?direction=drop`` hiding it is the
-      answer that matches what the operator is looking at.
-    * ``last_fired_from`` / ``last_fired_to`` bound ``latest_delivery_at``, not
-      ``first_delivery_at``. "Everything I have not seen since Friday" is the
-      triage question; when an incident STARTED is a different one, and the card
-      shows both.
-
-    ``scope`` is the exception and must NOT read the response: ``scope_names``
-    is truncated to eight entries by ``_build_inbox_group_response``, so a
-    search over it would silently fail to find the ninth scope of a wide
-    incident. It is matched against the incident's ROWS instead — and only when
-    a search is actually being run, because building that text is the one part
-    of this that costs anything per group.
+    ``direction`` and ``last_fired_*`` match the card's newest item and
+    ``latest_delivery_at``. ``scope`` searches raw ``rows`` lazily instead of
+    ``group.scope_names`` so ``INBOX_SCOPE_NAME_LIMIT`` never hides a match.
     """
 
     last_fired_from: datetime | None = None
@@ -1007,13 +842,7 @@ class InboxFilters:
 
     @property
     def is_active(self) -> bool:
-        """Whether anything here narrows the list at all.
-
-        The router hands the service an ``InboxFilters`` on every request,
-        including the overwhelmingly common one that filters by nothing, so the
-        caller checks this before entering the loop rather than walking every
-        group to decide each one survives (Copilot, PR #162).
-        """
+        """Return whether any filter field is set so unfiltered requests skip the loop."""
         return (
             self.last_fired_from is not None
             or self.last_fired_to is not None
@@ -1023,13 +852,10 @@ class InboxFilters:
         )
 
     def matches(self, group: AlertInboxGroupResponse, *, rows: list[InboxGroupRow]) -> bool:
-        """Whether *group* survives every filter.
+        """Return whether ``group`` matches every active filter.
 
-        Takes the incident's ROWS rather than a prepared haystack so the text
-        can be built lazily: a keyword argument is evaluated before the call, so
-        passing ``_scope_haystack(...)`` in built it for every group of every
-        request, including the ones with no search — a set, a sort, a join and a
-        casefold over every delivery item, thrown away unread.
+        Evaluates cheap fields first and builds :func:`_scope_haystack` from
+        ``rows`` lazily only when ``needle`` is non-empty.
         """
         # A bare ``?from=2026-09-01`` parses to a naive datetime.
         if self.last_fired_from is not None and group.latest_delivery_at < to_utc(
@@ -1094,24 +920,10 @@ async def list_alert_inbox(
             (item, delivery, destination, rule, scan)
         )
 
-    # Incidents the window can no longer see but whose suppression is still in
-    # force, merged in BEFORE the status filter so `?status=muted` can reach them.
-    # `states` is a dict keyed by group id, so the selection helper
-    # gets `.values()` — iterating the dict itself hands it UUIDs.
-    #
-    # The merge happens here, ahead of the render, so a rescued group goes
-    # through exactly the same response build, the same sort and the same paging
-    # as every other one. Nothing downstream is allowed to know a card came from
-    # the rescue; a second code path for them is how the two readings would drift.
-    #
-    # Rescued for EVERY status even when one is asked for: the per-status budget
-    # makes each status's slice of the selection exactly what a filtered request
-    # would pick, and the status chips need the other statuses' counts too.
-    # Their delivery rows are loaded as well, not just counted off the
-    # states: a chip counts what the OTHER filters leave, and `filters.matches`
-    # reads a card's rows. That costs one extra query's worth of rows, bounded by
-    # INBOX_MAX_SILENCED_RESCUES per status and INBOX_MAX_SOURCE_ITEMS per group.
-    # The status filter below drops the rest.
+    # Rescue silenced orphans for every status before rendering and filtering
+    # so they go through the same response build, filter, chip counts, sort,
+    # and pagination. Per-status caps make each slice match a status-filtered
+    # query, and loading their rows lets ``filters.matches`` inspect them.
     orphan_ids = _silenced_orphan_group_ids(
         states.values(),
         windowed_group_ids=set(groups),
@@ -1185,14 +997,11 @@ async def get_alert_inbox_group(
     slug: str,
     correlation_group_id: uuid.UUID,
 ) -> AlertInboxGroupResponse:
-    """Resolve ONE incident from its WHOLE history, whatever its age.
+    """Resolve one incident from its delivery history, whatever its age.
 
-    Alert messages carry a deep link to the incident they describe, and the
-    reader taps it when they get round to it; constraining this to the list's
-    ``INBOX_LOOKBACK_DAYS`` window would dead-end exactly the links that most
-    need to land, the old ones. The counts it reports are
-    therefore over every delivery the incident ever made, which for a group
-    older than the window is more than the list would show.
+    Ignores ``INBOX_LOOKBACK_DAYS`` so that deep links in old alert messages still
+    open. Counts can therefore exceed the list's. They cover at most the newest
+    ``INBOX_MAX_SOURCE_ITEMS`` item rows. An incident with no delivery rows is a 404.
     """
     project = await _get_project(session, slug)
     groups = await _build_inbox_groups(
@@ -1217,12 +1026,11 @@ async def _build_inbox_groups(
     windowed: bool,
     with_owners: bool,
 ) -> list[AlertInboxGroupResponse]:
-    """These incidents' cards, in the caller's order; one without rows is left out.
+    """Build inbox cards for ``correlation_group_ids`` in caller order.
 
-    ``windowed`` keeps this group's share of the LIST's capped row set, so the
-    card that replaces the clicked one carries the same aggregates. An incident
-    with nothing there has no card in the list to agree with, and is read whole:
-    an aged incident stays actionable through its deep link.
+    An incident with no delivery rows is omitted, so the result can be shorter than the
+    input. ``windowed=True`` reads the list's capped source, so cards match the list.
+    An incident absent from that source is read without the window.
     """
     found: dict[uuid.UUID, list[InboxGroupRow]] = {}
     if windowed:
@@ -1266,13 +1074,11 @@ async def _states_for(
     correlation_group_ids: list[uuid.UUID],
     not_found: str = _GROUP_NOT_FOUND,
 ) -> dict[uuid.UUID, AlertCorrelationState]:
-    """The state row of every incident, created where there is none.
+    """Load or create ``AlertCorrelationState`` rows for ``correlation_group_ids``.
 
-    An id is valid when some delivery item in this project carries it, at any
-    age: an incident nobody has acted on has no state row yet. One unknown id
-    refuses the whole request before anything is written. The insert skips a row
-    a concurrent request or collection has just written (it waits for that
-    commit on PostgreSQL), and the re-read then returns it.
+    Validates every id appears on a delivery item in ``project_id`` (404ing the
+    whole batch if any is missing) and inserts missing state rows with
+    ``ON CONFLICT DO NOTHING`` before re-reading.
     """
     known = set(
         await session.scalars(
@@ -1317,31 +1123,11 @@ async def _tune_false_positive_thresholds(
     project_id: uuid.UUID,
     correlation_group_id: uuid.UUID,
 ) -> int:
-    """Make the detector stricter on the scopes this group actually alerted on.
+    """Tighten per-scope ``AnomalyScopeOverride`` rows for an incident's scopes.
 
-    Returns the number of scope overrides written or ratcheted, which is 0 for a
-    group made only of scope types outside ``RATCHETABLE_SCOPE_TYPES`` (see the
-    skip below). The caller reports it so the UI can stop promising a detection
-    change that did not happen.
-
-    PER SCOPE, not project-wide. The ratchet used to raise
-    ``sigma_threshold`` / ``min_expected_count`` on ``ProjectAnomalySettings``
-    AND on every scan the group touched, so one click on one noisy event made
-    every other event, event type, project total and catalog metric in the
-    project less sensitive — permanently, and with no record of which click
-    caused which increment. Per-scope correlation groups put a
-    single scope behind that button, so the blast radius had to match it.
-
-    The scope key is ``(scan_config_id, scope_type, scope_ref)`` — how a
-    ``MetricAnomaly`` keys itself, and the only key the detection loops can
-    honour. ``metric`` scopes are stored with a NULL ``scan_config_id`` because
-    catalog metric series are project-global and their anomaly rows carry NULL
-    too, even though the DELIVERY that carried the alert is always attributed to
-    some scan config.
-
-    Still permanent and still not decaying; the undo is deleting the override
-    from Detection settings, which drops the scope straight back to the project
-    setting.
+    Keys on ``(scan_config_id, scope_type, scope_ref)`` with NULL
+    ``scan_config_id`` for ``metric`` scopes. Returns overrides written (0 for
+    non-ratchetable scopes); overrides persist until deleted in Detection settings.
     """
     rows = (
         await session.execute(
@@ -1396,14 +1182,11 @@ async def tune_false_positive_scopes(
     project_id: uuid.UUID,
     scopes: Iterable[FalsePositiveScope],
 ) -> int:
-    """Ratchet each scope's ``AnomalyScopeOverride`` one false-positive step.
+    """Ratchet ``AnomalyScopeOverride`` one step per ratchetable scope (no commit).
 
-    The ONE implementation of "a false positive makes detection stricter",
-    shared by an incident marked false positive (``_tune_false_positive_thresholds``
-    feeds it the group's delivered scopes) and by a signal verdict of
-    ``false_positive`` on a signal no rule routed (``signal_triage_service``
-    feeds it that one scope, F01 #254). Returns the number of overrides written
-    or ratcheted. DOES NOT COMMIT.
+    Shared by :func:`_tune_false_positive_thresholds` and
+    ``signal_verdict_service.set_verdict``. Uses NULL ``scan_config_id`` for
+    ``metric`` scopes, skips non-ratchetable scopes, and returns count written.
     """
     scopes = list(scopes)
     if not scopes:
@@ -1479,21 +1262,15 @@ async def _apply_inbox_action_to_state(
     user_id: uuid.UUID,
     now: datetime,
 ) -> int | None:
-    """Apply ONE triage decision to ONE already-loaded state row. DOES NOT COMMIT.
+    """Apply one triage action to a loaded state row without committing.
 
-    The commit belongs to the caller, which makes exactly one for the whole batch.
-
-    ``now`` is passed in rather than read here so that a bulk call stamps every
-    incident it touched with the SAME ``acted_at``: the batch was one human
-    decision and the inbox has to be able to show it as one.
-
-    Returns the number of scope overrides written, which is ``None`` for every
-    action that cannot tighten anything — see the assignment below.
+    Takes ``now`` for uniform bulk ``acted_at`` stamps. Preserves ``state.note``
+    when ``note is None``, skips ``acted_*`` on ``"note"``, and returns
+    ``overrides_written`` (``int`` only for ``false_positive``, else ``None``).
     """
-    # ``None`` = "this action cannot tighten anything", which is every action but
-    # false_positive. Reporting 0 for them let a client render "no scopes
-    # tightened" off ``== 0`` after an Acknowledge, announcing a detection
-    # decision nobody took.
+    # ``None`` means the action cannot tighten detection, which is every action but
+    # ``false_positive``. Do not return 0 for them: a client reads 0 as "no scopes
+    # tightened" and would report a detection decision nobody took.
     overrides_written: int | None = None
     if action == "acknowledge":
         state.status = "acknowledged"
@@ -1535,10 +1312,8 @@ async def _apply_inbox_action_to_state(
     else:
         raise HTTPException(status_code=422, detail="Unsupported alert inbox action")
 
-    # Only a supplied note replaces the stored one. Assigning unconditionally
-    # meant every later action — acknowledge, then resolve — silently erased the
-    # note written with the previous one, which is the opposite of what a note
-    # on an incident is for.
+    # Only a supplied note replaces the stored one, so a later action sent without
+    # a note does not erase it.
     if note is not None:
         state.note = note.strip() or None
     # Stamped only by an action that actually decided something. The card's
@@ -1559,24 +1334,11 @@ async def prune_disagreeing_signal_verdicts(
     project_id: uuid.UUID,
     correlation_group_ids: Iterable[uuid.UUID],
 ) -> int:
-    """Delete the verdict rows on these incidents' signals that no longer agree.
+    """Delete ``SignalTriage`` verdicts that disagree with their incident's new status.
 
-    Called by the inbox after it moved incidents, BEFORE its commit. A verdict
-    row the incident's new status disagrees with (``tracking_bug`` on an
-    incident just reopened, ``expected`` on one marked false positive) is
-    ignored at read time anyway; deleting it keeps a later move back — reopen,
-    then acknowledge — from resurrecting it in place of the call the inbox just
-    made. Goes through ``delete_verdict_rows``, so an ``expected`` row's chart
-    annotation goes with it. DOES NOT COMMIT. Returns the number deleted.
-
-    A signal re-delivered into a different incident belongs to the newest one
-    (``incident_refs_for_signals``), and only that incident's status is read.
-
-    The candidates are every verdict row on the incidents' scopes inside the
-    buckets their items cover — a digest line's peak AND its span — and
-    ``incident_refs_for_signals`` decides which of them the incident owns. Keys
-    built from ``bucket`` alone missed the verdict set on a digest incident's
-    newest signal, which is its span's end, not its peak.
+    Reads ignore such a row, but a later status move could make it agree again and bring
+    the old verdict back. :func:`delete_verdict_rows` also removes its chart annotation.
+    Flushes but does not commit: call it before the commit that saves the status.
     """
     group_ids = set(correlation_group_ids)
     if not group_ids:
@@ -1598,6 +1360,7 @@ async def prune_disagreeing_signal_verdicts(
             )
         )
     ).all()
+    # A digest incident's newest signal is at the span's end, not at the peak.
     moments = [
         moment
         for _, bucket, span_from, span_to in item_rows
@@ -1683,8 +1446,8 @@ async def _act_on_incidents(
             session, project_id=project_id, correlation_group_ids=correlation_group_ids
         )
     await session.commit()
-    # The sidebar badge counts only signals without a verdict, and an incident's
-    # status IS the verdict of the signals routed into it (F01, #254).
+    # The sidebar badge excludes verdicted signals, and an incident's status
+    # acts as the verdict for signals routed into it.
     await cache.delete_prefix(cache.prefix_projects())
 
     groups = await _build_inbox_groups(
@@ -1729,13 +1492,11 @@ async def apply_signal_verdict_to_incident(
     note: str | None,
     user_id: uuid.UUID,
 ) -> AlertCorrelationState:
-    """Apply an inbox ``action`` to the incident a signal verdict was set on.
+    """Apply an inbox ``action`` to the incident backing a signal verdict.
 
-    A verdict on a signal that belongs to an incident writes through to the
-    incident, which stays the source of truth (F01, #254): the same state
-    transition, the same false-positive tuning and the same ``acted_*`` stamp
-    as a click in the inbox. DOES NOT COMMIT; the caller commits the incident
-    change together with the signal's own verdict row.
+    Keeps the incident as source of truth with the same transitions,
+    false-positive tuning, and ``acted_*`` stamps as an inbox click. Does not
+    commit so the caller commits both incident and signal verdict together.
     """
     states = await _states_for(
         session, project_id=project_id, correlation_group_ids=[correlation_group_id]
@@ -1755,18 +1516,10 @@ async def apply_signal_verdict_to_incident(
 
 
 def dedupe_correlation_group_ids(correlation_group_ids: list[uuid.UUID]) -> list[uuid.UUID]:
-    """Request order, duplicates dropped — the ONE definition of "what this batch acted on".
+    """Deduplicate correlation group ids while preserving request order.
 
-    Shared by the service (which mutates, then rebuilds cards, in this order) and
-    by the route (which writes one audit row per entry), because those two have to
-    agree exactly: a repeated id reaching the route's loop would file two audit
-    rows claiming two separate decisions on one incident, and a repeated id
-    reaching the rebuild would render the same card twice.
-
-    Order is PRESERVED rather than going through a ``set`` — which is how
-    ``bulk_update_events`` dedupes — because that function only needs membership
-    for an ``IN`` clause, while here the order is part of the response contract
-    and of the order the audit rows are written in.
+    The service and the route both use it, so they act on the same incidents. In the
+    route, a repeated id would write two audit rows for one decision.
     """
     return list(dict.fromkeys(correlation_group_ids))
 
@@ -1777,20 +1530,11 @@ async def apply_alert_inbox_bulk_action(
     data: AlertInboxBulkActionRequest,
     user_id: uuid.UUID,
 ) -> AlertInboxBulkActionResponse:
-    """Apply one triage decision to every selected incident, atomically.
+    """Copy one triage decision onto every selected incident atomically (all-or-nothing).
 
-    The decision is COPIED into each incident's own state row — there is no group
-    object and no new table — so afterwards every selected row carries the same
-    note, the same ``acted_at`` and the same ``acted_by``, and is
-    indistinguishable from having been clicked individually. See
-    ``AlertInboxBulkActionRequest`` for why a persistent supergroup was rejected.
-
-    All or nothing: one unknown id refuses the whole request with a 404, and
-    there is no partial success and no per-item error array.
-
-    ``false_positive`` never reaches here — ``AlertInboxBulkActionRequest``
-    refuses it at the schema, so the request cannot be constructed — which is why
-    ``overrides_written`` is always ``None`` here.
+    404s the whole batch if any group id is unknown. ``false_positive`` is
+    rejected by ``AlertInboxBulkActionRequest`` so ``overrides_written`` is
+    always ``None``. Mints ``batch_id`` here so response and route audit rows match.
     """
     project = await _get_project(session, slug)
     group_ids = dedupe_correlation_group_ids(data.correlation_group_ids)
@@ -1830,9 +1574,9 @@ SignalKey = tuple[uuid.UUID | None, str, str, datetime]
 class SignalIncidentRef:
     correlation_group_id: uuid.UUID
     status: str
-    # Who last decided the incident's status, when, and its note; the signal's
-    # verdict display falls back to these when the signal carries no verdict
-    # row of its own (F01, #254). NULL on an incident nobody has acted on.
+    # Who last decided the incident's status and when, plus its note. Shown when the
+    # signal has no verdict row that counts. ``acted_*`` stay NULL until someone
+    # decides the status: saving a note alone does not set them.
     acted_by: uuid.UUID | None = None
     acted_at: datetime | None = None
     note: str | None = None
@@ -1847,24 +1591,11 @@ async def incident_refs_for_signals(
     project_id: uuid.UUID,
     keys: Iterable[SignalKey],
 ) -> dict[SignalKey, SignalIncidentRef]:
-    """The inbox incident each signal was routed into, if any.
+    """Map each routed signal key to its newest incident and effective status.
 
-    A signal becomes an incident only when a rule matched it and a delivery item
-    was written for the same scope and bucket, so the lookup reads those items
-    — the newest one wins when a scope was re-delivered — and resolves the
-    group's status the way the inbox does (``_effective_inbox_status``: a lapsed
-    mute is open again). A key with no item is simply absent from the result.
-
-    ``bucket`` is compared in Python rather than with an ``IN`` on the column:
-    the SQL bound is a range over the wanted buckets that keeps the scan to
-    recent deliveries (``ix_alert_delivery_project_created``).
-
-    A digest line covers more than its ``bucket``: that is the PEAK of its
-    incident, and ``span_from``..``span_to`` the latest run, whose last bucket
-    is the newest anomaly the signals list shows. An item therefore claims a
-    signal at its peak or anywhere inside its span (``item_covers_bucket``);
-    matching the peak alone left a 14:00-16:00 incident's 16:00 signal with no
-    incident, so muting it no longer hid the signal.
+    An item claims a signal at its peak or anywhere in its span. ``metric`` signals
+    match with a NULL ``scan_config_id``. A lapsed mute reads as ``open``. Keys without
+    an item are absent.
     """
     wanted = {
         (scan_config_id, str(scope_type), scope_ref, to_utc(bucket))
@@ -1889,6 +1620,9 @@ async def incident_refs_for_signals(
             .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
             .where(
                 AlertDelivery.project_id == project_id,
+                # Keeps the scan off older history through
+                # ``ix_alert_delivery_project_created``. A delivery is never older
+                # than a bucket it reports, so no match is lost.
                 AlertDelivery.created_at >= low,
                 or_(
                     and_(AlertDeliveryItem.bucket >= low, AlertDeliveryItem.bucket <= high),

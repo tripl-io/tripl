@@ -1,10 +1,9 @@
-"""Deleting signal verdict rows (F01, #254).
+"""Shared helper for deleting signal verdict rows and their chart annotations.
 
-One helper for every path that takes a verdict row away — the verdict service
-replacing or clearing a verdict, and the alert inbox dropping the rows an
-incident move made stale — so each one also removes the ``Expected`` chart
-annotation an ``expected`` row wrote. Kept free of service imports so the
-alerting services can use it without an import cycle.
+Used by ``signal_verdict_service`` (replace/clear) and ``alerting_deliveries``
+(pruning stale rows when an incident moves) so ``Expected`` chart annotations
+are always removed with their verdict row. Kept free of service imports to
+avoid an import cycle with the alerting services.
 """
 
 from __future__ import annotations

@@ -1,10 +1,9 @@
-"""Read side of "why did it change?" (F02, #255).
+"""Read side of anomaly attribution.
 
-The metrics worker stores one ``MetricAnomalyAttribution`` per volume anomaly at
-detection time (``worker.tasks.metrics.attribution``). This module lays those
-rows onto the signal payloads — the signals lists, the drilldown's
-``latest_signal`` — and serves the lazy per-anomaly route. Every read is a
-batched lookup keyed by anomaly id, never one query per signal.
+The metrics worker writes one ``MetricAnomalyAttribution`` per volume anomaly at
+detection time (``worker.tasks.metrics.attribution``). This module attaches
+those rows in batched lookups onto signal lists and drilldown responses and
+serves the per-anomaly attribution endpoint.
 """
 
 from __future__ import annotations
@@ -88,12 +87,11 @@ async def load_attribution_rows(
 async def scans_with_breakdown_columns(
     session: AsyncSession, scan_config_ids: Iterable[uuid.UUID | None]
 ) -> set[uuid.UUID]:
-    """The scans that have a breakdown column an attribution can split by.
+    """Return scan ids that have at least one breakdown column for attribution.
 
-    Same rule as the worker (``worker.tasks.metrics.attribution
-    .scan_breakdown_columns``): scan-level ``metric_breakdown_columns`` and
-    ``platform_column``, or any of the scan's events' own
-    ``metric_breakdown_columns`` — never counting the app-version column.
+    Matches ``worker.tasks.metrics.attribution.scan_breakdown_columns``: scan
+    ``metric_breakdown_columns``, ``platform_column``, or any project event's
+    ``metric_breakdown_columns``, always excluding ``app_version_column``.
     """
     wanted = {scan_id for scan_id in scan_config_ids if scan_id is not None}
     if not wanted:
@@ -200,11 +198,7 @@ async def with_latest_signal_attribution(
     *,
     project_id: uuid.UUID | None = None,
 ) -> EventMetricsResponse:
-    """The drilldown response with its ``latest_signal`` attribution filled.
-
-    With ``project_id``, the signal's owners too (F07, #260) — the drilldown's
-    Signal card shows them and offers "Notify owners".
-    """
+    """Attach ``latest_signal`` attribution (and owners when ``project_id`` is given)."""
     if response.latest_signal is None:
         return response
     (latest,) = await attach_attributions(session, [response.latest_signal])
@@ -216,7 +210,7 @@ async def with_latest_signal_attribution(
 async def attach_owners(
     session: AsyncSession, project_id: uuid.UUID, signals: list[MetricSignalResponse]
 ) -> list[MetricSignalResponse]:
-    """Each signal with its owners (F07, #260), in one bulk resolution."""
+    """Attach owners to each signal in one bulk resolution."""
     if not signals:
         return signals
     owners = await alert_owner_routing.owner_refs_for(session, project_id, signals)

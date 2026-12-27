@@ -1,23 +1,13 @@
-"""Parse and validate the model's incident summary (F14, #267). Pure.
+"""Pure parser and validator for LLM incident summaries.
 
-The model is asked for ``{sentences: [{text, role, facts: [int]}]}``. Whatever
-comes back is held to the facts it was given:
-
-* a sentence that cites nothing, or cites an id not in the fact set, is dropped;
-* every other role may cite only the fact kinds it describes
-  (``ROLE_FACT_KINDS``): a ``release`` sentence cites release facts, a
-  ``history`` sentence past verdicts, and so on;
-* a sentence that claims a cause ("caused", "because", "due to", ...) is held
-  to the ``cause`` rule whatever role the model gave it, and is relabelled
-  ``cause``;
-* a ``cause`` sentence survives only when it cites a fact that can carry a
-  cause (attribution, release, past verdict, note or comment) — the model may
-  not promote "what broke" into "why";
-* inline ``[n]`` markers are stripped from the text: citations come only from
-  the structured list, and the UI renders them.
-
-When no cause sentence survives, a fixed, non-generated sentence says the cause
-is unknown, so a summary never reads as if it had found one.
+Parses structured ``{sentences: [{text, role, facts}]}`` JSON (falling back to
+bracket-cited prose) and enforces grounding against the supplied facts:
+- Drops sentences with missing or unknown fact ids.
+- Enforces ``ROLE_FACT_KINDS`` for non-cause roles.
+- Relabels causal claims under any role to ``cause`` and requires at least one
+  fact in ``CAUSE_FACT_KINDS``.
+- Strips inline ``[n]`` markers so citations come only from ``fact_ids``.
+- Appends ``UNKNOWN_CAUSE_TEXT`` when no ``cause`` sentence survives.
 """
 
 from __future__ import annotations

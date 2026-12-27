@@ -60,20 +60,11 @@ def _column_value(field: ChannelField, value: str | None) -> str | None:
 
 
 async def _assert_public_destination_host(url: str | None, *, field: str) -> None:
-    """SSRF guard for a free-form destination URL, run OFF the event loop.
+    """Run the SSRF private-host guard off the event loop via ``asyncio.to_thread``.
 
-    ``reject_private_host`` resolves the hostname with ``socket.getaddrinfo``,
-    which blocks for as long as the resolver takes and honours no timeout of
-    ours. It used to run inside the pydantic validators for ``target_url`` and
-    ``jira_base_url``, i.e. during FastAPI's body parsing for an ``async def``
-    route — on the event loop, where one degraded lookup stalls every other
-    request already in flight on the same uvicorn worker. The
-    schema now settles the URL's SHAPE; this settles where it points.
-
-    Nothing is weakened by the move. This runs before the row is written on both
-    the create and the update path, so a URL the guard refuses is never stored,
-    and send time keeps its own independent re-check
-    (``outbound.http.reject_private_target``, the same helper) as the DNS-rebinding defence.
+    ``socket.getaddrinfo`` blocks without a timeout, so schema validators check
+    URL shape only while this guards create and update writes. Send time
+    re-checks via ``outbound.http.reject_private_target`` against DNS rebinding.
     """
     if url is None:
         return
@@ -305,13 +296,10 @@ def destination_to_response(
     project_timezone: str = "UTC",
     held_count: int = 0,
 ) -> AlertDestinationResponse:
-    """One destination card. ``now`` is the clock every mute on it is read against.
+    """Build one destination response using caller-supplied ``now`` for all mute checks.
 
-    Passed in rather than read here: this function is called once per destination
-    while building the LIST, so reading the clock inside it gave one response N
-    different "now"s and two destinations muted to the same instant could
-    disagree about whether that instant had passed. The parameter is required so
-    a future caller has to decide which clock it means.
+    Taking ``now`` as a required parameter ensures every destination and rule in
+    a list response evaluates mute expiry against the same instant.
     """
     rules = sorted(destination.rules, key=lambda item: item.created_at, reverse=True)
     return AlertDestinationResponse(
@@ -412,33 +400,14 @@ async def replace_rule_filters(
     rule: AlertRule,
     filters: list[AlertRuleFilterPayload],
 ) -> None:
-    """Replace a rule's filter rows THROUGH the relationship, not around it.
+    """Replace a rule's filters through the ``rule.filters`` ORM relationship.
 
-    This used to bulk-DELETE the rows and ``session.add`` the replacements keyed
-    on ``rule_id``, never touching ``rule.filters`` — which is the collection the
-    200 response is rendered from (``rule_to_response``). Nothing put that right
-    afterwards: sessions are built with ``expire_on_commit=False`` (see
-    ``database``), so the commit left the deleted rows sitting on the instance,
-    and the ``selectinload`` in ``get_rule``'s re-read does not overwrite a
-    collection that is already loaded on an identity-mapped object. A PATCH that
-    changed the filters therefore answered 200 listing the PREVIOUS filters, and
-    a client reading its own write back concluded the update had not landed or
-    re-applied stale state. The UI never saw it because it
-    invalidates and refetches instead of trusting the mutation body.
-
-    Assigning the collection makes the rule in memory and the rule in the
-    database the same rule again: ``cascade="all, delete-orphan"`` on
-    ``AlertRule.filters`` (see ``models.alert_rule``) deletes whatever the
-    assignment displaces, so the hand-rolled DELETE is not needed to do it.
+    Assigning the relationship lets ``cascade="all, delete-orphan"`` remove
+    displaced rows and keeps ``rule.filters`` current in ``expire_on_commit=False``
+    sessions so the 200 response never returns stale filters.
     """
-    # The collection must be LOADED before it can be replaced: the ORM reads the
-    # old one to decide which rows the assignment orphans. On the update path
-    # ``get_rule`` has already selectinloaded it, but on the create path the rule
-    # was INSERTed moments earlier and its filters were never touched — there the
-    # assignment lazy-loads, and a lazy load is IO from async code, which
-    # SQLAlchemy answers with MissingGreenlet (reproduced on the pinned
-    # interpreter). One SELECT is what it costs to have a helper that is correct
-    # whichever caller holds the rule, on routes that reindex the project anyway.
+    # Load the collection before assignment so newly inserted rules do not
+    # trigger an async lazy load (``MissingGreenlet``) when diffing orphans.
     await session.refresh(rule, ["filters"])
     rule.filters = [
         AlertRuleFilter(
@@ -456,24 +425,11 @@ async def replace_rule_filters(
 
 
 async def disable_rules_bound_to_scan(session: AsyncSession, scan_id: uuid.UUID) -> None:
-    """Unbind and DISABLE the alert rules narrowed to a scan about to be deleted.
+    """Unbind, disable, and clear states for alert rules narrowed to ``scan_id``.
 
-    The column's ``ondelete`` is SET NULL (see ``models.alert_rule``), and NULL
-    means "every scan in the project". Leaving it at that would take a rule
-    someone had deliberately narrowed to the noisiest scan and, the moment that
-    scan is deleted, re-point it at the whole project — so deleting a scan to
-    stop the noise would start paging on every other scan instead.
-
-    Disabling in the same transaction makes the orphan inert and visible: the
-    rule keeps its name, thresholds, templates and filters, and the Alerting tab
-    shows it switched off rather than silently re-aimed. CASCADE was rejected for
-    the opposite reason — it would delete the rule outright and take its delivery
-    history with it through ``AlertDelivery.rule_id``, including deliveries made
-    for other scans while the rule was still project-wide.
-
-    Lives here rather than in ``scan_service`` because a scan config is deleted
-    by TWO paths: ``delete_scan_config``, and the ORM cascade from
-    ``DataSource.scan_configs`` when a data source goes. Both must call it.
+    Stops ``ON DELETE SET NULL`` from widening scan-bound rules to the project
+    while keeping delivery history. Both ``scan_service.delete_scan_config``
+    and ``datasource_service.delete_data_source`` must call this before delete.
     """
     bound_rules = (
         (await session.execute(select(AlertRule).where(AlertRule.scan_config_id == scan_id)))
@@ -500,21 +456,11 @@ async def clear_rule_states(session: AsyncSession, rule_ids: list[uuid.UUID]) ->
 async def drop_deleted_metric_from_rule_filters(
     session: AsyncSession, *, project_id: uuid.UUID, metric_id: uuid.UUID
 ) -> None:
-    """Take a catalog metric that is being deleted out of every ``metric`` filter.
+    """Remove a deleted ``metric_id`` from ``metric`` filters in the caller's transaction.
 
-    The metric counterpart of ``event_reference_cleanup._apply_alert_filter_changes``
-    and the same policy through the same ``plan_alert_filter_change``: a filter
-    that still names other metrics keeps them; an emptied exclusive filter goes
-    and the rule stays on; an emptied inclusive filter goes and the rule is
-    DISABLED, because dropping the row alone would widen a rule narrowed to one
-    metric to every signal its destination watches.
-
-    Without this the dead id stayed in the filter, and ``validate_filters``
-    re-checks every metric id whenever a rule edit resends its filters — which
-    the rule editor always does — so the rule answered every save with "Filter
-    metric not found" until someone found the orphan by hand.
-
-    Call BEFORE the delete, inside the caller's transaction; adds no commit.
+    Uses ``plan_alert_filter_change``: disables any rule whose inclusive filter
+    empties (preventing silent widening) and prevents future ``validate_filters``
+    404s on edits. Call before deleting the metric; does not commit.
     """
     dead_refs = {str(metric_id)}
     rows = (
@@ -687,18 +633,11 @@ def _decrypt_or_none(encrypted: str | None) -> str | None:
 def _refuse_secret_moving_to_new_origin(
     destination: AlertDestination, update_dict: dict[str, Any]
 ) -> None:
-    """422 when an edit points a stored secret at a new origin without resending it.
+    """Raise 422 if an update points a stored Jira token or webhook header at a new origin.
 
-    The save-side twin of the draft test's ``_check_secret_stays_home``: without
-    it, "save the new host, then press Test" sent what the draft test refused.
-    Only the two channels whose endpoint and secret are separate fields can be
-    affected. Slack, Teams and the Telegram bot token carry their secret in the
-    endpoint itself (the URL or the token is the credential), so changing one
-    replaces the other. Linear and PagerDuty post to fixed hosts, and email has
-    no per-destination credential at all.
-
-    Each message opens with the backend field name, which is how the dialog
-    files a refusal under the input it is about.
+    Save-side twin of ``alerting_test_send._check_secret_stays_home`` for the
+    two channels whose endpoint and secret are separate fields. Error messages
+    open with the backend field name so the form binds them to the input.
     """
     # A null base URL is ignored by the write below (the stored site stays), so
     # only a URL actually sent can move the token.
@@ -810,80 +749,30 @@ async def update_destination(
             # buffered within the minute instead of waiting for tomorrow.
             destination.last_flushed_at = datetime.now(UTC) if cadence is not None else None
             if cadence is None:
-                # Back to "Immediately": the hold is OVER, so the buffer is
-                # SETTLED HERE, in the transaction that clears the column.
-                #
-                # This is the handoff, and it exists to settle which of the two
-                # delivery paths ships each held incident — because both of them
-                # can, and the operator must receive each one exactly once.
-                # The split is on the scope's
-                # ``AlertRuleState.last_notified_at``, because that column is
-                # precisely what dispatch's re-send gate reads:
-                #
-                # * NULL — nobody has ever been told about this scope. The gate
-                #   short-circuits on the NULL and fires REGARDLESS of the
-                #   cooldown, so the next collection delivers the scope on its
-                #   own. Leaving the row would have the flusher's drain arm mint
-                #   a digest of the same scope within the minute and the
-                #   operator would receive it twice, so the row is DISCARDED and
-                #   the immediate path owns it. That path re-reads the scope, so
-                #   what arrives is the CURRENT number rather than a reading up
-                #   to a whole cadence period old; a scope that fell quiet while
-                #   held is therefore not delivered at all, the same trade
-                #   ``alert_flush.PENDING_ITEM_MAX_AGE`` already makes over
-                #   these rows.
-                #
-                # * NOT NULL — a digest this destination already sent reported
-                #   this scope, and ``alerts._stamp_rule_state`` runs for a
-                #   digest send exactly as it does for an immediate one. The
-                #   gate then requires BOTH a strictly newer bucket and an
-                #   elapsed cooldown, and neither holds at the moment of the
-                #   switch: ``last_anomaly_bucket`` is advanced on buffered
-                #   collections too, and ``cooldown_minutes`` defaults to 1440.
-                #   The immediate path will NOT re-offer these rows, so they are
-                #   KEPT and the drain arm delivers them on its next tick — it
-                #   beats every 60s against a 300s collection, and it is the one
-                #   path that ships a buffered row as it was buffered.
-                #
-                # The second case is the common one, not a corner, because a
-                # state row carries no DIRECTION while a buffered row does: a
-                # held DROP sits on the state row an unrelated SPIKE stamped,
-                # carrying its own ``correlation_group_id`` and its own Inbox
-                # card, and nothing re-offers it. Discarding it destroys an
-                # incident that was never delivered and leaves the scope silent
-                # for up to ``cooldown_minutes`` — the undeliverable-sibling
-                # trap ``dispatch._buffer_pending_items`` argues in full, and
-                # the one the drain arm refuses to filter on this same column to
-                # avoid.
-                #
-                # Only on cadence -> NULL. A cadence CHANGE (daily -> hourly)
-                # still has a next window, and the watermark above starts its
-                # clock fresh, so what is held is delivered on the new schedule
-                # rather than settled here at all.
-                #
-                # Rule states are deliberately NOT cleared, which is the whole
-                # difference from the disable branch below. They carry
-                # ``last_notified_at``, and off a cadence that column IS the
-                # rate limiter (on a cadence, the cadence is) — so a scope the
-                # last digest already reported stays quiet until its cooldown
-                # lapses instead of being re-announced the moment someone saves.
-                # Clearing them to make the NULL case universal was the other
-                # candidate on the table and is not available for that same
-                # reason: the column is per SCOPE, so nulling it to release a
-                # held DROP would also re-announce the SPIKE the last digest
-                # just reported.
+                # Cadence cleared back to immediate: split ``AlertPendingItem``
+                # by ``AlertRuleState.last_notified_at`` so no held incident
+                # ships twice.
+                # - NULL or missing state row (``~already_notified``): drop the
+                #   buffered row. Immediate dispatch owns the scope, and the
+                #   ``alert_flush`` drain would send it again. Dispatch sends the
+                #   current reading, so a scope that went quiet while held is
+                #   never delivered. This loss is accepted.
+                # - NOT NULL: keep the buffered row for ``alert_flush`` drain;
+                #   immediate dispatch will not re-offer it before a newer
+                #   bucket and elapsed cooldown, and ``AlertRuleState`` has no
+                #   direction so dropping it would lose an opposite-direction
+                #   incident.
+                # Keep ``AlertRuleState`` rows intact (unlike disabling) so
+                # already-reported scopes respect cooldown.
                 already_notified = (
                     select(AlertRuleState.id)
                     .where(
                         AlertRuleState.rule_id == AlertPendingItem.rule_id,
                         AlertRuleState.scope_type == AlertPendingItem.scope_type,
                         AlertRuleState.scope_ref == AlertPendingItem.scope_ref,
-                        # A ``metric`` scope stores NULL here on BOTH tables, and
-                        # SQL reads NULL = NULL as unknown, so a plain equality
-                        # would match no metric row: every one of them would
-                        # read as never-notified and be discarded. Same shape,
-                        # and same reason, as the partial unique indexes that
-                        # key these two tables.
+                        # Project-global scopes store NULL on both tables; SQL
+                        # equality yields UNKNOWN on NULLs, so match both NULL
+                        # explicitly.
                         or_(
                             AlertRuleState.scan_config_id == AlertPendingItem.scan_config_id,
                             and_(
@@ -961,13 +850,10 @@ async def delete_destination(
     slug: str,
     destination_id: uuid.UUID,
 ) -> str:
-    """Delete a destination and return the NAME it had, for the audit entry.
+    """Delete a destination, clear its rule states, reindex main, and return its name.
 
-    Returned rather than left to the caller to fetch: the row is gone once this
-    commits, so a route that wanted to name it had to load the destination a
-    second time beforehand — and the loader a route calls is
-    ``get_destination_response``, which drags in the four delete-impact aggregates
-    of ``load_destination_health`` purely to read one string.
+    The route needs the name for its audit entry after the row is gone. Reading it
+    first through ``get_destination_response`` would run the health aggregates.
     """
     project = await _get_project(session, slug)
     destination = await get_destination(
@@ -1058,12 +944,11 @@ async def _validated_rule_changes(
     rule: AlertRule,
     data: AlertRuleUpdate,
 ) -> tuple[dict[str, Any], list[AlertRuleFilterPayload] | None]:
-    """A rule PATCH body checked against the stored rule, without applying it.
+    """Validate a rule PATCH body against ``rule`` without modifying it.
 
-    Returns the column changes and the replacement filters (None when the body
-    leaves them alone). Shared by ``update_rule``, which writes them, and
-    ``draft_rule``, which replays them without writing, so a draft the
-    replay accepted is one Save would accept too.
+    Returns ``(column_updates, replacement_filters)`` (``None`` when filters are
+    unchanged). Shared by :func:`update_rule` and :func:`draft_rule` so
+    simulated drafts obey Save validation.
     """
     update_dict = data.model_dump(exclude_unset=True)
     _reject_demo_ai_explanation(
@@ -1071,20 +956,9 @@ async def _validated_rule_changes(
         ai_explanation_enabled=update_dict.get("ai_explanation_enabled"),
     )
 
-    # Re-check "at least one direction" against the MERGED row rather than
-    # against the body alone. ``AlertRuleBase.validate_direction`` only ever
-    # sees the fields the request mentioned, so PATCHing
-    # ``{"notify_on_spike": false}`` onto a rule whose ``notify_on_drop`` is
-    # already off sails past it: the validator reads the missing side as None,
-    # not as the false that is actually stored. Both columns then end up false,
-    # the direction gates in ``alerting_matching.rule_matches_anomaly`` reject
-    # every anomaly whatever its direction, and the result is a rule that is
-    # stored enabled, renders as enabled and can never fire again.
-    #
-    # This has to live here and not in the schema because only the service has
-    # the stored row. The create path needs no equivalent — both columns default
-    # to true, and a body that turns both off in one go is still caught by the
-    # schema validator, which is why that one stays.
+    # Check merged directions here because ``AlertRuleBase.validate_direction``
+    # only sees fields sent in the PATCH body and would otherwise let both
+    # directions become False on an enabled rule.
     notify_on_spike = update_dict.get("notify_on_spike", rule.notify_on_spike)
     notify_on_drop = update_dict.get("notify_on_drop", rule.notify_on_drop)
     if not notify_on_spike and not notify_on_drop:
@@ -1136,12 +1010,10 @@ async def draft_rule(
     rule: AlertRule,
     data: AlertRuleUpdate,
 ) -> AlertRule:
-    """The stored rule with a draft's changes laid over it, never persisted.
+    """Build a transient copy of ``rule`` with validated draft edits applied.
 
-    The draft is the editor's unsaved PATCH body, checked exactly as Save checks
-    it. The result is a TRANSIENT copy: it is not added to the session and is
-    linked to nothing persistent, so no flush can write it, and the stored rule
-    is untouched — the replay of unsaved edits must not become the edit.
+    Never added to the session or linked to persistent rows, so simulating
+    unsaved edits cannot flush or mutate the stored rule.
     """
     update_dict, filters_payload = await _validated_rule_changes(
         session, project=project, destination=destination, rule=rule, data=data
@@ -1209,14 +1081,10 @@ async def delete_rule(
     destination_id: uuid.UUID,
     rule_id: uuid.UUID,
 ) -> str:
-    """Delete a rule and return the NAME it had, for the audit entry.
+    """Delete a rule, clear its states, reindex main, and return its name.
 
-    The twin of ``delete_destination`` above, returned for the twin reason: the
-    row is gone once this commits, so a route that wanted to name it had to find
-    it first — and the only lookup a router can reach without a project is a bare
-    ``AlertRule.id``/``destination_id`` select. That select answers BEFORE
-    ``get_rule`` has checked that ``slug`` owns the destination, which is how the
-    two 404s of one cross-project delete came to disagree.
+    Returns the name from the project-scoped lookup so the route can audit the
+    deletion without a separate unscoped query.
     """
     project = await _get_project(session, slug)
     _destination, rule = await get_rule(

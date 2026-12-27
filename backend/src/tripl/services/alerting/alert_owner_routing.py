@@ -1,29 +1,14 @@
-"""Who owns what an alert is about, and how they are told (F07, #260).
+"""Resolve alert scope owners and send plain-text owner emails via SMTP.
 
-An alert scope is OWNED when it resolves to an event type with
-``EventTypeOwner`` rows, or to a catalog metric with ``MetricDefinition.owner_id``:
+Owned scopes resolve to ``EventTypeOwner`` rows (for ``event_type``, ``event``,
+and any drift/release/lifecycle item carrying ``event_type_id`` or ``event_id``)
+or ``MetricDefinition.owner_id`` (for ``metric``); ``project_total`` and
+``source_freshness`` have no owner. Results are filtered to current project
+members (``project_access.project_member_clause``) with an email address.
 
-* ``event_type`` — the type itself (the item's ``event_type_id``, else its
-  ``scope_ref``);
-* ``event`` — the event's type (the item's ``event_type_id``, else the event row);
-* ``metric`` — the metric's ``owner_id`` (``scope_ref`` is the definition id);
-* any other scope that carries an ``event_type_id`` / ``event_id`` (the drift,
-  release-regression and lifecycle families) resolves the same way, since it is
-  about that event type too;
-* ``project_total`` and ``source_freshness`` have no owner.
-
-Owners are then filtered to CURRENT project members (a membership row, or
-owner/admin of the project's own organization, who see every project of it —
-``project_access.project_member_clause``) with a usable email address: an owner
-who has since lost access is not emailed about a project they can no longer
-open, and a platform admin or another organization's admin never is.
-
-The resolution is written ONCE, as a generator that yields statements and
-receives their rows, and driven by a sync runner (the worker) and an
-async one (the API), so the two sides cannot disagree about who an owner is.
-
-Owner emails go out through the same SMTP path an email destination uses
-(``outbound.smtp.send``), from the instance's Default From.
+One generator (:func:`_resolution`) drives both :func:`resolve_owners_sync` and
+:func:`resolve_owners` so worker and API resolve identically. Emails send via
+``outbound.smtp.send`` under the Default From address.
 """
 
 from __future__ import annotations

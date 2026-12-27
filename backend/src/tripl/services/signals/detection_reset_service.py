@@ -1,29 +1,14 @@
-"""Project-wide, owner-only reset of stored detections (danger zone).
+"""Project-wide owner-only reset of stored anomalies, baselines, and drifts.
 
-Two categories are cleared independently:
+Clears anomalies (``metric_anomalies``, ``metric_breakdown_anomalies``, and
+``metric_baselines``) and drifts (``schema_drifts``, ``distribution_drifts``)
+independently. Both support ``dry_run=True`` using the same SQL filter, delete
+with ``synchronize_session=False``, commit, and are idempotent.
 
-- **Anomalies** — ``metric_anomalies`` + ``metric_breakdown_anomalies``. Catalog
-  monitoring signals (catalog/anomalies inbox) are *derived* from
-  ``metric_anomalies`` rows, so deleting the anomalies clears the signals too;
-  there is no separate signal table to touch. The per-bucket detector bands in
-  ``metric_baselines`` go with them over the same period: they are the other
-  half of what the detector stored, and a reset that left them would keep
-  drawing the old band over the rescored series.
-- **Drifts** — ``schema_drifts`` + ``distribution_drifts``.
-
-Both operations are destructive and irreversible unless called with
-``dry_run=True``, which counts the same rows and deletes nothing. They use bulk
-``delete(...).where(...)`` with ``synchronize_session=False`` (no ORM objects are
-loaded), commit, and return per-table deleted counts. They are idempotent: a
-second call over the same (now-empty) period deletes nothing and returns zeros.
-
-Anomaly scoping is dual because ``metric``-scope catalog anomalies are
-project-global with a ``NULL`` ``scan_config_id`` and are keyed by ``scope_ref``
-(the ``MetricDefinition`` id), mirroring
-``worker/tasks/metrics/signals.py``:
-    (scan_config_id IN project's scan_configs)
-    OR (scan_config_id IS NULL AND scope_type = 'metric'
-        AND scope_ref IN project's metric-definition ids)
+Anomaly scoping is dual to match ``worker/tasks/metrics/signals.py``: scan
+anomalies match the project's ``ScanConfig`` ids, while project-global
+``metric`` anomalies have NULL ``scan_config_id`` and match ``scope_ref``
+against the project's ``MetricDefinition`` ids.
 """
 
 from __future__ import annotations
@@ -174,13 +159,11 @@ async def reset_project_drifts(
     after: datetime | None,
     dry_run: bool = False,
 ) -> dict[str, int]:
-    """Delete schema + distribution drifts in *project_id* within the period.
+    """Delete schema and distribution drifts in ``project_id`` within the period.
 
-    Schema drifts filter ``detected_at``; distribution drifts filter ``bucket``.
-    Schema drifts are scoped via their event type, including rows whose deleted
-    scan config left ``scan_config_id`` null. Distribution drifts are scoped via
-    the project's scan configs. Returns per-table deleted counts. Commits;
-    idempotent.
+    Schema drifts filter ``detected_at`` and scope via ``EventType.project_id``
+    (catching rows whose deleted scan left ``scan_config_id`` NULL). Distribution
+    drifts filter ``bucket`` via project scan configs. Commits; idempotent.
     """
     schema_count = await _count_or_delete(
         session,

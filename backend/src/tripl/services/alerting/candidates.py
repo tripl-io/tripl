@@ -1,16 +1,11 @@
-"""Stored signals as alert candidates: one loader for live dispatch and for the rule replay.
+"""Shared alert candidate loaders for live dispatch and rule simulation.
 
-Each family has one query and one row-to-candidate mapping. What differs between
-the two callers is only which rows they ask about, so that is a value they pass:
-:class:`LiveRows` ("what may alert for this scan now") or :class:`ReplayRows`
-("what fell inside this window of the project").
-
-Synchronous: the worker calls these with its session, the request path through
-``AsyncSession.run_sync``. The request path imports this module, so it must not
-import ``core.analyzers.anomaly_detector`` (numpy, statsmodels).
-
-Source freshness is absent on purpose: it is computed from the scan's current
-timestamps and has no history to replay (``worker.tasks.metrics.signals``).
+Each signal family has one query and mapping parameterized by :class:`LiveRows`
+or :class:`ReplayRows`. Synchronous so workers call it directly and API
+endpoints call it via ``AsyncSession.run_sync``; must not import
+``core.analyzers.anomaly_detector`` (numpy, statsmodels). ``source_freshness``
+is omitted because it is computed from live timestamps with no history to replay
+(``worker.tasks.metrics.signals``).
 """
 
 from __future__ import annotations
@@ -207,14 +202,11 @@ def load_distribution_drift_candidates(
 def load_release_regression_candidates(
     session: Session, rows: CandidateRows
 ) -> list[DriftAlertCandidate]:
-    """Version context rides on the drift fields: version, kind, previous release.
+    """Load release regressions with version, kind, and previous version on drift fields.
 
-    During a hand-over the rows are the predecessor's
-    (``ReleaseComparability.handed_over``) and alert as such: the regression most
-    users still run is live, and ``version`` names the release it was measured on.
-
-    ``app_version_column`` is asked here because rows outlive the setting: nothing
-    purges them when an operator clears the column.
+    Includes handed-over predecessor rows (``ReleaseComparability.handed_over``).
+    Requires non-empty ``ScanConfig.app_version_column`` because stored
+    regression rows outlive clearing that column.
     """
     return [
         DriftAlertCandidate(
@@ -343,7 +335,7 @@ def lifecycle_scope_ref(kind: str, event_id: uuid.UUID) -> str:
 
 
 def format_per_day(value: float | int | None) -> str:
-    """``1240.4`` -> ``"1,240"``: a whole per-day count with thousands separators."""
+    """Format a per-day count as a rounded integer with thousands separators (e.g. ``"1,240"``)."""
     return f"{round(float(value or 0)):,}"
 
 
@@ -370,10 +362,10 @@ def _lifecycle_detail(
 def load_lifecycle_candidates(
     session: Session, project_id: uuid.UUID, *extra: ColumnElement[bool]
 ) -> list[DriftAlertCandidate]:
-    """The project's open lifecycle findings, narrowed by ``extra`` (GH #258).
+    """Load open project lifecycle findings, narrowed by ``extra``.
 
-    Project-global like a catalog metric: a finding belongs to an event, not to a
-    scan (see ``worker.tasks.metrics.lifecycle_alerts``).
+    Project-global like a catalog metric: findings belong to an event rather
+    than a scan (see ``worker.tasks.metrics.lifecycle_alerts``).
     """
     related = aliased(Event)
     successor = aliased(Event)
@@ -531,11 +523,10 @@ def _scope_label(
 def build_alert_scope_names(
     session: Session, candidates: Sequence[AlertMatchCandidate]
 ) -> dict[tuple[str, str], str]:
-    """``(scope_type, scope_ref)`` -> the label an alert shows for that scope.
+    """Return display labels keyed by ``(scope_type, scope_ref)`` for every candidate.
 
-    Every candidate gets an entry, its ``scope_ref`` when nothing better is known.
-    Trimmed here, where every label passes: the delivery items, the digest buffer
-    and ``payload_snapshot`` all read this map, and their column is bounded.
+    Falls back to ``scope_ref`` when unresolved and trims via ``trim_scope_name``
+    so delivery items, digest buffers, and payload snapshots fit bounded columns.
     """
     event_ids = {c.event_id for c in candidates if c.event_id is not None}
     event_type_ids = {c.event_type_id for c in candidates if c.event_type_id is not None}
@@ -580,12 +571,11 @@ def build_alert_scope_names(
 def build_event_type_by_event_id(
     session: Session, candidates: Iterable[AlertMatchCandidate]
 ) -> dict[uuid.UUID, uuid.UUID]:
-    """Event -> event type, for the candidates that carry an event but no type.
+    """Map ``event_id`` to ``event_type_id`` for candidates carrying an event without a type.
 
-    Event-anchored signals store ``event_type_id = NULL`` on purpose: stamping it
-    would leak them into the event-TYPE series that several read paths select by
-    that column alone. ``alerting_matching.filter_matches_anomaly`` resolves the
-    type through this map instead.
+    Event-anchored signals store NULL ``event_type_id`` so they never leak into
+    event-type queries; ``alerting_matching.filter_matches_anomaly`` uses this
+    map to evaluate ``event_type`` filters.
     """
     event_ids = {
         c.event_id for c in candidates if c.event_id is not None and c.event_type_id is None

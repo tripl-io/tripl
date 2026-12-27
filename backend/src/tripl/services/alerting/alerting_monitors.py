@@ -38,13 +38,10 @@ from tripl.services.signals.monitoring_utils import (
 
 
 def is_rule_muted(rule: AlertRule, now: datetime) -> bool:
-    """Is this rule's mute IN FORCE right now? A lapsed ``muted_until`` is not.
+    """Return whether ``rule.muted_until`` is still in the future at ``now``.
 
-    Shared with ``alerting_destinations`` rather than kept private here: the
-    destination card and the monitors screen describe the SAME AlertRule, and
-    the two screens disagreed about its mute state because only one of them had
-    any. One definition, imported, is what keeps them equal — a
-    second copy of these four lines would drift the moment either is edited.
+    Shared with ``alerting_destinations`` so destination cards and monitor
+    views agree on whether a rule is currently muted.
     """
     muted_until = rule.muted_until
     if muted_until is None:
@@ -87,12 +84,10 @@ async def _get_rule_with_destination(
     project_id: uuid.UUID,
     rule_id: uuid.UUID,
 ) -> tuple[AlertRule, AlertDestination, str | None]:
-    """The rule, its destination, and the name of the scan it is narrowed to.
+    """Load ``rule``, its destination, and its bound scan name (or 404).
 
-    The scan join is an OUTER one and must stay that way: ``scan_config_id`` is
-    nullable, null is the default every rule is created with, and the delete path
-    sets it back to null (``alerting_destinations.disable_rules_bound_to_scan``). An
-    inner join would 404 every project-wide monitor — which is nearly all of them.
+    Outer-joins ``ScanConfig`` because ``scan_config_id`` is NULL on project-wide rules
+    and on rules whose scan was deleted. An inner join would 404 them.
     """
     row = (
         await session.execute(

@@ -105,12 +105,11 @@ async def find_duplicate_annotation(
 async def _lock_dedup_key(
     session: AsyncSession, project_id: uuid.UUID, *, source: str, label: str
 ) -> None:
-    """Serialize concurrent creates of one (project, source, label) on PostgreSQL.
+    """Serialize concurrent creates of one ``(project, source, label)`` on PostgreSQL.
 
-    Two CI retries racing each other would both miss the lookup and both
-    insert; a transaction-scoped advisory lock on the key makes the second wait
-    for the first to commit, then find its row. Released at commit/rollback. A
-    no-op on SQLite, which serializes writers anyway.
+    Takes a transaction-scoped advisory lock so racing retries wait for the
+    first commit and find its row; released on commit or rollback. No-op on
+    SQLite, which serializes writers.
     """
     bind = session.get_bind()
     if bind.dialect.name != "postgresql":
@@ -135,13 +134,11 @@ async def create_annotation(
     source: str = ChartAnnotationSource.manual.value,
     url: str | None = None,
 ) -> tuple[ChartAnnotation, bool]:
-    """Create an annotation, or return the one it would duplicate.
+    """Create an annotation, or return the existing duplicate for deduplicated sources.
 
-    Returns ``(annotation, created)``; ``created`` is False when an existing row
-    with the same (project, source, label) was returned instead (see
-    :func:`find_duplicate_annotation`), so the route can answer 200 rather
-    than 201 and skip the audit row for a write that did not happen. A manual
-    create always writes.
+    Returns ``(annotation, created)`` so the route answers 200 and skips audit
+    logging when ``created`` is False (see :func:`find_duplicate_annotation`).
+    Manual annotations always insert a new row.
     """
     project_id = await resolve_project_id(session, slug)
     clean_label = label.strip()

@@ -1,10 +1,9 @@
-"""Detector settings dry run: start, read, page and cancel (tripl-1m41, v1).
+"""Detector settings dry run: start, read, page, and cancel.
 
-Scores the last 1, 2 or 4 weeks once, as of now, under the saved settings and
-under a draft, in a worker task (``worker.tasks.metrics.dry_run``), and keeps the
-signals that differ on an ``AnomalySettingsDryRunJob`` row. Nothing is saved: the
-draft only ever lives on that row, and the checks it passes are the ones a real
-save runs (``project_anomaly_settings_service.validate_patch``).
+Queues ``worker.tasks.metrics.dry_run`` to compare saved settings against a
+draft over the last 1, 2, or 4 weeks and stores differing signals on
+``AnomalySettingsDryRunJob``. Validates drafts with
+``project_anomaly_settings_service.validate_patch`` without modifying saved settings.
 """
 
 from __future__ import annotations

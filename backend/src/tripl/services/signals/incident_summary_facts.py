@@ -1,18 +1,11 @@
-"""The numbered facts an incident summary is written from (F14, #267).
+"""Gather the numbered facts an incident summary is written from. Database reads only, no LLM.
 
-Pure database reads, no LLM. Every fact is a short sentence of already-redacted
-text plus an in-app link, numbered 1..N after a deterministic ordering so the
-model can cite ``[n]`` and the UI can resolve it. Texts use absolute UTC
-timestamps and pre-rounded numbers only, so ``facts_hash`` is stable between
-reads and changes exactly when something the summary would mention changes: a
-new delivery, a verdict, a comment, a status change or a release.
+Facts use a fixed order, absolute UTC timestamps and rounded numbers, so ``facts_hash``
+is stable between reads. It changes when the incident's facts, their wording or
+``PROMPT_VERSION`` change.
 
-Two things never reach a fact:
-
-* ``AlertDeliveryItem.sample_value`` (or any other drift sample value);
-* the value of a field marked sensitive. Attribution payloads are copied and
-  every value of a column naming a sensitive field is replaced before the
-  headline is phrased; the stored row is never touched.
+A fact never contains ``AlertDeliveryItem.sample_value``. Attribution values of sensitive
+fields are replaced in a deep copy before the headline is built.
 """
 
 from __future__ import annotations
@@ -106,8 +99,7 @@ class IncidentFacts:
     group: AlertInboxGroupResponse
     facts: tuple[SummaryFact, ...]
     facts_hash: str
-    # The project's organization slug: completes the org-less hrefs of a stored
-    # summary written before F20 PR8 when it is read back.
+    # Project's organization slug, used to qualify stored org-less hrefs on read.
     org_slug: str | None = None
 
 
@@ -202,14 +194,10 @@ def _scope_href(slug: str, scope: _Scope) -> str | None:
 
 
 def compute_facts_hash(facts: Iterable[SummaryFact]) -> str:
-    """The staleness key of a summary: the prompt version and each fact's kind
-    and text, in order.
+    """Hash ``PROMPT_VERSION`` and each fact's ``(kind, text)`` as the staleness key.
 
-    ``href`` is deliberately NOT part of it (critique #21, F20 PR8). A link is
-    how the UI resolves a citation, not something the summary says, so a change
-    to link SHAPE — ``/p/{slug}/...`` becoming ``/o/{org}/p/{slug}/...`` — must
-    not mark every summary stale and regenerate it through the LLM. Any change
-    here owes the stored hashes a rewrite.
+    Deliberately excludes ``href`` so URL shape changes (such as org-prefixed
+    paths) never mark stored summaries stale or trigger LLM regeneration.
     """
     canonical = json.dumps(
         {
@@ -245,12 +233,10 @@ def _is_sensitive(sensitivity: str | None) -> bool:
 
 
 def column_is_sensitive(column: str, sensitive_names: frozenset[str]) -> bool:
-    """Whether an attribution column names a sensitive field.
+    """Return whether ``column`` matches any sensitive field name (case-insensitive).
 
-    Matches, case-insensitively, the whole column, any dotted-path suffix of it,
-    and its last dotted/underscore segment: ``properties.user.email`` matches a
-    sensitive ``user.email`` field and one named ``email``;
-    ``properties.user_email`` matches ``user_email`` and ``email``.
+    Checks the full column name, every dotted-path suffix, and the final
+    dotted or underscore-separated segment.
     """
     if not sensitive_names:
         return False
@@ -724,9 +710,8 @@ async def gather_incident_facts(
     )
     drafts.extend(await _comment_drafts(session, slug, group))
 
-    # The builders above write org-less ``/p/{slug}/...`` links; complete them
-    # with the project's organization (F20 PR8). The hash ignores hrefs, so this
-    # never makes a stored summary stale.
+    # Qualify org-less ``/p/{slug}/...`` links with the project's organization;
+    # ``compute_facts_hash`` ignores hrefs so this never invalidates cached summaries.
     org_slug = (await project_org_slugs(session, [project.id])).get(project.id)
     if org_slug is not None:
         drafts = [

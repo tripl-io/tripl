@@ -1,13 +1,10 @@
-"""Save-time policy for an email destination's From: override (critique #16).
+"""Save-time policy for an email destination's ``From:`` override.
 
-On a hosted instance an organization's alert mail normally leaves through the
-OPERATOR's relay, and the operator's server must not send under a sender the
-organization merely typed in. Send time ignores the override there
-(``outbound.smtp.email_sender_for``); this refuses to store one in the
-first place unless the organization runs its own relay, so save and send apply
-the same rule (``app_settings_email.relay_is_scope_owned``) and a stored
-override is never silently dropped. A self-hosted instance is unaffected: its
-default organization IS the operator scope.
+On a multi-tenant instance an organization without its own SMTP relay sends
+through the operator relay, where send time ignores custom senders
+(``outbound.smtp.email_sender_for``). Rejects storing an override unless the
+organization owns its relay (``app_settings_email.relay_is_scope_owned``) so
+save and send enforce the same rule. Self-hosted instances are unaffected.
 """
 
 from __future__ import annotations

@@ -1,19 +1,9 @@
-"""When each alert in a message happened, and what one window's alerts say together.
+"""Pure helpers for alert item timestamps, spans, and window-level late-data patterns.
 
-Pure functions over delivered items: no database and no message markup. The
-digest renderer (``services.alerting.alerting_rendering``) writes each line's time and
-the per-scope timeline from them, and the AI note's prompt quotes the two
-window-level patterns found here, so the note and the lines under it are built
-from the same facts.
-
-Why a digest needs this at all: a digest is decoupled from its data by up to a
-day, and one scope can fire more than once inside the window. A production
-digest listed ``custom_price_middle_choose`` under "down" (0 vs 520.8) and under
-"up" (581 vs 110.4) with no time on either line, so the reader saw a
-contradiction and could not tell which came first. The AI note, which had only
-the numbers, guessed a release; the actual shape — a drop to zero, then a spike
-of the same size an hour later, alongside a dozen unrelated scopes spiking in
-that same hour — is what late-arriving data looks like.
+Uses no database and emits no message markup. ``services.alerting.alerting_rendering``
+uses these functions for digest times and per-scope timelines, and the AI note
+prompt quotes the catch-up and shared-spike patterns from here so both describe
+the same window facts.
 """
 
 from __future__ import annotations
@@ -101,11 +91,7 @@ def item_moments(item: AlertDeliveryItem) -> list[datetime]:
 
 
 def item_span(item: AlertDeliveryItem) -> tuple[datetime | None, datetime | None]:
-    """``(span_from, span_to)``, read so that a stand-in without them has none.
-
-    Read through ``getattr`` because the renderers also take light stand-ins
-    for items (tests, previews) that predate the span.
-    """
+    """``(span_from, span_to)``, read via ``getattr`` so stand-ins without spans return None."""
     return getattr(item, "span_from", None), getattr(item, "span_to", None)
 
 
@@ -254,19 +240,11 @@ class BucketClock:
         return self.label(item.bucket, date_only=date_only)
 
     def run_label(self, item: AlertDeliveryItem, interval: str | None) -> str:
-        """The incident's latest run: "14:00–16:00 (3h)", or one bucket's label.
+        """Format an incident's latest run as ``"14:00–16:00 (3h)"``, or one bucket label.
 
-        A digest line used to name only its latest bucket, so a three-hour spike
-        read as one hour. The run is ``span_from``..``span_to`` (both bucket
-        starts, as every other label here), written in this clock: a date on
-        each end when the message carries dates and the ends fall on different
-        days, the UTC dates alone for a daily or weekly bucket. The duration in
-        brackets counts the last bucket whole, and is left out when the
-        interval is not known.
-
-        A run of one bucket is that bucket's label — for a one-hour incident,
-        exactly ``item_label`` — and so is an item without a span (every
-        immediate delivery, and digests minted before spans were recorded).
+        The span ends are bucket starts, so the duration counts the last bucket whole.
+        It is left out when ``interval`` is unknown. A one-bucket run is labelled with
+        that bucket, not ``item.bucket``: the peak can lie in an earlier episode.
         """
         if item.bucket is None:
             return ""
@@ -290,13 +268,11 @@ class BucketClock:
         return text
 
     def peak_label(self, item: AlertDeliveryItem) -> str:
-        """ ", peak 15:00" when the line covers more than one bucket; "" otherwise.
+        """Return ``", peak 15:00"``, or ``""`` when the peak is the run's only bucket.
 
-        A line's numbers are its peak bucket's (``alert_flush._rehydrate``), so
-        a reader of "14:00–16:00 (3h) … 581 vs 110" has to be told which hour
-        581 was. The date is left out when the run's last bucket already names
-        the same day. Empty for a single-bucket line, an item without a span and
-        a drift, which has no peak.
+        A digest line's counts come from its peak bucket (``alert_flush._rehydrate``),
+        so a one-bucket run with an earlier peak still needs the label. A timed peak on
+        ``span_to``'s local day has no date. Spanless and drift items get no label.
         """
         start, end = item_span(item)
         if (
@@ -318,12 +294,11 @@ class BucketClock:
         return f", peak {self.item_label(item)}"
 
     def window_label(self, items: Iterable[AlertDeliveryItem]) -> str:
-        """The period ``items`` cover, written the way their lines are.
+        """Format the overall period covered by ``items`` to match their line labels.
 
-        The lines with a time of day set it, in the project's zone, and carry a
-        date exactly when it does. A digest of daily buckets alone names their
-        UTC dates, the dates its lines show: the same midnight converted to a
-        zone west of Greenwich would put the window on the day before.
+        Timed items set the period, in ``self.zone``. Its end carries a date only when
+        ``self.with_date`` is set. A digest of date-only items uses UTC dates so zones
+        west of Greenwich do not shift midnight to the previous day.
         """
         timed: list[datetime] = []
         dated: list[datetime] = []
@@ -353,13 +328,11 @@ def bucket_clock(
     timezone_name: str | None,
     bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
 ) -> BucketClock:
-    """The clock for a message describing ``items`` in the project's zone.
+    """Build a ``BucketClock`` for ``items`` in ``timezone_name``.
 
-    ``bucket_intervals`` maps an item id to the interval its bucket was
-    collected at; an item it does not name gets a time of day. Whether the times
-    carry a date is decided by the items that show a time: a daily bucket's
-    midnight is not a moment, and in a zone west of Greenwich it would add a
-    calendar day that no line shows.
+    ``bucket_intervals`` maps item ids to scan intervals so daily and weekly
+    items stay date-only. ``with_date`` considers only timed items so a daily
+    bucket's UTC midnight does not add a spurious day in zones west of Greenwich.
     """
     zone = resolve_timezone(timezone_name)
     intervals = bucket_intervals or {}
@@ -382,10 +355,9 @@ def bucket_clock(
 
 
 def is_recurring(item: AlertDeliveryItem) -> bool:
-    """Was this item's incident delivered before it was minted?
+    """Return whether this item's incident had prior deliveries when minted.
 
-    Read from the history the item snapshotted (``group_prior_deliveries``),
-    so a row written before that column existed is never called recurring.
+    Reads the snapshotted ``group_prior_deliveries``. NULL counts as not recurring.
     """
     return (item.group_prior_deliveries or 0) > 0
 
@@ -443,11 +415,10 @@ def is_volume(item: AlertDeliveryItem) -> bool:
 
 @dataclass(frozen=True)
 class CatchUp:
-    """A scope that fell to near zero, then spiked by about what it had missed.
+    """A volume drop to near zero followed by a similar-sized spike.
 
-    The shape of data that arrived late: the missing events land in a later
-    bucket on top of that bucket's own. It is a possibility, not a finding —
-    the prompt says so in those words.
+    Suggests late-arriving data landing in a later bucket, framed as a
+    possibility in the AI prompt rather than a confirmed root cause.
     """
 
     drop: AlertDeliveryItem
@@ -504,12 +475,11 @@ def find_catch_ups(items: Iterable[AlertDeliveryItem]) -> list[CatchUp]:
 
 @dataclass(frozen=True)
 class SharedSpike:
-    """One bucket in which many different scopes of one kind spiked together.
+    """A bucket where multiple distinct volume scopes of one kind spiked together.
 
-    ``after_gap``: some volume scope fell to near zero in an earlier bucket not
-    more than :data:`CATCH_UP_MAX_GAP` before. That is what makes a shared spike
-    look like late data landing at once; without it, a campaign or a seasonal
-    peak has the same shape.
+    ``after_gap`` is True when any volume scope dropped to near zero within
+    :data:`CATCH_UP_MAX_GAP` before ``bucket``, distinguishing late-data catch-up
+    from an ordinary surge.
     """
 
     bucket: datetime
@@ -529,12 +499,10 @@ def _rose_enough(item: AlertDeliveryItem) -> bool:
 def find_shared_spikes(
     items: Iterable[AlertDeliveryItem], *, min_scopes: int = SHARED_SPIKE_MIN_SCOPES
 ) -> list[SharedSpike]:
-    """Buckets where at least ``min_scopes`` distinct volume scopes of one kind spiked.
+    """Return buckets where at least ``min_scopes`` volume scopes of one kind spiked.
 
-    Counted per kind (events with events, event types with event types,
-    metrics with metrics) because the kinds nest, and only spikes of at least
-    :data:`SHARED_SPIKE_MIN_RISE` count. The project total is one scope, so it
-    never makes a group.
+    Counted per scope kind because kinds nest, requiring at least
+    :data:`SHARED_SPIKE_MIN_RISE`. ``project_total`` is one scope and never groups.
     """
     materialised = [item for item in items if is_volume(item) and item.bucket is not None]
     gap_times = [

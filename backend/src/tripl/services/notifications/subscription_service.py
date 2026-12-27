@@ -1,10 +1,10 @@
-"""Who watches what (#259): auto-subscribe, manual Watch/Unwatch and mute.
+"""Entity subscriptions: auto-subscribe, manual watch/unwatch, and mute.
 
-The write helpers never commit; they join the caller's transaction, so an
-auto-subscribe lands or rolls back with the comment / event / branch that
-caused it. Each has a sync core (``*_sync``) for worker tasks and an async
-wrapper running the same core through ``AsyncSession.run_sync``, so the API and
-the workers cannot drift.
+``subscribe``, ``drop_reason`` and ``rekey_event_subscriptions`` never commit, so an
+auto-subscribe lands or rolls back with the write that caused it. Each wraps a sync
+core (``*_sync``) that workers can call. The Watch button functions (``watch``,
+``unwatch``, ``set_muted``) are API-only and commit: do not call them inside a larger
+transaction.
 """
 
 from __future__ import annotations
@@ -200,14 +200,12 @@ def muted_user_ids_sync(session: Session, ref: EntityRef) -> set[uuid.UUID]:
 def rekey_event_subscriptions_sync(
     session: Session, *, target_by_event_id: dict[uuid.UUID, uuid.UUID]
 ) -> None:
-    """Move ``event`` subscriptions from each source event id to its target id.
+    """Move ``event`` subscriptions from source event ids to their target ids.
 
-    Used where a branch row's discussion moves to its main row (the merge, and
-    the rescue before a branch row is deleted): the watchers go with the
-    thread. Each source row is inserted under the target ON CONFLICT DO
-    NOTHING; when the user already watches the target, the reasons are merged
-    into that row (a set) and a mute on either side survives. The source row
-    is then deleted, so nobody is left watching a row that is going away.
+    Used on branch merge and before branch event rows are deleted
+    (``rescue_branch_event_threads``), so watchers follow the thread to main.
+    Inserts targets with ``ON CONFLICT DO NOTHING``, merges reasons as a set, preserves
+    mute from either row, and deletes source rows.
     """
     moves = {src: dst for src, dst in target_by_event_id.items() if src != dst}
     if not moves:
@@ -348,12 +346,11 @@ async def _find(
 
 
 def _state(entity_type: str, entity_id: uuid.UUID, row: Subscription | None) -> SubscriptionState:
-    """The Watch button's state.
+    """Build the Watch button state for one entity.
 
-    ``watching`` means "there are reasons I follow this" — a muted row that
-    still has reasons is watching AND muted (the button reads "Muted", with
-    Unmute / Unwatch). A reason-less muted row exists only to hold the mute
-    (an owner silencing one event of their type): muted, not watching.
+    A muted row with reasons is both watching and muted. A reason-less muted row
+    exists only to silence an entity reached indirectly (for example via its
+    event type) and reports ``watching=False, muted=True``.
     """
     known = {reason.value for reason in SubscriptionReason}
     reasons = [r for r in (row.reasons or []) if r in known] if row is not None else []

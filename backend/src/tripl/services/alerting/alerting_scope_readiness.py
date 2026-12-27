@@ -1,15 +1,9 @@
-"""Does a drift-style alert scope have any source data at all, project-wide?
+"""Check project-wide whether drift alert scopes have any source data.
 
-Both drift scopes are downstream of configuration the AlertRule does not own, so
-a rule can enable one and be structurally unable to fire: the flag only ever
-NARROWS a candidate set, and when the producing side is empty there is no
-candidate for it to narrow. This module answers only "is there
-anything here to draw on", never "will it fire" — the second question belongs to
-detection and dispatch, which run on a scan, not on a polling GET.
-
-Kept out of ``alerting_monitors`` for the same reason ``alerting_health`` is
-kept out of ``alerting_destinations``: that module rolls rule state up into a
-status, this is the read-side aggregation the responses are decorated with.
+Answers only whether ``variable_value_drift`` or ``distribution_drift`` has
+configured inputs or collected rows that candidate loaders can pick up, not
+whether a rule will fire. Kept separate from ``alerting_monitors`` as a
+read-side aggregation decorating monitor responses.
 """
 
 from __future__ import annotations
@@ -31,16 +25,11 @@ from tripl.schemas.alerting import AlertScopeReadiness
 
 
 def _documents_values(column: sa.SQLColumnExpression[list[str] | None]) -> sa.ColumnElement[bool]:
-    """Does this JSON list column hold anything at all?
+    """Return a SQL predicate testing whether a JSON list column is non-empty.
 
-    Compared as TEXT rather than through ``json_array_length``: these columns are
-    ``sa.JSON`` (not JSONB), so on Postgres ``json = json`` has no operator and a
-    plain ``!= []`` fails outright, while ``json_array_length`` ERRORS on a
-    non-array scalar — a crash on an endpoint the Alerting tab polls. Every write
-    goes through SQLAlchemy's JSON serializer, which renders the empty list as
-    exactly ``[]``, and a cast can never raise. A value this misreads (raw SQL
-    that wrote ``[ ]``, say) reads as documented and shows NO warning, which is
-    the safe direction to be wrong in for an accusation.
+    Casts ``sa.JSON`` to ``sa.Text`` instead of using ``!= []`` (unsupported on
+    PostgreSQL ``json``) or ``json_array_length`` (raises on non-array scalars).
+    Errs toward True on unusual formatting so readiness does not false-warn.
     """
     return sa.cast(column, sa.Text).not_in(("[]", "null"))
 
@@ -49,16 +38,11 @@ async def load_scope_readiness(
     session: AsyncSession,
     project_id: uuid.UUID,
 ) -> AlertScopeReadiness:
-    """Whether each drift scope has any source data in this project.
+    """Return whether each drift scope has configured inputs or collected rows.
 
-    One round-trip: a FROM-less SELECT of two columns, each an OR of EXISTS
-    probes on an indexed column. This runs on every monitors-summary poll, so it
-    must stay one small query and must never write.
-
-    Each scope asks the same pair of questions its candidate builder answers —
-    is anything CONFIGURED to produce a candidate, and has anything already been
-    COLLECTED that the builder would still pick up. Either alone is readiness;
-    the two must stay symmetric across the scopes.
+    Runs one read-only SELECT of indexed EXISTS probes so polling the monitors
+    summary stays cheap and never writes. Mirrors both configured inputs and
+    existing rows that candidate builders would pick up.
     """
     # Read-only, deliberately: ``plan_branch_lookup.ensure_main_branch_id``
     # CREATES the branch when it is missing, and this path is a GET. A project
@@ -106,29 +90,10 @@ async def load_scope_readiness(
         )
         .exists()
     )
-    # Rows on their own are enough here too, and for the SAME reason the
-    # distribution scope needs its collected disjunct below: the candidate
-    # loader (``load_variable_value_drift_candidates`` in
-    # services/alerting/candidates.py) selects VariableValueDrift ROWS and never
-    # consults ``allowed_values`` or an override. Emptying a documented list
-    # stops NEW rows but closes none of the old ones, so a project that emptied
-    # its lists to quiet the noise keeps producing candidates from the survivors
-    # for the rest of the retention window — and was being told the scope
-    # "cannot fire" the whole time.
-    #
-    # Mirrors that builder's filters rather than probing rows blindly, because a
-    # row it could never select is not readiness: the status set, the 30-day
-    # window, the scan_config_id link (``ondelete="SET NULL"`` leaves rows behind
-    # whose scan is gone, and the demo seeds rows with no scan at all), and the
-    # exclusion flag on the ROW's variable — excluding no longer deletes the
-    # drift a variable already had, so the builder asks the flag instead, and a
-    # row it will skip is no more readiness than a resolved one. That is the
-    # same flag the documented disjuncts above apply, which is what keeps a
-    # project of excluded variables inert on every source of this scope.
-    # The builder's snooze-EXPIRY clause is deliberately NOT mirrored, which is
-    # why this takes ``ACTIVE_DRIFT_STATUSES`` and not ``active_drift_clauses``:
-    # a row snoozed until next week is a candidate this scope will produce, just
-    # not today, and the question here is "ever", not "now".
+    # Existing drift rows survive emptying documented value lists, so check them
+    # with ``load_variable_value_drift_candidates``'s filters (active status,
+    # retention cutoff, live scan config, non-excluded variable). Snooze expiry
+    # is omitted intentionally because readiness asks "ever", not "right now".
     cutoff = retention_cutoff()
     value_drift_collected = (
         sa.select(sa.literal(1))
@@ -155,37 +120,12 @@ async def load_scope_readiness(
         )
         .exists()
     )
-    # Rows on their own are enough, and this disjunct is NOT redundant: the
-    # candidate loader (``load_distribution_drift_candidates`` in
-    # services/alerting/candidates.py) reads DistributionDrift ROWS, not the
-    # scan's configured field list. The seeded demo is exactly that shape — drift
-    # rows collected against a config whose ``distribution_drift_fields`` is
-    # empty (worker/demo/builders/warehouse.py) — so dropping this would paint
-    # a warning across the demo the demo exists to disprove.
-    #
-    # Mirrors that builder's BAND filter for the same reason the value-drift
-    # probe above mirrors its own builder's filters: a row it could never select
-    # is not readiness. Every scored bucket is persisted, not just the alarming
-    # ones (worker/tasks/metrics/metric_rows.py bands each PSI and writes the
-    # stable and minor rows too), and nothing prunes them outside the demo
-    # reset — so a project that watched a column for months without ever
-    # crossing the significant threshold, then cleared the field list, would
-    # otherwise read as ready off a pile of rows no dispatch can ever turn into
-    # a candidate. The demo survives the filter: its ladder is built to climb
-    # stable -> minor -> significant (worker/demo/noise.py), so its newest
-    # bucket is a significant row.
-    #
-    # The builder's ``bucket == latest_bucket`` clause is deliberately NOT
-    # mirrored, on the same reading that leaves the value-drift snooze expiry
-    # alone above: the question here is "ever", not "now". It would also have to
-    # be a per-scan_config correlated MAX — the builder takes the max per config,
-    # not per project — turning a cheap indexed EXISTS into a correlated
-    # aggregate on an endpoint the Alerting tab polls, against the "one small
-    # query" rule in this module's docstring. What that leaves is one narrow
-    # overclaim: a project whose only significant row sits behind a newer,
-    # all-stable bucket reads as ready. That errs toward saying nothing, the
-    # same direction ``_documents_values`` picks above, and it is the direction
-    # to be wrong in for an accusation.
+    # Rows count on their own: seeded demos have rows but no
+    # ``distribution_drift_fields``. Keep the ``significant`` band filter of
+    # ``load_distribution_drift_candidates``: quieter buckets are stored too but never
+    # alert. Dispatch also requires ``LiveRows.settled_drift_bucket``. That is left out
+    # because it needs an aggregate per scan on a polled GET, so a project whose only
+    # significant row is old reads as ready.
     distribution_collected = (
         sa.select(sa.literal(1))
         .select_from(DistributionDrift)

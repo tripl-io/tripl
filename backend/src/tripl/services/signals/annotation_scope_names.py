@@ -29,7 +29,7 @@ ScopeKey = tuple[str, str]
 
 PROJECT_TOTAL_NAME = "Project total"
 
-# scope_type -> (id column, project column, label column)
+# Maps each scope_type to its (id column, project column, label column).
 _SCOPE_COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
     "event": (Event.id, Event.project_id, Event.name),
     "event_type": (EventType.id, EventType.project_id, EventType.display_name),

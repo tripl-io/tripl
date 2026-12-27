@@ -1,16 +1,10 @@
-"""Planned events (F18, #271): windows in which a project expects its numbers to move.
+"""Planned events: windows where expected metric moves are tagged and suppressed.
 
-A campaign, a sale or a holiday moves the series on purpose, and an alert about
-it is noise. A planned event names the window, optionally the direction it
-expects and the one series it is about; every stored anomaly that falls inside
-is tagged with it (``MetricAnomaly.planned_event_id``). A tagged anomaly is
-still detected, stored and drawn — the chart shows it muted, inside the
-event's band — but no alert, notification, open signal or badge counts it.
-
-Tagging is recomputed for the whole project by :func:`retag_planned_anomalies`
-whenever either side changes: after detection writes its rows (the worker) and
-after a planned event is created, edited or deleted (the API). It is a pure
-function of the two tables, so running it twice changes nothing.
+A planned event names a window, optional direction, and optional series;
+matching ``MetricAnomaly`` rows are tagged via ``planned_event_id`` so they
+draw muted on charts but are excluded from alerts, notifications, open signals,
+and badges. :func:`retag_planned_anomalies` recomputes tags idempotently for
+the whole project after detection or planned-event writes.
 """
 
 from __future__ import annotations
@@ -36,19 +30,12 @@ NOT_FOUND_DETAIL = "Planned event not found"
 
 
 def retag_planned_anomalies(session: Session, project_id: uuid.UUID) -> int:
-    """Tag the project's anomalies with the planned event that expected them.
+    """Recompute ``planned_event_id`` for the project's anomalies and return how many are tagged.
 
-    Clears every tag the project's events hold, then walks the events oldest
-    window first and tags each untagged anomaly whose bucket is in
-    ``[starts_at, ends_at)``, whose direction matches (a NULL direction expects
-    either) and whose series matches (a NULL scope covers the project). Where
-    two events overlap, the earlier one keeps the anomaly. Returns how many rows
-    are tagged; commits nothing.
-
-    The project's anomalies are its scans' rows plus its catalog metrics' rows,
-    which carry no scan config and are keyed by ``scope_ref = str(metric id)``.
-    The metric ids are read here rather than cast in SQL, because the stored
-    text of a UUID differs between PostgreSQL and SQLite.
+    Does not commit. The first event by ``(starts_at, created_at, id)`` wins an overlap.
+    The window is ``[starts_at, ends_at)``. A NULL direction or a NULL scope matches any.
+    Metric anomalies have no scan and are matched by ``scope_ref``. Their ids are read
+    into Python because UUID text differs between PostgreSQL and SQLite.
     """
     project_events = select(PlannedEvent.id).where(PlannedEvent.project_id == project_id)
     session.execute(
@@ -114,14 +101,11 @@ def planned_event_for(
     bucket: datetime,
     direction: str,
 ) -> PlannedEvent | None:
-    """The planned event that would tag a signal, decided in memory.
+    """Pure in-memory twin of :func:`retag_planned_anomalies` for detector dry runs.
 
-    The pure twin of :func:`retag_planned_anomalies` for a signal that is not a
-    stored row (a detector dry run). Same rule and same order: of the events whose
-    window ``[starts_at, ends_at)`` holds the bucket, whose direction matches (a
-    NULL direction expects either) and whose series matches (a NULL scope covers
-    the project), the one that sorts first by ``(starts_at, created_at, id)``
-    wins. ``events`` must all belong to the signal's project.
+    Matches ``[starts_at, ends_at)``, optional direction, and optional scope,
+    breaking overlaps by ``(starts_at, created_at, id)``. Caller must pass only
+    events belonging to the signal's project.
     """
     moment = to_utc(bucket)
     matching = [

@@ -14,28 +14,14 @@ from tripl.core.intervals import INTERVALS
 # the ``recent_window`` argument below; callers that pass nothing keep this value.
 RECENT_SIGNAL_WINDOW = timedelta(hours=24)
 
-# An open signal is only fresh while its anomaly bucket sits within this many
-# scan intervals of ``now``. Two things depend on it, and they pull in opposite
-# directions:
-#
-#   * a CAP, so a scan that stops collecting cannot leave its final anomaly —
-#     still topping ``max(bucket)`` — classified as open forever, red while the
-#     charts are empty;
-#   * a FLOOR, so a grid coarser than the wall-clock window is not measured
-#     against a window shorter than one of its own buckets.
-#
-# Both are ``max(recent_window, N * interval)``, so sub-daily scans keep exactly
-# the configured window and only long grids move. ``worker.tasks.metrics.signals``
-# does NOT import this name: it reaches the constant only through
-# ``classify_signal_state``, so there is no second copy to drift. It used to keep
-# a mirror, and the mirror drifted twice;
-# ``test_monitors_summary`` pins that the name is absent from ``signals`` so a
-# re-introduced copy fails loudly.
+# Interval multiplier for ``_freshness_horizon``: caps stopped scans so their
+# final anomaly cannot stay open forever, while flooring coarse grids at
+# ``max(recent_window, 3 * interval)``. ``worker.tasks.metrics.signals`` must
+# not import this constant (pinned by ``test_monitors_summary.py``) and reaches
+# it only through :func:`classify_signal_state`.
 LATEST_SCAN_STALE_INTERVALS = 3
 
-# ScanInterval enum string (e.g. "1d") -> wall-clock duration. Built from
-# core.intervals so this module carries no second interval table; callers pass
-# config.interval.
+# Maps ``ScanInterval`` code (for example ``"1d"``) to its duration from ``core.intervals``.
 _SCAN_INTERVAL_DELTAS: dict[str, timedelta] = {code: spec.delta for code, spec in INTERVALS.items()}
 
 
@@ -51,12 +37,11 @@ def scan_interval_to_timedelta(interval: str | None) -> timedelta | None:
 
 
 def recent_signal_window_from_hours(hours: int | None) -> timedelta | None:
-    """Map a project's configured freshness window (in hours) to a ``timedelta``.
+    """Convert a project's configured freshness window in hours to a ``timedelta``.
 
-    Returns ``None`` for an absent/unset value so callers can hand the result
-    straight to ``classify_signal_state``'s ``recent_window`` and land on the
-    default ``RECENT_SIGNAL_WINDOW``. Takes an ``int`` rather than an ORM row so
-    this module needs no model import.
+    Returns ``None`` when unset so callers can pass it directly to
+    ``classify_signal_state`` to use ``RECENT_SIGNAL_WINDOW``. Accepts an
+    ``int`` rather than an ORM row to avoid a model import here.
     """
     if hours is None:
         return None
@@ -67,21 +52,12 @@ def _freshness_horizon(
     interval: timedelta | None,
     recent_window: timedelta = RECENT_SIGNAL_WINDOW,
 ) -> timedelta:
-    """How long an anomaly bucket keeps a signal open, floored at the series' own grid.
+    """Return how long an anomaly stays open, floored at ``LATEST_SCAN_STALE_INTERVALS * interval``.
 
-    A wall-clock window shorter than one bucket cannot describe freshness: on a
-    daily grid the newest anomaly the detector may emit is already a full bucket
-    behind the metric head — ingestion settling withholds the newest bucket from
-    emission — so a 24-hour window excludes it and the signal reads as closed
-    however large it was. Weekly is worse: 24 hours is a seventh of one bucket.
-    Flooring at ``LATEST_SCAN_STALE_INTERVALS`` buckets is inert on every grid up
-    to 6h (``max(24h, 18h)`` is still 24h) and only bites where the window was
-    narrower than the data it measures.
-
-    It does override a project's own ``recent_signal_window_hours`` on a long
-    grid — 6 hours on a daily scan becomes 72 — and that is deliberate: the
-    setting exists to age out burned-out spikes sooner, not to hide every signal
-    a scan can produce.
+    Settling delays daily and weekly anomalies by at least one bucket, so a bare
+    24h window would close them immediately. The floor deliberately overrides a
+    shorter ``recent_signal_window_hours``, which would hide every signal of a coarse
+    scan. With a 24h window the floor changes nothing on intervals up to 6h.
     """
     if interval is None:
         return recent_window
@@ -94,16 +70,11 @@ def scan_liveness_cutoff(
     recent_window: timedelta | None,
     now: datetime | None = None,
 ) -> datetime:
-    """Oldest bucket that can still prove a collector is alive.
+    """Return the oldest bucket that still proves a collector is alive.
 
-    Callers that must ASK the database for a scan's newest bucket (rather than
-    deriving it from rows they already hold) use this to bound the query: a
-    bucket older than this cutoff would fail ``_bucket_is_recent`` inside
-    ``_outage_is_still_running`` anyway, so filtering it out in SQL discards
-    nothing and keeps the read off an unbounded ``event_metrics`` scan. Derived
-    from the same horizon rule as the classification itself, because a probe
-    measured against a different window than the decision it feeds is exactly
-    how the two signal paths drifted before.
+    Bounds SQL queries for a scan's newest bucket so they avoid scanning all of
+    ``event_metrics``. Derived from :func:`_freshness_horizon` so SQL filtering
+    matches :func:`_outage_is_still_running`.
     """
     reference = to_utc(now) if now is not None else datetime.now(UTC)
     window = recent_window if recent_window is not None else RECENT_SIGNAL_WINDOW
@@ -113,14 +84,11 @@ def scan_liveness_cutoff(
 def latest_bucket_by_scan(
     rows: Iterable[tuple[uuid.UUID | None, datetime | None]],
 ) -> dict[uuid.UUID, datetime]:
-    """Newest bucket collected per scan config — the "is this collector alive" probe.
+    """Compute the newest collected bucket per scan config for ``scan_latest_bucket``.
 
-    Fed to ``classify_signal_state``'s ``scan_latest_bucket``. Shared because the
-    Anomalies page and the sidebar badge read it out of differently-shaped
-    metric-bucket maps, and those surfaces only agree while both derive scan
-    liveness by literally the same rule. Taking the max across every scope of a
-    scan (not just its project total) keeps the probe honest on a scan whose
-    per-event rows run ahead of its per-type rollup.
+    Shared by the Anomalies page and sidebar badge so both measure scan liveness
+    identically. Takes the max across all scopes of a scan so per-event rows
+    running ahead of per-type rollups still prove the collector is alive.
     """
     latest: dict[uuid.UUID, datetime] = {}
     for scan_config_id, bucket in rows:
@@ -139,47 +107,18 @@ def _outage_is_still_running(
     scan_latest_bucket: datetime | None,
     cutoff: datetime,
 ) -> bool:
-    """Whether a persisted outage anchor still describes the CURRENT series.
+    """Return whether a persisted zero-actual outage anchor is still ongoing.
 
-    Only meaningful from inside ``classify_signal_state``'s
-    ``anomaly_bucket >= latest_metric_bucket`` branch, which already establishes
-    the second half of the question: the scope has stored nothing newer than the
-    anomaly, so it has emitted nothing since. This adds the facts that turn that
-    into "still down":
+    Called by :func:`classify_signal_state` once the scope has no newer bucket.
+    For scan-backed count scopes (matching ``_collapse_outage_runs``), requires:
+    - ``anomaly_actual_count == 0`` (single onset anchor, never re-emitted).
+    - ``scan_latest_bucket`` within ``cutoff`` (collector is still alive).
+    - ``anomaly_expected_count > 0`` (stops 0-vs-0 rows staying open forever).
 
-      * the ANCHOR ROW says the scope was at zero when it was announced
-        (``actual_count == 0``). ``_collapse_outage_runs`` gives an outage
-        exactly one such row and never re-emits it, so this row is the whole
-        announcement — there will not be a fresher one to age against;
-      * the SCAN is still collecting something (``scan_latest_bucket`` inside
-        the same freshness horizon), so the silence belongs to this scope rather
-        than to a collector that stopped. Without it the very cap the
-        latest-scan branch exists for would be gone, and a switched-off scan
-        would pin its final anomaly red forever;
-      * and the anchor row says there was something to LOSE
-        (``expected_count > 0``). A scope that was expected to emit nothing and
-        emitted nothing is not an incident, and it is the one shape this
-        predicate alone can end: an empty scope stores no metric row, so its own
-        head stays frozen AT the anchor and the latest-scan branch above is true
-        for it forever. Production carried 14 such rows — "spike, 0 actual vs 0
-        expected", written by ``_detect_trend_shift`` on a project running
-        ``min_expected_count = 0`` — open since the day they were detected,
-        invisible below the magnitude gate but permanently inflating the
-        denominator the Anomalies page states out loud.
-
-    The three inputs are deliberately NOT symmetrical in how ``None`` is read.
-    The first two are evidence FOR an outage, so an unanswered one cannot prove
-    it and returns False. ``anomaly_expected_count`` is a DISQUALIFIER, so an
-    unanswered one cannot disqualify and is ignored: a caller that supplies the
-    pair but not the expectation keeps exactly today's answer instead of quietly
-    closing an incident that is still running — the regression an earlier
-    fix addressed, and by far the more expensive of the two ways to be wrong here. Every
-    caller that can answer it should, and all of them do.
-
-    Callers that cannot answer the pair — catalog ``metric`` scopes have no scan
-    to ask, and a fractional series' 0.0 is a value rather than "emitted nothing"
-    — pass neither and land exactly where they did before. COUNT-shaped,
-    scan-backed scopes only, matching ``_collapse_outage_runs``.
+    Asymmetric ``None``: missing ``anomaly_actual_count`` or
+    ``scan_latest_bucket`` returns ``False`` (excluding catalog ``metric``
+    scopes), while missing ``anomaly_expected_count`` is ignored so callers
+    without it never close a live outage.
     """
     if anomaly_actual_count is None or anomaly_actual_count > 0:
         return False
@@ -202,33 +141,17 @@ def classify_signal_state(
     scan_latest_bucket: datetime | None = None,
     emission_lag: timedelta = timedelta(0),
 ) -> str | None:
-    """Classify one anomaly as ``"latest_scan"``, ``"recent"`` or closed (``None``).
+    """Classify one anomaly as ``"latest_scan"``, ``"recent"``, or closed (``None``).
 
-    The single classifier for BOTH signal paths — the request path that renders
-    the Anomalies page, the badge, the catalog and the drilldown, and the
-    worker's alert-candidacy pass in ``worker.tasks.metrics.signals``. The worker
-    imports it from here: a second copy that drifts shows a signal open on the
-    page while the alerting path treats it as closed.
+    Single classifier shared by UI surfaces and ``worker.tasks.metrics.signals``
+    so display and alerting agree on open signals.
 
-    The optional inputs below are the ones only some callers can answer, and each
-    defaults to the value that reproduces the behaviour of a caller that cannot:
-
-    * ``emission_lag`` — how far behind the metric head the newest EMITTABLE
-      anomaly can sit. Detection withholds the newest ``settling_buckets`` of a
-      series from emission, so a scope that is still emitting can never carry an
-      anomaly at or after its own head; the alert path measures the head that far
-      back so a live scope can reach the latest-scan branch at all. It is exactly
-      a shift of the head, i.e. ``emission_lag=L`` answers what
-      ``latest_metric_bucket - L`` would. The display path passes nothing, keeping
-      the raw head and the classification the API has always rendered;
-    * ``anomaly_actual_count`` / ``scan_latest_bucket`` — the outage re-check, see
-      ``_outage_is_still_running``. Callers that cannot answer both (a catalog
-      metric has no scan to probe, and a fractional series' ``0.0`` is a value
-      rather than silence) pass neither and land where they did before;
-    * ``anomaly_expected_count`` — the third input to that same re-check, and the
-      only one whose ``None`` means "ignore" rather than "cannot conclude". Every
-      caller that passes the pair above should pass this too; the polarity is
-      explained in ``_outage_is_still_running``.
+    - ``emission_lag`` shifts ``latest_metric_bucket`` back by the settling
+      withhold so the alert path can reach ``"latest_scan"`` on emitting scopes
+      (display paths pass 0).
+    - ``anomaly_actual_count``, ``anomaly_expected_count``, and
+      ``scan_latest_bucket`` feed :func:`_outage_is_still_running` for
+      scan-backed count scopes (omitted for catalog ``metric`` scopes).
     """
     # No stored metric values means there is no live scan to anchor recency on, so
     # there is nothing to keep open — treat the signal as closed.
@@ -236,8 +159,7 @@ def classify_signal_state(
         return None
 
     reference = to_utc(now) if now is not None else datetime.now(UTC)
-    # Absent per-project override, every branch below behaves exactly as it did
-    # when the 24h constant was read directly.
+    # Without a per-project override, use the default 24h window.
     window = recent_window if recent_window is not None else RECENT_SIGNAL_WINDOW
     horizon = _freshness_horizon(interval, window)
 
@@ -260,13 +182,9 @@ def classify_signal_state(
         # A stopped scan's final anomaly still tops max(bucket) but is stale in
         # wall-clock terms; fall through to the recent-window / closed checks.
 
-    # Same horizon as the branch above, and for the same reason. Ingestion
-    # settling withholds the newest bucket(s) from EMISSION, so a scope that is
-    # still emitting can never carry an anomaly at or after its own metric head
-    # — the branch above is unreachable for anything alive, and this one decides
-    # every live signal. Measuring it against a bare 24 hours closed every signal
-    # on a daily or weekly scan outright, since the newest emittable anomaly
-    # there is already a whole bucket old.
+    # Uses the same ``horizon`` because settling withholds the newest bucket(s)
+    # from emission, so live emitting scopes land here and a bare 24h cutoff
+    # would close every daily or weekly signal.
     recent_cutoff = reference - horizon
     if _bucket_is_recent(anomaly_bucket, recent_cutoff):
         return "recent"
@@ -335,33 +253,18 @@ def summarize_monitor_states(
     now: datetime,
     interval_of: MonitorStateInterval | None = None,
 ) -> MonitorRollup:
-    """Roll a rule's per-scope alert states into a single monitor status.
+    """Roll a rule's per-scope alert states into ``firing``, ``warning``, or ``healthy``.
 
-    * firing  — at least one active scope with an anomaly inside the freshness
-      horizon alert dispatch judges it by
-    * warning — active scopes exist, but none have a recent anomaly (stale/open)
-    * healthy — no active scopes
+    - ``firing``: at least one active scope within ``max(24h, 3 * interval)``.
+    - ``warning``: active scopes exist, none within the horizon.
+    - ``healthy``: no active scopes.
 
-    Deliberately NOT narrowed by the project's configured open-signal window:
-    this summarizes ALERT state, and alert dispatch ignores that setting too
-    (see ``worker.tasks.metrics.signals._get_latest_active_anomalies``), so a
-    monitor must not read "healthy" while its rule is still delivering.
-
-    It DOES follow dispatch's interval floor: dispatch keeps a scope open for
-    ``max(24h, 3 x interval)`` of its own grid, so a daily or weekly anomaly it
-    is still delivering sits well past a bare 24 hours. Judging that against
-    ``now - 24h`` read "warning" — firing_count 0, the sidebar badge off —
-    while the alert was being sent. ``interval_of`` resolves
-    each state's grid; a caller that passes nothing, or a state it cannot
-    resolve, falls back to the bare 24-hour window.
-
-    It does NOT follow dispatch's still-running-outage re-check
-    (``_outage_is_still_running``): dispatch keeps a zero-actual outage anchor
-    live for as long as its scan keeps collecting, while this rollup sees only
-    ``last_anomaly_bucket`` (the onset, which never advances). A monitor on an
-    outage older than the horizon therefore reads "warning" while dispatch still
-    holds the state active. Closing that gap needs the anchor's counts and the
-    scan's latest bucket, which ``AlertRuleState`` does not carry.
+    Ignores per-project ``recent_signal_window_hours``, as alert dispatch does except
+    for demo projects, where ``_alert_recent_window`` can widen the window past 24h.
+    Resolves each state's grid via ``interval_of`` and falls back to 24h.
+    Does not run ``_outage_is_still_running`` because ``AlertRuleState`` stores
+    only onset ``last_anomaly_bucket``, so long outages past the horizon read
+    ``warning`` while dispatch still holds them active.
     """
     active = [state for state in states if state.is_active]
     firing = firing_monitor_states(states, now=now, interval_of=interval_of)
