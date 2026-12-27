@@ -1404,29 +1404,17 @@ def test_a_buffered_metric_alert_survives_deleting_a_scan_config(
 def test_a_project_global_metric_alert_is_delivered_by_the_digest(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """THE GATE. A NULL-anchored buffered row must be SENT, not skipped and deleted.
+    """A NULL-anchored buffered row is minted as a NULL-scan digest delivery.
 
-    ``_build_digest`` groups by ``(rule_id, scan_config_id)``, resolves the config
-    from a dict loaded by id, and ``continue``s when it finds none — while every
-    claimed row is deleted unconditionally at the end of the same function. A
-    metric row storing NULL would therefore be dropped from every digest AND
-    destroyed, silently and permanently, within a minute of the new worker
-    booting (the flusher ticks every 60s).
-
-    So the assertion is deliberately two-sided: a delivery EXISTS, carrying the
-    metric item and a real scan name, and the buffer emptied. A test that only
-    checked the buffer emptied would pass while losing the alert.
-
-    Delete the ``project_global_config`` fallback in ``alert_flush`` and the
-    delivery assertions go red while the buffer one still passes — which is the
-    whole reason both are here.
+    ``_build_digest`` groups by ``(rule_id, scan_config_id)`` and passes
+    ``config=None`` for the project-global group, producing a delivery with
+    ``scan_config_id=None`` and ``scan_name=None`` while emptying the buffer.
     """
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         _put_on_a_cadence(session, destination)
         scope_ref = str(uuid.uuid4())
         _buffer_metric(session, config, destination, rule, scope_ref=scope_ref)
-        config_id, config_name = config.id, config.name
 
     result, enqueued = _run_flush(sync_session_factory)
 
@@ -1443,38 +1431,43 @@ def test_a_project_global_metric_alert_is_delivered_by_the_digest(
         )
         assert [item.scope_type for item in items] == [_METRIC_SCOPE]
         assert [item.scope_ref for item in items] == [scope_ref]
-        # The delivery is ATTRIBUTED to a scan (its column is NOT NULL and the
-        # inbox INNER JOINs on it) even though the signal belongs to no scan.
-        # Presentation, resolved deterministically — it keys nothing.
-        assert delivery.scan_config_id == config_id
+        assert delivery.scan_config_id is None
         snapshot = delivery.payload_snapshot
         assert isinstance(snapshot, dict)
-        assert snapshot["scan_name"] == config_name
+        assert snapshot["scan_name"] is None
         assert session.execute(select(AlertPendingItem)).scalars().all() == []
 
 
-def test_a_project_global_metric_row_with_no_scan_left_is_skipped_not_raised(
+def test_a_project_global_metric_row_with_no_scan_left_is_delivered_with_null_scan(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """The genuinely unresolvable case still degrades the way the deleted-rule one does.
-
-    A project whose every scan config has been deleted has nothing to render a
-    digest against, so the ``continue`` has to stand — and the row still has to
-    be claimed, or the flusher would retry it every 60 seconds forever.
-    """
+    """A project with no scan left still delivers a buffered project-global metric."""
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         _put_on_a_cadence(session, destination)
-        _buffer_metric(session, config, destination, rule, scope_ref=str(uuid.uuid4()))
+        scope_ref = str(uuid.uuid4())
+        _buffer_metric(session, config, destination, rule, scope_ref=scope_ref)
         session.delete(config)
         session.commit()
 
     result, enqueued = _run_flush(sync_session_factory)
 
-    assert result["deliveries"] == 0
-    assert enqueued == []
+    assert result["deliveries"] == 1
+    assert len(enqueued) == 1
     with sync_session_factory() as session:
-        assert session.execute(select(AlertDelivery)).scalars().all() == []
+        delivery = session.execute(select(AlertDelivery)).scalars().one()
+        assert delivery.scan_config_id is None
+        snapshot = delivery.payload_snapshot
+        assert isinstance(snapshot, dict)
+        assert snapshot["scan_name"] is None
+        items = (
+            session.execute(
+                select(AlertDeliveryItem).where(AlertDeliveryItem.delivery_id == delivery.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert [(item.scope_type, item.scope_ref) for item in items] == [(_METRIC_SCOPE, scope_ref)]
         assert session.execute(select(AlertPendingItem)).scalars().all() == []
 
 

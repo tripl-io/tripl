@@ -24,6 +24,7 @@ from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_PLAIN,
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
+    PROJECT_WIDE_SCAN_LABEL,
     AlertTemplateContext,
     alert_scope_label,
     drift_statement,
@@ -192,13 +193,17 @@ class RenderRequest:
     delivery: AlertDelivery
     destination: AlertDestination
     rule: AlertRule
-    scan_name: str
+    scan_name: str | None
     project: Project | None
     org_slug: str = ""
     # The compact grouped layout, from the flag the dispatcher stamped on the
     # snapshot: the destination's cadence may have changed since.
     digest: bool = False
     facts: Mapping[uuid.UUID, ItemFacts] = field(default_factory=dict)
+
+    @property
+    def scan_label(self) -> str:
+        return self.scan_name or PROJECT_WIDE_SCAN_LABEL
 
     @property
     def message_format(self) -> str:
@@ -215,7 +220,7 @@ def build_render_request(
     *,
     destination: AlertDestination,
     rule: AlertRule,
-    scan_config: ScanConfig,
+    scan_config: ScanConfig | None,
     project: Project | None,
 ) -> RenderRequest:
     snapshot = delivery.payload_snapshot
@@ -228,7 +233,7 @@ def build_render_request(
         delivery=delivery,
         destination=destination,
         rule=rule,
-        scan_name=scan_config.name,
+        scan_name=scan_config.name if scan_config is not None else None,
         project=project,
         org_slug=_org_slug_of(project, session),
         digest=digest,
@@ -236,7 +241,7 @@ def build_render_request(
             session,
             list(delivery.items),
             scan_config_id=delivery.scan_config_id,
-            scan_interval=scan_config.interval,
+            scan_interval=scan_config.interval if scan_config is not None else None,
             owners_project_id=delivery.project_id if names_owners else None,
         ),
     )
@@ -246,7 +251,7 @@ def load_item_facts(
     session: Session,
     items: list[AlertDeliveryItem],
     *,
-    scan_config_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
     scan_interval: str | None,
     owners_project_id: uuid.UUID | None = None,
 ) -> dict[uuid.UUID, ItemFacts]:
@@ -345,9 +350,11 @@ def _event_owner_names(
 
 
 def _load_item_trend(
-    session: Session, scan_config_id: uuid.UUID, item: AlertDeliveryItem
+    session: Session, scan_config_id: uuid.UUID | None, item: AlertDeliveryItem
 ) -> tuple[str, str]:
     """``(sparkline, top_movers)``, both empty when the read fails."""
+    if scan_config_id is None:
+        return "", ""
     try:
         return build_alert_item_context(
             session,
@@ -363,7 +370,7 @@ def _load_item_trend(
 
 def _load_item_attribution(
     session: Session,
-    scan_config_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
     item: AlertDeliveryItem,
 ) -> str:
     """The stored attribution one-liner for a volume item, or ``""``.
@@ -372,7 +379,7 @@ def _load_item_attribution(
     at detection time — so the alert quotes the same numbers as the Why panel.
     Best-effort like the sparkline: a failed read costs the line, not the alert.
     """
-    if item.scope_type not in _ATTRIBUTION_SCOPES:
+    if scan_config_id is None or item.scope_type not in _ATTRIBUTION_SCOPES:
         return ""
     try:
         with session.no_autoflush:
@@ -457,7 +464,7 @@ def _render_delivery_message(
         "channel": escape_alert_value(destination.type, message_format),
         "destination_name": escape_alert_value(destination.name, message_format),
         "rule_name": escape_alert_value(rule.name, message_format),
-        "scan_name": escape_alert_value(request.scan_name, message_format),
+        "scan_name": escape_alert_value(request.scan_label, message_format),
         "matched_count": escape_alert_value(rendered_count, message_format),
         "items_count": escape_alert_value(rendered_count, message_format),
         "items_text": build_items_text(
@@ -774,7 +781,7 @@ def _build_ai_explanation(
     zone = resolve_timezone(request.project_timezone)
     lines: list[str] = [
         f"Project: {request.project.name if request.project else ''}",
-        f"Scan: {request.scan_name}",
+        f"Scan: {request.scan_label}",
         f"Times are in {zone.key}.",
         "Alert items:",
     ]
@@ -997,7 +1004,7 @@ def _build_webhook_payload(
     *,
     destination: AlertDestination,
     rule: AlertRule,
-    scan_name: str,
+    scan_name: str | None,
     project: Project | None,
     message: str,
 ) -> dict[str, object]:
@@ -1010,7 +1017,10 @@ def _build_webhook_payload(
         },
         "destination": {"id": str(destination.id), "name": destination.name},
         "rule": {"id": str(rule.id), "name": rule.name},
-        "scan": {"id": str(delivery.scan_config_id), "name": scan_name},
+        "scan": {
+            "id": str(delivery.scan_config_id) if delivery.scan_config_id is not None else None,
+            "name": scan_name,
+        },
         "matched_count": delivery.matched_count,
         "message": message,
         "items": [_webhook_item_payload(item) for item in delivery.items],

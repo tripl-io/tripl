@@ -7,6 +7,7 @@ import {
   alertInboxStatusLabel,
   bulkInboxActionSuccessMessage,
   bulkMuteConfirmMessage,
+  deliveryScanLabel,
   inboxActionSuccessMessage,
   incidentDirectionGlyph,
   incidentLargestChangeLabel,
@@ -351,6 +352,46 @@ describe('the confirmation names the whole suppression key', () => {
     expect(message).toContain('Snowplow Pageviews (iOS)')
     expect(message).toContain('Volume rule')
     expect(message).toContain('Nothing else is silenced')
+  })
+
+  it('drops scan clauses when the incident has no scan', () => {
+    const timed = muteConfirmMessage(
+      makeGroup({
+        scope_type: 'metric',
+        scope_types: ['metric'],
+        scope_names: ['Revenue'],
+        scan_names: [],
+      }),
+      '2026-08-19T10:00:00Z',
+    )
+
+    expect(timed).toContain('Silences "drop · metric" on Revenue, via Volume rule, until ')
+    expect(timed).not.toContain('from ')
+    expect(timed).not.toContain('another scan')
+    expect(timed).not.toContain('this scan')
+    expect(timed).toContain(
+      'Nothing else is silenced: the same scope moving the other way, a different kind of signal on it or another rule all still alert.',
+    )
+
+    const openEnded = muteConfirmMessage(
+      makeGroup({
+        scope_type: 'metric',
+        scope_types: ['metric'],
+        scope_names: ['Revenue'],
+        scan_names: [],
+      }),
+      null,
+    )
+    expect(openEnded).toContain('via Volume rule, with no end date')
+    expect(openEnded).not.toContain('from ')
+    expect(openEnded).not.toContain('another scan')
+  })
+})
+
+describe('deliveryScanLabel', () => {
+  it('returns the scan name when present and Project-wide when null', () => {
+    expect(deliveryScanLabel('Main scan')).toBe('Main scan')
+    expect(deliveryScanLabel(null)).toBe('Project-wide')
   })
 })
 

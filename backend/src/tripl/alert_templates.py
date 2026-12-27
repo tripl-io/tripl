@@ -141,7 +141,7 @@ ALERT_TEMPLATE_VARIABLES: dict[str, str] = {
     "channel": "Destination channel",
     "destination_name": "Destination name",
     "rule_name": "Rule name",
-    "scan_name": "Scan config name",
+    "scan_name": 'Scan name, or "Project-wide" for an alert no scan produced',
     "matched_count": "Number of matched alert items",
     "items_count": "Alias for matched_count",
     "items_text": "Preformatted list of all matched alert items",
@@ -412,6 +412,9 @@ METRIC_UNIT_PERCENT = "%"
 
 # What the percent parenthetical says when there is nothing to divide by.
 NO_BASELINE_LABEL = "no baseline"
+
+# Label used in rendered alert text for a delivery no scan produced.
+PROJECT_WIDE_SCAN_LABEL = "Project-wide"
 
 # The ``local_notice`` a ``demo_sink`` delivery carries in its payload snapshot.
 # One constant for both writers — the demo seeder that records the initial

@@ -639,13 +639,13 @@ class AlertDeliveryItemResponse(BaseModel):
 class AlertDeliveryResponse(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
-    scan_config_id: uuid.UUID
+    scan_config_id: uuid.UUID | None
     scan_job_id: uuid.UUID | None
     destination_id: uuid.UUID
     rule_id: uuid.UUID
     destination_name: str
     rule_name: str
-    scan_name: str
+    scan_name: str | None
     status: AlertDeliveryStatus
     channel: AlertDestinationType
     matched_count: int

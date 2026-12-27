@@ -114,7 +114,7 @@ class _Draft:
 class _Scope:
     """One distinct scope of the group, as its newest item describes it."""
 
-    scan_config_id: uuid.UUID
+    scan_config_id: uuid.UUID | None
     scope_type: str
     scope_ref: str
     scope_name: str

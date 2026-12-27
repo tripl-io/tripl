@@ -36,7 +36,7 @@ _ATTRIBUTION_SCOPES = frozenset({SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EV
 
 def _build_attribution_lines(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     anomalies: list[AlertMatchCandidate],
 ) -> dict[tuple[str, str], str]:
     """Map ``(scope_type, scope_ref)`` to its stored attribution one-liner.
@@ -45,6 +45,8 @@ def _build_attribution_lines(
     candidate id) because digest flushes rebuild candidates from the pending
     buffer. Best-effort: read failures omit lines without failing delivery.
     """
+    if config is None:
+        return {}
     candidates = [
         anomaly
         for anomaly in anomalies
@@ -88,7 +90,7 @@ def _load_enabled_alert_destinations(
 
 
 def _build_delivery_snapshot(
-    config: ScanConfig,
+    config: ScanConfig | None,
     *,
     project_slug: str,
     org_slug: str,
@@ -139,7 +141,7 @@ def _build_delivery_snapshot(
         "project_slug": project_slug,
         # The project slug on its own names a project only inside one organization.
         "org_slug": org_slug,
-        "scan_name": config.name,
+        "scan_name": config.name if config is not None else None,
         "destination_name": destination.name,
         "rule_name": rule.name,
         "channel": destination.type,

@@ -788,7 +788,7 @@ def _incident_history(
 
 def _create_delivery(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     *,
     project_slug: str,
     rule: AlertRule,
@@ -812,7 +812,7 @@ def _create_delivery(
     # failure, which must not differ between the items of one delivery.
     app_base_url = app_settings_service.get_runtime_config_sync(session).app_base_url
     # Project slugs are unique only within their organization; resolve once.
-    org_slug = _get_org_slug(session, config.project_id)
+    org_slug = _get_org_slug(session, destination.project_id)
     # Read before the delivery row is added.
     attribution_lines = _build_attribution_lines(session, config, list(anomalies))
     # Read before the delivery is added, so it never counts itself.
@@ -834,8 +834,8 @@ def _create_delivery(
         # alert: by then the buffer rows are gone.
         snapshot["digest"] = True
     delivery = AlertDelivery(
-        project_id=config.project_id,
-        scan_config_id=config.id,
+        project_id=destination.project_id,
+        scan_config_id=config.id if config is not None else None,
         scan_job_id=scan_job_id,
         destination_id=destination.id,
         rule_id=rule.id,
@@ -904,7 +904,7 @@ def _create_delivery(
         )
         _touch_correlation_state(
             session,
-            project_id=config.project_id,
+            project_id=destination.project_id,
             correlation_group_id=item_group_id,
             # A digest line's ``bucket`` is its PEAK; the incident was
             # last seen at the end of its span.

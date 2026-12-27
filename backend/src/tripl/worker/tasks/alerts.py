@@ -452,9 +452,17 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
 
         destination = session.get(AlertDestination, delivery.destination_id)
         rule = session.get(AlertRule, delivery.rule_id)
-        scan_config = session.get(ScanConfig, delivery.scan_config_id)
+        scan_config = (
+            session.get(ScanConfig, delivery.scan_config_id)
+            if delivery.scan_config_id is not None
+            else None
+        )
         project = session.get(Project, delivery.project_id)
-        if destination is None or rule is None or scan_config is None:
+        if (
+            destination is None
+            or rule is None
+            or (delivery.scan_config_id is not None and scan_config is None)
+        ):
             raise ValueError(f"AlertDelivery {delivery_id} is missing related objects")
 
         is_demo_project = project is not None and project.is_demo
@@ -700,7 +708,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 delivery,
                 destination=destination,
                 rule=rule,
-                scan_name=scan_config.name,
+                scan_name=request.scan_name,
                 project=project,
                 message=text,
             )
@@ -846,7 +854,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     delivery,
                     destination=destination,
                     rule=rule,
-                    scan_name=scan_config.name,
+                    scan_name=request.scan_name,
                     project=project,
                     message=text,
                 ),
@@ -897,7 +905,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     delivery,
                     destination=destination,
                     rule=rule,
-                    scan_name=scan_config.name,
+                    scan_name=request.scan_label,
                     project=project,
                     message=text,
                 ),

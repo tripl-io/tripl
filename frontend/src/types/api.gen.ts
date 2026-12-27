@@ -6172,15 +6172,12 @@ export interface components {
             rule_id: string;
             /** Rule Name */
             rule_name: string;
-            /**
-             * Scan Config Id
-             * Format: uuid
-             */
-            scan_config_id: string;
+            /** Scan Config Id */
+            scan_config_id: string | null;
             /** Scan Job Id */
             scan_job_id: string | null;
             /** Scan Name */
-            scan_name: string;
+            scan_name: string | null;
             /** Sent At */
             sent_at: string | null;
             status: components["schemas"]["AlertDeliveryStatus"];
@@ -6312,15 +6309,12 @@ export interface components {
             rule_id: string;
             /** Rule Name */
             rule_name: string;
-            /**
-             * Scan Config Id
-             * Format: uuid
-             */
-            scan_config_id: string;
+            /** Scan Config Id */
+            scan_config_id: string | null;
             /** Scan Job Id */
             scan_job_id: string | null;
             /** Scan Name */
-            scan_name: string;
+            scan_name: string | null;
             /** Sent At */
             sent_at: string | null;
             status: components["schemas"]["AlertDeliveryStatus"];

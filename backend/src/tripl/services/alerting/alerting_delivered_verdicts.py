@@ -48,7 +48,7 @@ def _key_of(
 
 async def still_flagged_by_item(
     session: AsyncSession,
-    scan_config_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
     items: Sequence[AlertDeliveryItem],
     *,
     now: datetime | None = None,

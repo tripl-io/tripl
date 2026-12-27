@@ -46,7 +46,7 @@ import { InertScopeNotice, inertScopeSentence, type DriftScope } from './alertin
 import type { AlertDelivery, MonitorDetail, MonitorFiringScope } from '@/types'
 import { useCanWriteProject } from '@/lib/permissions'
 import { getScopeMonitoringPath } from '@/lib/monitoring'
-import { formatIncidentCount, scopeKindLabel } from '@/lib/alertStatus'
+import { deliveryScanLabel, formatIncidentCount, scopeKindLabel } from '@/lib/alertStatus'
 import { formatPercentDelta } from '@/lib/percentDelta'
 import { alertDeliveryKey } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -828,7 +828,7 @@ function DeliveryRow({
         <Chip variant="outline" size="xs">
           {channelLabel(delivery.channel)}
         </Chip>
-        <span className="min-w-0 flex-1 truncate text-body-sm font-medium">{delivery.scan_name}</span>
+        <span className="min-w-0 flex-1 truncate text-body-sm font-medium">{deliveryScanLabel(delivery.scan_name)}</span>
         {/* A count and a relative time: sans with tabular digits. */}
         {delivery.matched_count > 0 ? (
           <button
