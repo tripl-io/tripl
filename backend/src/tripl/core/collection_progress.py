@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from tripl.core.bucketing import to_utc
+from tripl.core.bucketing import floor_to_bucket, to_utc
 
 
 def collection_progress_to(
@@ -32,3 +32,13 @@ def collection_progress_to(
         (candidate for candidate in (value_progress_to, watermark_to) if candidate is not None),
         default=None,
     )
+
+
+def latest_settled_at(now: datetime, interval: str, settling: timedelta) -> datetime:
+    """Instant when the newest bucket settled as of ``now`` became scoreable.
+
+    A monitored fact/SQL metric whose ``last_collected_at`` predates this moment
+    was collected before its newest bucket finished settling, so it is due for a
+    second pass that scores and alerts on it without waiting a full interval.
+    """
+    return floor_to_bucket(to_utc(now) - settling, interval) + settling

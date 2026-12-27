@@ -751,7 +751,7 @@ def test_delivery_records_a_measured_percent_delta_for_a_negative_baseline(
             evaluation_end=_EVAL_TO,
         )
         session.commit()
-        metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
         session.commit()
 
         items = list(session.execute(select(AlertDeliveryItem)).scalars())

@@ -234,7 +234,9 @@ def test_alert_rule_delivers_metric_anomaly_when_included(
         config, metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
 
-        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        delivery_ids = metrics_dispatch.prepare_metric_deliveries(
+            session, config.project_id, [metric.id]
+        )
 
         assert len(delivery_ids) == 1
         delivery = session.execute(select(AlertDelivery)).scalar_one()
@@ -250,10 +252,12 @@ def test_alert_rule_skips_metric_anomaly_when_excluded(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     with sync_session_factory() as session:
-        config, _metric = _seed_spiked_metric(session)
+        config, metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=False)
 
-        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        delivery_ids = metrics_dispatch.prepare_metric_deliveries(
+            session, config.project_id, [metric.id]
+        )
 
         assert delivery_ids == []
         assert session.execute(select(AlertDelivery)).scalars().all() == []
@@ -533,18 +537,18 @@ def _add_second_config(session: Session, config: ScanConfig) -> ScanConfig:
 def test_metric_scope_cooldown_shared_across_scan_configs(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """Metric anomalies fire ONE alert per project, not one per scan config.
+    """Metric anomalies fire ONE alert per project, under a NULL-partition cooldown.
 
-    Metric-scope rows are project-global. Keying AlertRuleState on each config's
+    Metric-scope rows are project-global. Keying AlertRuleState on a config's
     id would give each config its own cooldown clock and re-deliver the same
     anomaly N times. A NULL scan_config_id — the project-global key — makes the cooldown global.
     """
     with sync_session_factory() as session:
-        config1, _metric = _seed_spiked_metric(session)
-        config2 = _add_second_config(session, config1)
+        config1, metric = _seed_spiked_metric(session)
+        _add_second_config(session, config1)
         _add_rule(session, config1, include_metrics=True)
 
-        first = metrics_dispatch._prepare_alert_deliveries(session, config1, scan_job_id=None)
+        first = metrics_dispatch.prepare_metric_deliveries(session, config1.project_id, [metric.id])
         assert len(first) == 1
 
         metric_states = list(
@@ -559,7 +563,9 @@ def test_metric_scope_cooldown_shared_across_scan_configs(
         metric_states[0].last_notified_at = datetime.now(UTC)
         session.commit()
 
-        second = metrics_dispatch._prepare_alert_deliveries(session, config2, scan_job_id=None)
+        second = metrics_dispatch.prepare_metric_deliveries(
+            session, config1.project_id, [metric.id]
+        )
         assert second == []
 
         states_after = list(
@@ -588,15 +594,12 @@ def test_sending_stamps_the_project_global_metric_state(
     from tripl.worker.tasks import alerts as alerts_task
 
     with sync_session_factory() as session:
-        config1, _metric = _seed_spiked_metric(session)
-        config2 = _add_second_config(session, config1)
-        # Deliver from either config: a metric-scope state is anchored on
-        # neither, so the lookup has to find it without one.
-        sending_config = config2
+        config1, metric = _seed_spiked_metric(session)
+        _add_second_config(session, config1)
         _add_rule(session, config1, include_metrics=True)
 
-        delivery_ids = metrics_dispatch._prepare_alert_deliveries(
-            session, sending_config, scan_job_id=None
+        delivery_ids = metrics_dispatch.prepare_metric_deliveries(
+            session, config1.project_id, [metric.id]
         )
         assert len(delivery_ids) == 1
         state = session.execute(
@@ -718,7 +721,7 @@ def _add_daily_config(session: Session, config: ScanConfig) -> ScanConfig:
     return daily
 
 
-def test_metric_alert_candidacy_ignores_which_scan_dispatches(
+def test_every_scan_judges_a_composition_metric_on_its_own_grid(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     """An ``event_composition`` metric is judged on ITS grid, not the caller's.
@@ -768,11 +771,14 @@ def test_metric_alert_candidacy_ignores_which_scan_dispatches(
         )
         session.commit()
 
-        under_hourly = metrics_signals._get_active_metric_anomaly_candidates(session, hourly)
-        under_daily = metrics_signals._get_active_metric_anomaly_candidates(session, daily)
-
-    assert set(under_daily) == {("metric", str(metric.id))}
-    assert set(under_hourly) == set(under_daily)
+        rule = _add_rule(session, hourly, include_metrics=True)
+        deliveries = [
+            metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+            for config in (daily, hourly)
+        ]
+        [state] = session.scalars(select(AlertRuleState).where(AlertRuleState.rule_id == rule.id))
+        assert [len(ids) for ids in deliveries] == [1, 0]
+        assert state.is_active is True, "the hourly run must not close what the daily one opened"
 
 
 # A settled head on the hourly grid: value and anomaly share a bucket two hours
@@ -838,11 +844,15 @@ def test_a_metric_that_left_active_stops_being_an_alert_candidate(
         session.commit()
 
         # Non-vacuous: while active this really is an open alert candidate.
-        while_active = metrics_signals._get_active_metric_anomaly_candidates(session, config)
+        while_active = metrics_signals._get_active_metric_anomaly_candidates(
+            session, config.project_id
+        )
 
         metric.status = parked.value
         session.commit()
-        after_parking = metrics_signals._get_active_metric_anomaly_candidates(session, config)
+        after_parking = metrics_signals._get_active_metric_anomaly_candidates(
+            session, config.project_id
+        )
 
     assert set(while_active) == {(SCOPE_METRIC, str(metric.id))}
     assert set(after_parking) == set()

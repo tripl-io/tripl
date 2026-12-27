@@ -264,7 +264,7 @@ def _signal_drafts(session: Session, config: ScanConfig) -> list[_Draft]:
     now = datetime.now(UTC)
     open_signals = [
         *_get_latest_active_anomalies(session, config).values(),
-        *_get_active_metric_anomaly_candidates(session, config).values(),
+        *_get_active_metric_anomaly_candidates(session, project_id).values(),
     ]
     triaged = _triaged(session, project_id, open_signals, now)
     signals = [anomaly for anomaly in open_signals if anomaly.id not in triaged]

@@ -215,7 +215,12 @@ def open_signals(monkeypatch: pytest.MonkeyPatch) -> list[MetricAnomaly]:
     def _scan(_session: Session, _config: ScanConfig) -> dict[tuple[str, str], MetricAnomaly]:
         return {(str(r.scope_type), r.scope_ref): r for r in rows if r.scope_type != "metric"}
 
-    def _metric(_session: Session, _config: ScanConfig) -> dict[tuple[str, str], MetricAnomaly]:
+    def _metric(
+        _session: Session,
+        _project_id: uuid.UUID,
+        *_criteria: object,
+        confirmation_only: set[uuid.UUID] | None = None,
+    ) -> dict[tuple[str, str], MetricAnomaly]:
         return {(str(r.scope_type), r.scope_ref): r for r in rows if r.scope_type == "metric"}
 
     monkeypatch.setattr(metric_signals, "_get_latest_active_anomalies", _scan)

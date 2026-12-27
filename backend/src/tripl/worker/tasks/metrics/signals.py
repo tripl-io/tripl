@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ColumnElement, Select, and_, or_, select
+from sqlalchemy import ColumnElement, ColumnExpressionArgument, Select, and_, or_, select
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,7 @@ from tripl.core.analyzers.anomaly_detector import (
     SCOPE_PROJECT_TOTAL,
     settling_buckets_for,
 )
-from tripl.core.bucketing import to_utc
+from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.metric_grid import metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.distribution_drift import DistributionDrift
@@ -122,6 +122,22 @@ def _emission_lag(interval: timedelta | None, settling_delay: timedelta) -> time
     if interval is None:
         return timedelta(0)
     return settling_buckets_for(interval, settling_delay) * interval
+
+
+def _scored_emission_lag(
+    head: datetime | None, interval_code: str | None, *, scored_at: datetime, settling: timedelta
+) -> timedelta:
+    """How far ``head`` sits ahead of the newest bucket scored at ``scored_at``.
+
+    ``_emission_lag`` is the most a head can be ahead. A collection that runs once
+    the head has settled scores it, and that worst case would then keep the
+    previous bucket's anomaly firing after the metric recovered.
+    """
+    interval = scan_interval_to_timedelta(interval_code)
+    if head is None or interval_code is None or interval is None:
+        return timedelta(0)
+    scored_end = floor_to_bucket(to_utc(scored_at) - settling, interval_code)
+    return max(timedelta(0), to_utc(head) + interval - scored_end)
 
 
 def _latest_anomaly_per_scope(
@@ -357,23 +373,27 @@ def _get_latest_active_anomalies(
 
 def _get_active_metric_anomaly_candidates(
     session: Session,
-    config: ScanConfig,
-    *,
+    project_id: uuid.UUID,
+    *criteria: ColumnExpressionArgument[bool],
     confirmation_only: set[uuid.UUID] | None = None,
+    scored_at: datetime | None = None,
 ) -> dict[tuple[str, str], MetricAnomaly]:
     """Return the latest active ``metric``-scope anomaly per monitored catalog metric.
 
-    Filters via ``monitored_metric_criteria`` (excluding archived metrics) and
-    classifies each project-global metric on its own ``metric_grids`` interval
-    and settled head so multi-scan dispatches agree on shared ``AlertRuleState``.
+    Filters via ``monitored_metric_criteria`` (excluding archived metrics) plus any
+    extra ``MetricDefinition`` ``criteria``, classifying each project-global metric on
+    its own ``metric_grids`` interval and settled head. ``scored_at`` is when the
+    caller's own collection scored these metrics; without it the head counts as
+    withheld for the whole settling allowance.
     """
     metric_grids_by_ref = {
         str(metric_id): grid
         for metric_id, grid in metric_grids(
             session.execute(
                 metric_grid_stmt(
-                    MetricDefinition.project_id == config.project_id,
+                    MetricDefinition.project_id == project_id,
                     *monitored_metric_criteria(),
+                    *criteria,
                 )
             ).all()
         ).items()
@@ -401,12 +421,23 @@ def _get_active_metric_anomaly_candidates(
     ).scalars():
         latest_anomalies.setdefault(anomaly.scope_ref, anomaly)
 
-    settling_delay = load_settling_delay(session, config.project_id)
-    recent_window = _alert_recent_window(session, config.project_id)
+    settling_delay = load_settling_delay(session, project_id)
+    recent_window = _alert_recent_window(session, project_id)
     intervals = {
         scope_ref: scan_interval_to_timedelta(grid.interval)
         for scope_ref, grid in metric_grids_by_ref.items()
     }
+
+    def emission_lag(scope_ref: str) -> timedelta:
+        if scored_at is None:
+            return _emission_lag(intervals[scope_ref], settling_delay)
+        return _scored_emission_lag(
+            latest_value_buckets.get(scope_ref),
+            metric_grids_by_ref[scope_ref].interval,
+            scored_at=scored_at,
+            settling=settling_delay,
+        )
+
     # Non-demo candidates stay on fixed 24h; demos may widen via
     # ``_alert_recent_window``. Omit the outage re-check: catalog metrics lack a
     # scan liveness probe, and 0.0 on fractional metrics is a value, not silence.
@@ -418,7 +449,7 @@ def _get_active_metric_anomaly_candidates(
             confirmation_only,
             latest_metric_bucket=latest_value_buckets.get(scope_ref),
             interval=intervals.get(scope_ref),
-            emission_lag=_emission_lag(intervals.get(scope_ref), settling_delay),
+            emission_lag=emission_lag(scope_ref),
             recent_window=recent_window,
         )
     }

@@ -160,7 +160,9 @@ Linear notification ever arrives.
 
 The delivery chain is: `collect_metrics` → recalculate anomalies → match rules
 and create `AlertDelivery` rows (`pending`) → `send_alert_delivery` actually
-sends. A break anywhere in that chain produces silence.
+sends. A fact or SQL catalog metric starts the same chain from its own collection
+(`collect_fact_metrics_batch` or `collect_metric_definitions`), so it needs no
+scan. A break anywhere in the chain produces silence.
 
 **Likely causes & fixes.**
 
@@ -884,6 +886,8 @@ the `worker` scheduler dispatches it from then on. Starting a run by hand adds e
 fields to your plan and writes no metric point — and the one manual metrics path,
 **Replay a period…** in the scan page header, is itself disabled until the scan
 has both.
+Fact and SQL catalog metrics are the exception: they are collected on their own
+interval and need no scan.
 
 **Why is my brand-new scan not flagging any anomalies?**
 Anomaly detection needs history. Until enough buckets accumulate, the detector

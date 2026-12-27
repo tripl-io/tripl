@@ -219,6 +219,8 @@ The allowance closes that hole without hiding data:
 
 The withheld buckets are counted from the **end of the collected series**, which itself stops at the last *complete* clock interval. On an hourly scan with the default allowance that means the 09:00 bucket is still settling for the runs whose series end at 09:00 and at 10:00, and is first scored by a run whose series reaches 11:00. In practice, expect a signal to trail the bucket it describes by **the settling allowance plus the scan's own interval**, and never to arrive sooner than the next scan after that. Alerts inherit the same delay, because a rule can only fire on a bucket the detector has scored.
 
+For a monitored **fact** or **SQL** catalog metric in a project where metric detection is on, the scheduler runs one extra collection once the newest bucket finishes settling (unless the settling allowance is already a whole multiple of the metric's interval, such as an hourly metric at the default 120 minutes). A daily metric collected right after midnight UTC is therefore re-collected, scored, and alerted roughly **2 hours after the day ends** at the default allowance, rather than waiting a full day for the next midnight boundary.
+
 Alerting judges a signal's freshness against that **settled** end of the series rather than the raw one. The distinction matters: a scope that is still delivering events can never carry a signal newer than the withheld buckets, so measuring against the raw head would mark every live scope stale and leave only scopes that had gone dark able to alert at all.
 
 **Tuning it.** The allowance is a per-project setting, `anomaly_ingestion_settling_minutes`, in **Project settings → Monitoring** as **"Ingestion settling (minutes)"**. It accepts 0–1440 minutes, and must additionally stay **strictly below** [`recent_signal_window_hours`](#tunables-and-defaults) — a bucket that waits longer to be scored than a signal stays open is stale the moment it is judged, so the whole page would read zero. tripl refuses that pair from either side rather than accept it.
@@ -477,10 +479,11 @@ User-defined **metrics** are watched by the very same detector, at a dedicated *
   coverage to consult and its missing buckets are zero-filled unconditionally.
 - **Fractional** metrics drop the zero-fill: a gap means "no data for this bucket" rather than zero — a ratio whose denominator was zero produces *no value at all*, and so does a free-form SQL metric that returns NaN or infinity (say, its own `0/0`) — such a bucket is skipped, never scored as an anomaly. The minimum-count gate is not so much lifted as re-read, against the **size** of the expected value rather than its sign. A ratio that naturally sits below 1, or a sparse average, is neither silenced nor constantly flagged as "too low"; and a metric that legitimately sits below zero — a signed sum, an average over a signed column, a free-form SQL level — is watched exactly like the same shape above zero. Only an expectation sitting at zero is gated out. An alert rule's own `min_expected_count` and percentage thresholds read the same magnitude, so a signed metric can reach a rule rather than being filtered out for its sign.
 
-A fact or SQL metric is scored right after each of its own collections as well as
-during scans, so it gets signals in a project that has no scan. A metric built
-from events is scored by the scans. Metric **alerts** are sent only when a scan
-runs.
+Each metric is scored and dispatched by whichever job collects its series: a
+**fact** or **SQL** metric is scored and dispatched right after its own
+collection, so it produces signals and sends alerts even in a project with no
+scan. A metric built from events (`event_composition`) is scored and dispatched
+by its scan runs.
 
 Per project, **`detect_metrics`** turns the metric scope on or off (the
 **Metrics** box in Detection settings); per alert rule, **`include_metrics`**

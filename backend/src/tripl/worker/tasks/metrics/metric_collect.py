@@ -88,7 +88,9 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.services.alerting.send_queue import queue_delivery
 from tripl.services.scans.data_source_scope import data_source_out_of_project_scope
+from tripl.services.signals.anomaly_lock import lock_project_anomalies
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import user_facing_error
@@ -97,6 +99,7 @@ from tripl.worker.tasks.metrics._helpers import (
     _get_sync_session,
 )
 from tripl.worker.tasks.metrics.detect import recalculate_collected_metric_anomalies
+from tripl.worker.tasks.metrics.dispatch import prepare_metric_deliveries
 from tripl.worker.tasks.metrics.metric_rows import (
     _upsert_metric_value_breakdown_rows,
     _upsert_metric_values_rows,
@@ -577,18 +580,63 @@ def _stamp_metric_success(
     session.commit()
 
 
-def _score_collected_metric(session: Session, definition: MetricDefinition) -> None:
-    """Score a metric whose collection is already committed; a failure only logs."""
-    metric_id, project_id = definition.id, definition.project_id
+def _score_and_alert(
+    session: Session,
+    project_id: uuid.UUID,
+    metric_ids: Sequence[uuid.UUID],
+    *,
+    dispatch_alerts: bool,
+) -> None:
+    """Score collected metrics and dispatch their alerts in one transaction.
+
+    Takes the project anomaly lock before any savepoint so a rolled-back scoring
+    savepoint cannot release it on PostgreSQL; the commit ends the lock so two
+    project locks are never held together. Metrics whose scoring fails are left
+    out of dispatch so their open incidents stay open.
+    """
+    if not metric_ids:
+        return
     try:
-        recalculate_collected_metric_anomalies(session, metric_id)
+        lock_project_anomalies(session, project_id)
+        # One clock for both steps: a bucket that settles in between was not scored,
+        # and dispatch would read it as a recovery.
+        scored_at = datetime.now(UTC)
+        scored_ids: list[uuid.UUID] = []
+        for metric_id in metric_ids:
+            try:
+                with session.begin_nested():
+                    recalculate_collected_metric_anomalies(session, metric_id, now=scored_at)
+                scored_ids.append(metric_id)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:
+                logger.exception("Anomaly scoring failed for collected metric %s", metric_id)
+
+        if dispatch_alerts and scored_ids:
+            try:
+                with session.begin_nested():
+                    delivery_ids = prepare_metric_deliveries(
+                        session, project_id, scored_ids, scored_at=scored_at
+                    )
+                    for delivery_id in delivery_ids:
+                        queue_delivery(session, delivery_id)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:
+                logger.exception(
+                    "Alert dispatch failed for collected metrics %s in project %s",
+                    scored_ids,
+                    project_id,
+                )
+
         session.commit()
         cache.sync_delete_prefix(cache.prefix_signals(project_id))
     except SoftTimeLimitExceeded:
+        session.rollback()
         raise
     except Exception:
         session.rollback()
-        logger.exception("Anomaly scoring failed for collected metric %s", metric_id)
+        logger.exception("Anomaly scoring/dispatch failed for project %s", project_id)
 
 
 def _stamp_batch_dependency_error(session: Session, definition: MetricDefinition) -> None:
@@ -1188,34 +1236,51 @@ def _write_fact_metrics(
     *,
     completion_metric_id: uuid.UUID | None,
     prior_errors: int,
+    dispatch_alerts: bool = True,
 ) -> None:
-    """Store, stamp and score each planned metric, the completion metric last."""
-    for plan in sorted(
-        plans,
-        key=lambda plan: (plan.definition.id == completion_metric_id, str(plan.definition.id)),
-    ):
-        try:
-            error = scans.error_for(plan)
-            if error is not None:
-                raise error
-            values_written, breakdown_written = _assemble_metric(session, scans, plan)
-            _stamp_metric_success(session, plan.definition, window_to=plan.window[1])
-            totals["collected"] += 1
-            totals["values"] += values_written
-            totals["breakdown_values"] += breakdown_written
-            # The clicked metric carries the batch's outcome to the UI, but its
-            # own rows are already committed above and stay that way: a sibling
-            # metric failing is not a reason to discard data this metric
-            # collected correctly.
-            if plan.definition.id == completion_metric_id and prior_errors + totals["errors"] > 0:
-                _stamp_batch_dependency_error(session, plan.definition)
-            _score_collected_metric(session, plan.definition)
-        except SoftTimeLimitExceeded:
-            raise
-        except Exception as exc:
-            logger.exception("Batch assembly failed for metric %s", plan.definition.id)
-            _stamp_metric_error(session, plan.definition, exc)
-            totals["errors"] += 1
+    """Store, stamp, score and alert planned metrics per project, completion last."""
+    entries = [(plan, plan.definition.project_id, plan.definition.id) for plan in plans]
+    completion_project_id = next(
+        (
+            project_id
+            for _plan, project_id, metric_id in entries
+            if metric_id == completion_metric_id
+        ),
+        None,
+    )
+    by_project: defaultdict[uuid.UUID, list[tuple[_MetricPlan, uuid.UUID]]] = defaultdict(list)
+    for plan, project_id, metric_id in entries:
+        by_project[project_id].append((plan, metric_id))
+
+    for project_id in sorted(by_project, key=lambda pid: (pid == completion_project_id, str(pid))):
+        written_ids: list[uuid.UUID] = []
+        for plan, metric_id in sorted(
+            by_project[project_id],
+            key=lambda item: (item[1] == completion_metric_id, str(item[1])),
+        ):
+            try:
+                error = scans.error_for(plan)
+                if error is not None:
+                    raise error
+                values_written, breakdown_written = _assemble_metric(session, scans, plan)
+                _stamp_metric_success(session, plan.definition, window_to=plan.window[1])
+                totals["collected"] += 1
+                totals["values"] += values_written
+                totals["breakdown_values"] += breakdown_written
+                # The clicked metric carries the batch's outcome to the UI, but its
+                # own rows are already committed above and stay that way: a sibling
+                # metric failing is not a reason to discard data this metric
+                # collected correctly.
+                if metric_id == completion_metric_id and prior_errors + totals["errors"] > 0:
+                    _stamp_batch_dependency_error(session, plan.definition)
+                written_ids.append(metric_id)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:
+                logger.exception("Batch assembly failed for metric %s", metric_id)
+                _stamp_metric_error(session, plan.definition, exc)
+                totals["errors"] += 1
+        _score_and_alert(session, project_id, written_ids, dispatch_alerts=dispatch_alerts)
 
 
 def _run_fact_interval_group(
@@ -1227,6 +1292,7 @@ def _run_fact_interval_group(
     manual_backfill: bool = False,
     completion_metric_id: uuid.UUID | None = None,
     prior_errors: int = 0,
+    dispatch_alerts: bool = True,
 ) -> dict[str, int]:
     """Collect one interval group's fact metrics via shared multi-aggregate scans.
 
@@ -1275,6 +1341,7 @@ def _run_fact_interval_group(
                 totals,
                 completion_metric_id=completion_metric_id,
                 prior_errors=prior_errors,
+                dispatch_alerts=dispatch_alerts,
             )
         if completion_error is not None:
             _stamp_metric_error(session, *completion_error)
@@ -1670,6 +1737,7 @@ def execute_collect_metric_definition(
     window: tuple[datetime, datetime] | None = None,
     force: bool = False,
     manual_backfill: bool = False,
+    dispatch_alerts: bool = True,
 ) -> dict[str, object]:
     """The body of :func:`collect_metric_definitions`, on a session the caller owns.
 
@@ -1703,6 +1771,8 @@ def execute_collect_metric_definition(
             # A fact metric dispatched here instead of to ``collect_fact_metrics_batch``.
             msg = f"Metric collection is not implemented for kind {kind.value!r}"
             raise NotImplementedError(msg)
+        project_id = definition.project_id
+        metric_id = definition.id
         summary = collector(
             session, definition=definition, window=window, manual_backfill=manual_backfill
         )
@@ -1718,8 +1788,9 @@ def execute_collect_metric_definition(
         raise
 
     # Outside the handler above: a time limit hit while scoring must not mark a
-    # committed collection as failed.
-    _score_collected_metric(session, definition)
+    # committed collection as failed. ``event_composition`` scoring belongs to its scan.
+    if kind is not MetricKind.event_composition:
+        _score_and_alert(session, project_id, [metric_id], dispatch_alerts=dispatch_alerts)
     return {"metric_definition_id": metric_definition_id, "kind": kind.value, **summary}
 
 
@@ -1737,6 +1808,7 @@ def _run_fact_metrics_batch(
     window_override: tuple[datetime, datetime] | None = None,
     manual_backfill_all: bool = False,
     completion_metric_id: uuid.UUID | None = None,
+    dispatch_alerts: bool = True,
 ) -> dict[str, int]:
     """Group fact metrics by interval and collect each group in shared scans.
 
@@ -1789,6 +1861,7 @@ def _run_fact_metrics_batch(
                 completion_metric_id if interval_code == completion_interval else None
             ),
             prior_errors=totals["errors"],
+            dispatch_alerts=dispatch_alerts,
         )
         for key, value in group_totals.items():
             totals[key] += value

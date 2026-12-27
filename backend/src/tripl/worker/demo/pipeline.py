@@ -499,9 +499,11 @@ def _collect_metrics(
     facts = [metric for metric in definitions if metric.kind == MetricKind.fact]
     for metric in definitions:
         if metric not in facts:
-            metric_collect.execute_collect_metric_definition(session, str(metric.id), window=window)
+            metric_collect.execute_collect_metric_definition(
+                session, str(metric.id), window=window, dispatch_alerts=False
+            )
     totals = metric_collect._run_fact_metrics_batch(
-        session, definitions=facts, window_override=window
+        session, definitions=facts, window_override=window, dispatch_alerts=False
     )
     if totals["errors"]:
         # The batch records a failed metric and goes on; a demo missing one is a

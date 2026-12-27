@@ -246,7 +246,12 @@ def _assert_include_metrics_gate(
     """include_metrics=True delivers the metric anomaly; flipping it off => NONE."""
     rule = _add_rule(session, config, include_metrics=True)
 
-    delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+    def _dispatch() -> list[uuid.UUID]:
+        if metric.kind == MetricKind.event_composition:
+            return metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        return metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
+
+    delivery_ids = _dispatch()
     assert len(delivery_ids) == 1
     delivery = session.execute(select(AlertDelivery)).scalar_one()
     item = session.execute(select(AlertDeliveryItem)).scalar_one()
@@ -259,7 +264,7 @@ def _assert_include_metrics_gate(
     # SAFE OFF: with include_metrics disabled the same anomaly produces NONE.
     rule.include_metrics = False
     session.commit()
-    none_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+    none_ids = _dispatch()
     assert none_ids == []
     # No second delivery was created (the original include=True one still stands).
     assert len(session.execute(select(AlertDelivery)).scalars().all()) == 1

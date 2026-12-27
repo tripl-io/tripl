@@ -16,8 +16,9 @@ interface AlertingGuidedSetupProps {
   slug: string
   channels: ChannelMeta[]
   /**
-   * Whether the project has a scan. Without one nothing is ever detected, so
-   * nothing can alert, and the checklist says so first.
+   * Whether the project has a scan. Event alerts need a scan, while fact and
+   * SQL metric alerts work without one; the checklist explains both and leaves
+   * QuickAlertsCard off when there is no scan (its rule excludes metrics).
    */
   hasScans: boolean
   onPickChannel: (channel: DestinationChannel) => void
@@ -90,8 +91,9 @@ function Step({
  * creates a destination and a daily-digest rule in a single step. Building it
  * by hand (any of the eight channels, then a rule of your own) sits behind a
  * single link, so the screen never shows two channel pickers at once. Without
- * a scan nothing can ever fire, so the page says that first and offers only the
- * manual picker; there is no quick card to compete with.
+ * a scan, event alerts still need one while fact and SQL metric alerts work
+ * through manual setup, so the page explains that first and offers the manual
+ * picker; there is no quick card (its rule excludes metrics).
  */
 export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }: AlertingGuidedSetupProps) {
   // A viewer still sees what alerting is on a project that has none; only the
@@ -128,7 +130,7 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
   return (
     <Panel
       title="Set up alerting"
-      subtitle={hasScans ? 'No destinations or rules yet' : 'Nothing is being watched yet'}
+      subtitle="No destinations or rules yet"
     >
       <div className="grid gap-5 p-4">
         {!canWrite && (
@@ -169,7 +171,7 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
               n={1}
               state="current"
               title="Connect a data source and run a scan"
-              body="Alerts come from anomalies, and anomalies come from scans. This project has none yet, so nothing can alert."
+              body="Event alerts need a scan. Fact and SQL metric alerts work without one — pick a destination below and add a rule with Metrics enabled."
             >
               {/* The same next step Reconciliation and Anomalies offer. */}
               <div>

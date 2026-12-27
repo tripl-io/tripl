@@ -20,6 +20,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.models.worker_queue import WorkerJob
 from tripl.services.metrics import metric_definition_service
+from tripl.services.scans.source_freshness import load_metric_settling_delays
 from tripl.tests._members import persisted_member_user
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests._rejections import rejection
@@ -1608,6 +1609,64 @@ class TestMetricCollectionSchedule:
         body = scheduled.json()
         assert body["collection_due"] is False
         assert datetime.fromisoformat(body["next_collection_at"]) == current_day + timedelta(days=1)
+
+    @pytest.mark.parametrize("scored", [True, False])
+    async def test_detail_agrees_with_the_scheduler_about_the_settled_collection(
+        self,
+        client: AsyncClient,
+        project: dict,
+        data_source: dict,
+        monkeypatch: pytest.MonkeyPatch,
+        scored: bool,
+    ):
+        """The project's own settling allowance decides, and only while it scores metrics."""
+        from tripl.services.metrics import metric_definition_service
+        from tripl.worker.tasks.metrics.schedule import _metric_definition_due
+
+        settling = 1000  # not the default
+        saved = await client.patch(
+            f"/api/v1/projects/{project['slug']}/anomaly-settings",
+            json={
+                "anomaly_detection_enabled": scored,
+                "anomaly_ingestion_settling_minutes": settling,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        metric = await _create_sql_metric(
+            client, project["slug"], data_source["id"], "schedule_settling", status="active"
+        )
+        day = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        settled_at = day + timedelta(minutes=settling)
+        async with TestSessionLocal() as session:
+            row = await session.get(MetricDefinition, uuid.UUID(metric["id"]))
+            assert row is not None
+            row.last_collection_window_to = day
+            row.last_collection_status = "success"
+            row.last_collected_at = day
+            await session.commit()
+            due_after = await session.run_sync(
+                lambda sync: _metric_definition_due(
+                    sync,
+                    row,
+                    now=settled_at,
+                    settling_delay=load_metric_settling_delays(sync, [row.project_id]).get(
+                        row.project_id
+                    ),
+                )
+            )
+        assert due_after is scored
+
+        class _Noon(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return day + timedelta(hours=12)
+
+        monkeypatch.setattr(metric_definition_service, "datetime", _Noon)
+        detail = await client.get(f"{_metrics_url(project['slug'])}/{metric['id']}")
+        assert detail.status_code == 200, detail.text
+        body = detail.json()
+        expected = settled_at if scored else day + timedelta(days=1)
+        assert datetime.fromisoformat(body["next_collection_at"]) == expected
 
 
 class TestGeneratedFactSql:

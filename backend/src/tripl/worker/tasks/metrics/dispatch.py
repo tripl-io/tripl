@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, case, func, select, true
+from sqlalchemy import ColumnElement, ColumnExpressionArgument, case, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -23,6 +23,7 @@ from tripl.core.analyzers.anomaly_detector import SCOPE_METRIC
 from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.core.id_chunks import chunked
 from tripl.core.intervals import INTERVALS
+from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.alert_correlation_state import (
     REOPEN_REASON_MUTE_EXPIRED,
     REOPEN_REASON_NEW_FIRING,
@@ -34,7 +35,7 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
-from tripl.models.domain_enums import AnomalyDirection
+from tripl.models.domain_enums import AnomalyDirection, MetricKind
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.services.alerting.candidates import (
@@ -108,11 +109,11 @@ def _cooldown_elapsed(
 _PROJECT_GLOBAL_PARTITION = "project-global"
 
 
-def _scope_partition_id(scope_type: str, *, config_id: uuid.UUID) -> uuid.UUID | None:
+def _scope_partition_id(scope_type: str, *, config_id: uuid.UUID | None) -> uuid.UUID | None:
     """Return ``None`` for project-global scopes (``metric``, ``lifecycle``), else ``config_id``.
 
     ``AlertRuleState``, ``AlertPendingItem`` and ``_correlation_group_id`` must all use
-    this value, so every config of a project shares one state row, one cooldown and one
+    this value, so every pass in a project shares one state row, one cooldown and one
     inbox handle. ``alerting_deliveries`` repeats the rule in its own code, for ``metric`` only.
     """
     return None if is_project_global_scope(scope_type) else config_id
@@ -390,11 +391,12 @@ def _claim_rule_state(
 
 def _incident_fired_if_sending(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     rule: AlertRule,
     anomaly: AlertMatchCandidate,
     state: AlertRuleState | None,
     *,
+    project_id: uuid.UUID,
     correlation_group_id: uuid.UUID,
     cooldown_applies: bool,
     now: datetime,
@@ -406,15 +408,17 @@ def _incident_fired_if_sending(
     swallows the notification.
     """
     if state is None:
-        # The INSERT is the send claim, not the caller's lookup: a worker on a
-        # sibling config can open the same project-global state in between. The
-        # loser converges on that row and stays quiet, which swallows nothing: a
-        # peer whose delivery never lands leaves the NULL ``last_notified_at``
-        # that re-sends below. No row at all: the rule is being deleted.
+        # The INSERT is the send claim, not the caller's lookup: a peer pass can
+        # open the same project-global state in between. The loser converges on
+        # that row and stays quiet, which swallows nothing: a peer whose delivery
+        # never lands leaves the NULL ``last_notified_at`` that re-sends below.
+        # No row at all: the rule is being deleted.
         state, created = _claim_rule_state(
             session,
             rule_id=rule.id,
-            scan_config_id=_scope_partition_id(anomaly.scope_type, config_id=config.id),
+            scan_config_id=_scope_partition_id(
+                anomaly.scope_type, config_id=config.id if config is not None else None
+            ),
             scope_type=anomaly.scope_type,
             scope_ref=anomaly.scope_ref,
             now=now,
@@ -436,7 +440,7 @@ def _incident_fired_if_sending(
     elif state.last_notified_at is None:
         should_send = _unsent_incident_should_resend(
             session,
-            project_id=config.project_id,
+            project_id=project_id,
             bucket=anomaly.bucket,
             last_anomaly_bucket=state.last_anomaly_bucket,
             correlation_group_id=correlation_group_id,
@@ -454,7 +458,7 @@ def _incident_fired_if_sending(
 
 def dispatch_candidates_for_rule(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     *,
     destination: AlertDestination,
     rule: AlertRule,
@@ -478,6 +482,8 @@ def dispatch_candidates_for_rule(
     # the clock starts when a digest is SENT, just after the fire instant, so the
     # next day's collections fall seconds short and every other digest is empty.
     cooldown_applies = destination.delivery_schedule_cron is None
+    project_id = destination.project_id
+    config_id = config.id if config is not None else None
 
     to_send: list[AlertMatchCandidate] = []
     correlation_by_anomaly: dict[int, uuid.UUID] = {}
@@ -488,7 +494,7 @@ def dispatch_candidates_for_rule(
         # config collecting now, or each scan of a project would mint its own
         # handle for one project-global scope and an inbox ack would miss the rest.
         group_id = _correlation_group_id(
-            scan_config_id=_scope_partition_id(anomaly.scope_type, config_id=config.id),
+            scan_config_id=_scope_partition_id(anomaly.scope_type, config_id=config_id),
             rule_id=rule.id,
             scope_type=anomaly.scope_type,
             scope_ref=anomaly.scope_ref,
@@ -500,6 +506,7 @@ def dispatch_candidates_for_rule(
             rule,
             anomaly,
             load_state((anomaly.scope_type, anomaly.scope_ref)),
+            project_id=project_id,
             correlation_group_id=group_id,
             cooldown_applies=cooldown_applies,
             now=now,
@@ -521,7 +528,7 @@ def dispatch_candidates_for_rule(
     # does it release an older inbox decision on its own handle. A flush that later
     # drops a buffered item leaves the reopen without a delivery; that is accepted.
     suppressed_group_ids -= _release_incident_decisions(
-        session, project_id=config.project_id, fired_at_by_group=fired_at_by_group
+        session, project_id=project_id, fired_at_by_group=fired_at_by_group
     )
     to_send = [
         anomaly
@@ -578,8 +585,15 @@ def _load_active_candidates(
     candidates.update(
         _get_latest_active_anomalies(session, config, confirmation_only=confirmation_only)
     )
+    # Only ``event_composition`` metrics are dispatched by a scan run; ``fact`` and
+    # ``sql`` metrics are dispatched by their own collection pass.
     candidates.update(
-        _get_active_metric_anomaly_candidates(session, config, confirmation_only=confirmation_only)
+        _get_active_metric_anomaly_candidates(
+            session,
+            config.project_id,
+            MetricDefinition.kind == MetricKind.event_composition,
+            confirmation_only=confirmation_only,
+        )
     )
     candidates.update(
         ((candidate.scope_type, candidate.scope_ref), candidate)
@@ -595,12 +609,14 @@ def _load_active_candidates(
 
 
 def _lock_project_global_states(
-    session: Session, destinations: list[AlertDestination]
+    session: Session,
+    destinations: list[AlertDestination],
+    *criteria: ColumnExpressionArgument[bool],
 ) -> defaultdict[uuid.UUID, list[AlertRuleState]]:
     """Lock and return enabled rules' project-global states by ``rule_id`` until commit.
 
-    Serializes concurrent config collections sharing project-global state; uses
-    one consistently ordered statement across all rules to avoid lock deadlocks.
+    Serializes concurrent passes sharing project-global state; uses one
+    consistently ordered statement across all rules to avoid lock deadlocks.
     """
     states: defaultdict[uuid.UUID, list[AlertRuleState]] = defaultdict(list)
     for state in session.execute(
@@ -610,7 +626,7 @@ def _lock_project_global_states(
                 [rule.id for dest in destinations for rule in dest.rules if rule.enabled]
             ),
             AlertRuleState.scan_config_id.is_(None),
-            AlertRuleState.scope_type.in_(PROJECT_GLOBAL_SCOPE_TYPES),
+            *criteria,
         )
         .order_by(AlertRuleState.rule_id, AlertRuleState.scope_type, AlertRuleState.scope_ref)
         .with_for_update()
@@ -621,10 +637,11 @@ def _lock_project_global_states(
 
 def _close_quiet_states(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     rule: AlertRule,
     states: Mapping[tuple[str, str], AlertRuleState],
     *,
+    project_id: uuid.UUID,
     matched_keys: set[tuple[str, str]],
     now: datetime,
 ) -> None:
@@ -633,6 +650,7 @@ def _close_quiet_states(
     Queues resolves once on the close transition (offering both directions since
     ``AlertRuleState`` has no direction). Does not release inbox decisions.
     """
+    config_id = config.id if config is not None else None
     just_closed: list[tuple[str, str]] = []
     for key, state in states.items():
         if state.is_active and key not in matched_keys:
@@ -642,10 +660,10 @@ def _close_quiet_states(
     if just_closed:
         queue_pagerduty_resolves(
             session,
-            config.project_id,
+            project_id,
             [
                 _correlation_group_id(
-                    scan_config_id=_scope_partition_id(scope_type, config_id=config.id),
+                    scan_config_id=_scope_partition_id(scope_type, config_id=config_id),
                     rule_id=rule.id,
                     scope_type=scope_type,
                     scope_ref=scope_ref,
@@ -657,62 +675,61 @@ def _close_quiet_states(
         )
 
 
-def _prepare_alert_deliveries(
+def _dispatch_candidates(
     session: Session,
-    config: ScanConfig,
     *,
+    project_id: uuid.UUID,
+    config: ScanConfig | None,
+    destinations: list[AlertDestination],
+    candidates: Mapping[tuple[str, str], AlertMatchCandidate],
+    confirmation_only: set[uuid.UUID],
+    global_states: Mapping[uuid.UUID, list[AlertRuleState]],
     scan_job_id: uuid.UUID | None,
-    buffered: list[int] | None = None,
-    freshness_as_of: datetime | None = None,
-) -> list[uuid.UUID]:
-    """Mint deliveries for immediate destinations and buffer items for scheduled ones.
+) -> tuple[list[uuid.UUID], int]:
+    """Run the destination/rule dispatch loop for one scan or metric-collection pass.
 
-    ``freshness_as_of`` aligns source-freshness alerts with the caller's hold
-    clock (default now). ``buffered`` is an out-list receiving the buffered count
-    so callers can distinguish buffered digests from zero matches.
+    When ``config`` is ``None`` (metric-collection pass), skips scan-owned states
+    so only the locked project-global states in ``global_states`` are touched.
     """
-    destinations = _load_enabled_alert_destinations(session, config.project_id)
-    if not destinations:
-        return []
-
-    active_candidates, confirmation_only = _load_active_candidates(
-        session, config, freshness_as_of=freshness_as_of
-    )
     now = datetime.now(UTC)
-    project_slug = _get_project_slug(session, config.project_id)
-    scope_names = build_alert_scope_names(session, list(active_candidates.values()))
+    project_slug = _get_project_slug(session, project_id)
+    scope_names = build_alert_scope_names(session, list(candidates.values()))
     # Event-anchored candidates store a NULL event_type_id on purpose; without
     # this map an ``event_type`` filter is silently inert for every one of them.
-    event_type_by_event_id = build_event_type_by_event_id(session, active_candidates.values())
+    event_type_by_event_id = build_event_type_by_event_id(session, candidates.values())
     delivery_ids: list[uuid.UUID] = []
     buffered_count = 0
     suppressed_group_ids = _suppressed_correlation_group_ids(
         session,
-        project_id=config.project_id,
+        project_id=project_id,
     )
-    project_global_states = _lock_project_global_states(session, destinations)
 
     for destination in destinations:
         for rule in (rule for rule in destination.rules if rule.enabled):
-            # Two disjoint partitions: this config's own states, and the
-            # project-global ones every config's run shares. A miss is not a
-            # race-safe existence check; ``_claim_rule_state`` settles that.
-            existing_states = {
-                (state.scope_type, state.scope_ref): state
-                for state in session.execute(
-                    select(AlertRuleState).where(
-                        AlertRuleState.rule_id == rule.id,
-                        AlertRuleState.scan_config_id == config.id,
-                        AlertRuleState.scope_type.not_in(PROJECT_GLOBAL_SCOPE_TYPES),
-                    )
-                ).scalars()
-            }
-            for state in project_global_states[rule.id]:
+            # Two disjoint partitions: this config's own states (when a scan
+            # drives the pass), and the locked project-global states passed in.
+            # A miss is not a race-safe existence check; ``_claim_rule_state``
+            # settles that.
+            existing_states: dict[tuple[str, str], AlertRuleState] = {}
+            if config is not None:
+                existing_states.update(
+                    {
+                        (state.scope_type, state.scope_ref): state
+                        for state in session.execute(
+                            select(AlertRuleState).where(
+                                AlertRuleState.rule_id == rule.id,
+                                AlertRuleState.scan_config_id == config.id,
+                                AlertRuleState.scope_type.not_in(PROJECT_GLOBAL_SCOPE_TYPES),
+                            )
+                        ).scalars()
+                    }
+                )
+            for state in global_states.get(rule.id, ()):
                 existing_states[(state.scope_type, state.scope_ref)] = state
 
             matched = [
                 candidate
-                for candidate in active_candidates.values()
+                for candidate in candidates.values()
                 if (rule.confirm_hourly_anomalies or candidate.id not in confirmation_only)
                 and _rule_matches_anomaly(
                     rule, candidate, event_type_by_event_id=event_type_by_event_id
@@ -723,6 +740,7 @@ def _prepare_alert_deliveries(
                 config,
                 rule,
                 existing_states,
+                project_id=project_id,
                 matched_keys={(anomaly.scope_type, anomaly.scope_ref) for anomaly in matched},
                 now=now,
             )
@@ -748,8 +766,124 @@ def _prepare_alert_deliveries(
             delivery_ids.extend(ids)
             buffered_count += held
 
+    return delivery_ids, buffered_count
+
+
+def _monitored_self_dispatched_metric_refs(session: Session, project_id: uuid.UUID) -> list[str]:
+    """Scope refs of monitored fact/SQL metrics, whose collection owns their dispatch.
+
+    Archived, unmonitored, and deleted metrics are excluded so the scan pass
+    still sees their open states and closes them.
+    """
+    return [
+        str(metric_id)
+        for metric_id in session.scalars(
+            select(MetricDefinition.id).where(
+                MetricDefinition.project_id == project_id,
+                *monitored_metric_criteria(),
+                MetricDefinition.kind != MetricKind.event_composition,
+            )
+        )
+    ]
+
+
+def _prepare_alert_deliveries(
+    session: Session,
+    config: ScanConfig,
+    *,
+    scan_job_id: uuid.UUID | None,
+    buffered: list[int] | None = None,
+    freshness_as_of: datetime | None = None,
+) -> list[uuid.UUID]:
+    """Mint deliveries for immediate destinations and buffer items for scheduled ones.
+
+    ``freshness_as_of`` aligns source-freshness alerts with the caller's hold
+    clock (default now). ``buffered`` is an out-list receiving the buffered count
+    so callers can distinguish buffered digests from zero matches.
+    """
+    destinations = _load_enabled_alert_destinations(session, config.project_id)
+    if not destinations:
+        return []
+
+    active_candidates, confirmation_only = _load_active_candidates(
+        session, config, freshness_as_of=freshness_as_of
+    )
+    # Exclude states of monitored fact/SQL metrics: their own collection pass
+    # dispatches them, so leaving them here would close their live incidents.
+    state_criteria: list[ColumnExpressionArgument[bool]] = [
+        AlertRuleState.scope_type.in_(PROJECT_GLOBAL_SCOPE_TYPES),
+    ]
+    self_dispatched_refs = _monitored_self_dispatched_metric_refs(session, config.project_id)
+    if self_dispatched_refs:
+        state_criteria.append(
+            or_(
+                AlertRuleState.scope_type != SCOPE_METRIC,
+                AlertRuleState.scope_ref.not_in(self_dispatched_refs),
+            )
+        )
+    project_global_states = _lock_project_global_states(session, destinations, *state_criteria)
+    delivery_ids, buffered_count = _dispatch_candidates(
+        session,
+        project_id=config.project_id,
+        config=config,
+        destinations=destinations,
+        candidates=active_candidates,
+        confirmation_only=confirmation_only,
+        global_states=project_global_states,
+        scan_job_id=scan_job_id,
+    )
     if buffered is not None:
         buffered.append(buffered_count)
+    return delivery_ids
+
+
+def prepare_metric_deliveries(
+    session: Session,
+    project_id: uuid.UUID,
+    metric_ids: Collection[uuid.UUID],
+    *,
+    scored_at: datetime | None = None,
+) -> list[uuid.UUID]:
+    """Mint NULL-scan deliveries (or buffer digest items) for just-scored fact/SQL metrics.
+
+    The caller holds the project anomaly lock and has just scored ``metric_ids``.
+    A metric whose scoring failed must not be passed, or its open incident would
+    be closed wrongly.
+    """
+    unique_ids = list(dict.fromkeys(metric_ids))
+    if not unique_ids:
+        return []
+    destinations = _load_enabled_alert_destinations(session, project_id)
+    if not destinations:
+        return []
+
+    scope_refs = [str(metric_id) for metric_id in unique_ids]
+    project_global_states = _lock_project_global_states(
+        session,
+        destinations,
+        AlertRuleState.scope_type == SCOPE_METRIC,
+        AlertRuleState.scope_ref.in_(scope_refs),
+    )
+    confirmation_only: set[uuid.UUID] = set()
+    active_candidates: dict[tuple[str, str], AlertMatchCandidate] = dict(
+        _get_active_metric_anomaly_candidates(
+            session,
+            project_id,
+            MetricDefinition.id.in_(unique_ids),
+            confirmation_only=confirmation_only,
+            scored_at=scored_at or datetime.now(UTC),
+        )
+    )
+    delivery_ids, _buffered = _dispatch_candidates(
+        session,
+        project_id=project_id,
+        config=None,
+        destinations=destinations,
+        candidates=active_candidates,
+        confirmation_only=confirmation_only,
+        global_states=project_global_states,
+        scan_job_id=None,
+    )
     return delivery_ids
 
 
@@ -999,7 +1133,7 @@ def _peak_score(scope_type: str, actual: float, expected: float) -> float | None
 
 def _bucket_steps(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     anomalies: list[AlertMatchCandidate],
 ) -> dict[str, timedelta | None]:
     """Return bucket width per anomaly series (``""`` for scan default, metric ref overrides).
@@ -1007,7 +1141,11 @@ def _bucket_steps(
     Mirrors ``alerting_rendering.resolve_bucket_intervals`` for catalog metrics
     with their own interval. Issues one batched query only when metrics exist.
     """
-    scan_step = INTERVALS[config.interval].delta if config.interval in INTERVALS else None
+    scan_step = (
+        INTERVALS[config.interval].delta
+        if config is not None and config.interval in INTERVALS
+        else None
+    )
     steps: dict[str, timedelta | None] = {"": scan_step}
     metric_ids: set[uuid.UUID] = set()
     for anomaly in anomalies:
@@ -1038,7 +1176,7 @@ def _bucket_step_of(
 
 def _buffer_pending_items(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     *,
     rule: AlertRule,
     destination: AlertDestination,
@@ -1064,6 +1202,8 @@ def _buffer_pending_items(
     dialect = session.bind.dialect.name if session.bind is not None else "postgresql"
     insert = sqlite_insert if dialect == "sqlite" else postgresql_insert
     steps = _bucket_steps(session, config, anomalies)
+    project_id = destination.project_id
+    config_id = config.id if config is not None else None
 
     for anomaly in anomalies:
         group_id = correlation_by_anomaly[id(anomaly)]
@@ -1072,12 +1212,12 @@ def _buffer_pending_items(
         # Store the same partition as ``AlertRuleState`` and the incident handle: NULL for
         # project-global scopes, else the firing config. Do not recompute it at flush time:
         # the row could then key differently from the rule state that gates it.
-        scan_config_id = _scope_partition_id(anomaly.scope_type, config_id=config.id)
+        scan_config_id = _scope_partition_id(anomaly.scope_type, config_id=config_id)
         statement = insert(AlertPendingItem).values(
             # Explicit ``id`` matches other Core upserts; note ``onupdate`` does
             # not fire on Core upserts (``updated_at`` is set manually below).
             id=uuid.uuid4(),
-            project_id=config.project_id,
+            project_id=project_id,
             destination_id=destination.id,
             rule_id=rule.id,
             scan_config_id=scan_config_id,
@@ -1175,7 +1315,7 @@ def _buffer_pending_items(
         if upserted_group_id is not None:
             _touch_correlation_state(
                 session,
-                project_id=config.project_id,
+                project_id=project_id,
                 correlation_group_id=upserted_group_id,
                 seen_at=anomaly.bucket,
             )

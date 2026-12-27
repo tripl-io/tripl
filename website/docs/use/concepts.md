@@ -251,9 +251,11 @@ Every scan is one of two things, and you choose which when you create it:
   which does not turn it into a monitoring scan: there it only bounds each run to
   the lookback window instead of reading everything the base query returns.
 
-**Only a monitoring scan produces metric points, and metric points are what
-everything downstream is built on** — no points means no [signals](#monitor--signal),
-and no signals means no [alerts](#alert-rule). A catalog-only scan is a perfectly
+**For events, only a monitoring scan produces metric points, and metric points are
+what everything downstream is built on** — no points means no event
+[signals](#monitor--signal), and no signals means no event [alerts](#alert-rule).
+Fact and SQL catalog metrics do not need a scan: they are collected on their own
+schedule and give signals and alerts from that. A catalog-only scan is a perfectly
 good choice when you only want to keep the plan honest; it is a bad surprise when
 you expected to be watched. The badge on each scan's row tells you which one you
 have.

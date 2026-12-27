@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from tripl import cache
 from tripl.config import settings
 from tripl.core.bucketing import floor_to_bucket, to_utc
-from tripl.core.collection_progress import collection_progress_to
+from tripl.core.collection_progress import collection_progress_to, latest_settled_at
 from tripl.core.collection_schedule import (
     METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
     METRICS_COLLECTION_MODE,
@@ -34,6 +34,7 @@ from tripl.core.collection_schedule import (
 )
 from tripl.core.intervals import get_interval
 from tripl.jobs.catalog import CHECK_METRIC_DEFINITIONS_DUE, CHECK_METRICS_DUE
+from tripl.metric_monitoring import is_metric_monitored
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.domain_enums import (
     DemoHistoryStatus,
@@ -49,6 +50,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.services.demo import demo_status
 from tripl.services.orgs.active_org_scope import in_active_org, project_in_active_org
+from tripl.services.scans.source_freshness import load_metric_settling_delays
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics._helpers import (
@@ -473,9 +475,17 @@ def _event_composition_due(session: Session, definition: MetricDefinition) -> bo
 
 
 def _metric_definition_due(
-    session: Session, definition: MetricDefinition, *, now: datetime
+    session: Session,
+    definition: MetricDefinition,
+    *,
+    now: datetime,
+    settling_delay: timedelta | None,
 ) -> bool:
-    """Whether a metric has a newly complete bucket (or source data) to collect."""
+    """Whether a metric has a newly complete bucket (or settled bucket) to collect.
+
+    ``settling_delay`` is the project's entry in ``load_metric_settling_delays``;
+    ``None`` means its metrics are not scored, so nothing waits for settling.
+    """
     kind = (
         definition.kind if isinstance(definition.kind, MetricKind) else MetricKind(definition.kind)
     )
@@ -486,20 +496,31 @@ def _metric_definition_due(
     # the metric's own collection ``interval``.
     if definition.interval is None:
         return False
-    delta = get_interval(definition.interval).delta
+    interval_code = str(definition.interval)
+    delta = get_interval(interval_code).delta
     last_bucket = session.execute(
         select(sa_func.max(MetricValue.bucket)).where(
             MetricValue.metric_definition_id == definition.id,
             MetricValue.scan_config_id.is_(None),
         )
     ).scalar()
-    current_boundary = floor_to_bucket(now, str(definition.interval))
+    current_boundary = floor_to_bucket(now, interval_code)
     progress_to = collection_progress_to(
         last_bucket=last_bucket,
         watermark=definition.last_collection_window_to,
         delta=delta,
     )
-    return progress_to is None or progress_to < current_boundary
+    if progress_to is None or progress_to < current_boundary:
+        return True
+    if (
+        settling_delay is None
+        or not is_metric_monitored(definition)
+        or definition.last_collected_at is None
+    ):
+        return False
+    return to_utc(definition.last_collected_at) < latest_settled_at(
+        now, interval_code, settling_delay
+    )
 
 
 def _demo_projects_held(
@@ -586,6 +607,7 @@ def check_metric_definitions_due() -> dict[str, int]:
 
         now = datetime.now(UTC)
         held = _demo_projects_held(session, project_ids, now=now)
+        settling_delays = load_metric_settling_delays(session, project_ids)
         dispatched = 0
         # Fact metrics are collected in shared warehouse scans, so they are
         # grouped by (organization_id, interval): one bucket grid per group AND
@@ -600,7 +622,12 @@ def check_metric_definitions_due() -> dict[str, int]:
                     definition.name,
                 )
                 continue
-            if not _metric_definition_due(session, definition, now=now):
+            if not _metric_definition_due(
+                session,
+                definition,
+                now=now,
+                settling_delay=settling_delays.get(definition.project_id),
+            ):
                 continue
             # Measured only once the due check has passed, mirroring the
             # scan-config backoff: a healthy metric never reaches this branch on

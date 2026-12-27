@@ -1002,7 +1002,9 @@ If you expected an alert and the Deliveries list says *"No deliveries yet"* or t
 Inbox says *"No correlated alert groups"*, work through this checklist:
 
 1. **Is there data to alert on?** Alerts come from monitoring signals, which come
-   from collected metrics. If a scan hasn't run, there are no signals to send.
+   from collected metrics. Event signals need a scheduled scan; fact and SQL
+   catalog metrics produce signals and alerts from their own collections without
+   a scan.
 2. **Is the rule enabled, and the destination enabled?** Both must be on.
 3. **Does the rule actually match?** Check its scope, direction, and minimum
    change size — a real anomaly that's smaller than your threshold won't send.

@@ -6,8 +6,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tripl.core.bucketing import to_utc
+from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.intervals import get_interval
+from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -15,9 +16,19 @@ from tripl.models.domain_enums import (
 )
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
-from tripl.tests._collected_metrics import _COUNT, _NOW, _seed, _settled_end, _Shape, _store
+from tripl.models.scan_config import ScanConfig
+from tripl.tests._collected_metrics import (
+    _COUNT,
+    _NOW,
+    _SETTLING,
+    _seed,
+    _settled_end,
+    _Shape,
+    _store,
+)
 from tripl.worker.tasks.metrics.detect import (
     ANOMALY_TRAILING_REEVAL_BUCKETS,
+    _recalculate_metric_anomalies,
     recalculate_collected_metric_anomalies,
 )
 
@@ -102,3 +113,65 @@ def test_an_event_composition_metric_is_left_to_its_scan(sync_session: Session) 
 
     assert recalculate_collected_metric_anomalies(sync_session, metric.id, now=_NOW) == 0
     assert _stored(sync_session, metric) == [(end - timedelta(hours=3), "drop")]
+
+
+def _run_hourly_scan(session: Session, metric: MetricDefinition) -> None:
+    """Score the project's metrics the way an hourly scan run at ``_NOW`` does."""
+    source = DataSource(
+        name="Warehouse",
+        db_type="clickhouse",
+        host="localhost",
+        port=8123,
+        database_name="default",
+        username="default",
+        password_encrypted="",
+    )
+    session.add(source)
+    session.flush()
+    config = ScanConfig(
+        project_id=metric.project_id,
+        data_source_id=source.id,
+        name="Hourly",
+        base_query="SELECT * FROM events",
+        time_column="time",
+        interval="1h",
+    )
+    session.add(config)
+    session.commit()
+    end = floor_to_bucket(_NOW, "1h")
+    _recalculate_metric_anomalies(
+        session,
+        config,
+        evaluation_start=end - timedelta(hours=30),
+        evaluation_end=end,
+        settling_delay=_SETTLING,
+    )
+
+
+@pytest.mark.parametrize("shape", _SHAPES.values(), ids=_SHAPES.keys())
+def test_a_scan_run_keeps_the_signal_the_settled_collection_stored(
+    sync_session: Session, shape: _Shape
+) -> None:
+    """A scan run scores a daily metric's newest settled bucket like its own collection does."""
+    spike_at = _settled_end("1d") - timedelta(days=1)
+    metric = _seed(sync_session, shape, interval="1d", spike_at=spike_at)
+    recalculate_collected_metric_anomalies(sync_session, metric.id, now=_NOW)
+    assert _stored(sync_session, metric) == [(spike_at, "spike")]
+
+    _run_hourly_scan(sync_session, metric)
+
+    assert _stored(sync_session, metric) == [(spike_at, "spike")]
+
+
+@pytest.mark.parametrize(("minutes_after_settling", "scored"), [(-5, 0), (5, 1)])
+def test_a_scan_run_leaves_a_bucket_that_settled_after_the_last_collection(
+    sync_session: Session, minutes_after_settling: int, scored: int
+) -> None:
+    """The stored value predates the late rows, so only the next collection may score it."""
+    end = _settled_end("1d")
+    metric = _seed(sync_session, _COUNT, interval="1d", spike_at=end - timedelta(days=1))
+    metric.last_collected_at = end + _SETTLING + timedelta(minutes=minutes_after_settling)
+
+    _run_hourly_scan(sync_session, metric)
+
+    assert len(_stored(sync_session, metric)) == scored

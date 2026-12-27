@@ -661,20 +661,28 @@ with an explicit UTC `Z` suffix, for example `2026-09-24T08:00:00Z`.
 
 ### Catalog metric flow
 
-1. The scheduler (`check_metric_definitions_due`, ~300 s) finds active, due metrics.
+1. The scheduler (`check_metric_definitions_due`, ~300 s) finds active, due
+   metrics — including a settling re-collection for monitored fact/SQL metrics
+   once their newest bucket finishes settling, in projects that score metrics.
 2. `collect_metric_definitions` evaluates SQL metrics and composes event series;
    `collect_fact_metrics_batch` groups fact metrics by interval, then runs one
    multi-aggregate query per fact table for every compatible group. When that
    query fails on its SQL, the chunk is rerun once per aggregate, so only the
    metrics whose own aggregate or filter fails are marked errored; a connection
-   failure, a timeout or the row limit is not rerun and fails them all. A batch
-   that reaches its own soft time limit stops there: metrics already written stay
-   collected and every other one is marked errored. Manual fact
-   collection expands from the selected metric to all active dependents before
-   entering the same batch path.
+   failure, a timeout or the row limit is not rerun and fails them all. Manual
+   fact collection expands from the selected metric to all active dependents
+   before entering the same batch path.
 3. Values upsert into `metric_values` / `metric_value_breakdowns`.
-4. Metric-scope anomalies are recalculated into `metric_anomalies`.
-5. Alert rules with `include_metrics` enqueue deliveries.
+4. For fact and SQL metrics, scoring (`metric_anomalies`) and alert dispatch
+   (`prepare_metric_deliveries`, writing NULL-scan deliveries for rules with
+   `include_metrics`) run per project in one transaction under the project
+   anomaly lock, with per-metric scoring savepoints and one dispatch savepoint.
+   Fact batches write, score, dispatch, and commit project by project (the
+   completion metric's project last), so a soft time limit in a later project
+   leaves earlier projects' collected values, anomalies, and alert deliveries
+   committed while unfinished metrics are marked errored. `event_composition`
+   metrics skip scoring and dispatch on their own collection and wait for their
+   source scan's pass.
 
 ### Alert flow
 

@@ -8,12 +8,13 @@ rules with ``include_source_freshness`` can alert on the source. The first match
 - ``late``: ``now - last_event_at >= late_threshold(interval, settling)``.
 - ``fresh``: otherwise.
 
-Only :func:`load_settling_delay` and :func:`compute_config_freshness` read the database.
+Only the ``load_*`` functions and :func:`compute_config_freshness` read the database.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Protocol
 
@@ -186,6 +187,29 @@ def load_settling_delay(session: Session, project_id: uuid.UUID) -> timedelta:
         )
     ).scalar()
     return DEFAULT_SETTLING if minutes is None else timedelta(minutes=minutes)
+
+
+def load_metric_settling_delays(
+    session: Session, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, timedelta]:
+    """Settling allowance (sync) of each project whose catalog metrics are scored.
+
+    A project with detection or its metrics switch off is left out: a second
+    collection after settling would query its warehouse for nothing.
+    """
+    if not project_ids:
+        return {}
+    rows = session.execute(
+        select(
+            ProjectAnomalySettings.project_id,
+            ProjectAnomalySettings.anomaly_ingestion_settling_minutes,
+        ).where(
+            ProjectAnomalySettings.project_id.in_(project_ids),
+            ProjectAnomalySettings.anomaly_detection_enabled.is_(True),
+            ProjectAnomalySettings.detect_metrics.is_(True),
+        )
+    ).all()
+    return {project_id: timedelta(minutes=minutes) for project_id, minutes in rows}
 
 
 def compute_config_freshness(

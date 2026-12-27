@@ -1355,6 +1355,25 @@ def _holding_config_ids(
     return holding
 
 
+def _own_collection_end(
+    metric: MetricDefinition, *, now: datetime, settling_delay: timedelta
+) -> datetime | None:
+    """End of the settled buckets a fact or SQL metric's own collection has stored.
+
+    ``None`` for a metric that has no collection of its own or never completed one.
+    """
+    if (
+        metric.kind == MetricKind.event_composition
+        or metric.interval is None
+        or metric.last_collection_window_to is None
+    ):
+        return None
+    return min(
+        floor_to_bucket(now - settling_delay, metric.interval),
+        to_utc(metric.last_collection_window_to),
+    )
+
+
 def _recalculate_project_metric_anomalies(
     session: Session,
     config: ScanConfig,
@@ -1403,7 +1422,19 @@ def _recalculate_project_metric_anomalies(
             )
         ).all()
     )
+    now = datetime.now(UTC)
     for metric in metrics:
+        # A metric with its own collection may have had its newest bucket scored as
+        # soon as it settled. Withholding that bucket here would delete the signal.
+        # A bucket that settled after the last collection still holds the value read
+        # before late rows arrived, and scoring it would report a false drop.
+        read_at = min(now, to_utc(metric.last_collected_at)) if metric.last_collected_at else now
+        own_end = (
+            _own_collection_end(metric, now=read_at, settling_delay=settling_delay)
+            if settling_delay > NO_INGESTION_SETTLING
+            else None
+        )
+        metric_end = evaluation_end if own_end is None else min(evaluation_end, own_end)
         score = score_catalog_metric(
             session,
             config,
@@ -1412,9 +1443,9 @@ def _recalculate_project_metric_anomalies(
             settings=settings,
             overrides=overrides or {},
             evaluation_start=evaluation_start,
-            evaluation_end=evaluation_end,
+            evaluation_end=metric_end,
             scan_covered_buckets=scan_covered_buckets,
-            settling_delay=settling_delay,
+            settling_delay=settling_delay if own_end is None else NO_INGESTION_SETTLING,
             coverage_memo=source_coverage,
         )
         if score is None:
@@ -1425,7 +1456,7 @@ def _recalculate_project_metric_anomalies(
                 metric_definition_id=metric.id,
                 grid=grids.get(metric.id),
                 history_from=score.history_from,
-                time_to=evaluation_end,
+                time_to=metric_end,
             )
             if holding
             else []
@@ -1436,7 +1467,7 @@ def _recalculate_project_metric_anomalies(
             scope_type=SCOPE_METRIC,
             scope_ref=str(metric.id),
             evaluation_start=score.evaluation_start,
-            evaluation_end=evaluation_end,
+            evaluation_end=metric_end,
             event_id=None,
             event_type_id=None,
             anomalies=score.result.anomalies,
@@ -1474,18 +1505,15 @@ def recalculate_collected_metric_anomalies(
             )
         )
         return 0
-    if (
-        not is_metric_monitored(metric)
-        or metric.interval is None
-        or metric.last_collection_window_to is None
-    ):
+    evaluation_end = _own_collection_end(
+        metric,
+        now=now or datetime.now(UTC),
+        settling_delay=load_settling_delay(session, metric.project_id),
+    )
+    if not is_metric_monitored(metric) or metric.interval is None or evaluation_end is None:
         return 0
 
     interval_spec = get_interval(metric.interval)
-    settled_at = (now or datetime.now(UTC)) - load_settling_delay(session, metric.project_id)
-    evaluation_end = min(
-        floor_to_bucket(settled_at, metric.interval), to_utc(metric.last_collection_window_to)
-    )
     evaluation_start = evaluation_end - interval_spec.delta * ANOMALY_TRAILING_REEVAL_BUCKETS
     score: ScopeScore | None = None
     if project_settings.detect_metrics:

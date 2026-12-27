@@ -1234,6 +1234,7 @@ def test_weekly_catalog_metric_due_uses_canonical_monday_grid(
                 session,
                 definition,
                 now=datetime(2026, 7, 18, 12, tzinfo=UTC),
+                settling_delay=None,
             )
             is False
         )
@@ -1258,6 +1259,7 @@ def test_successful_empty_window_is_not_immediately_due(
                 session,
                 definition,
                 now=datetime(2026, 7, 18, 12, tzinfo=UTC),
+                settling_delay=None,
             )
             is False
         )
