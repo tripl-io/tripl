@@ -136,8 +136,7 @@ async def update_planned_event(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> PlannedEventResponse:
-    event = await planned_event_service.get_planned_event(session, slug, planned_event_id)
-    planned_event_service.ensure_editable(event)
+    event = await planned_event_service.lock_planned_event(session, slug, planned_event_id)
     changes = data.model_dump(exclude_unset=True)
     current = {
         "label": event.label,
@@ -177,7 +176,7 @@ async def delete_planned_event(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> None:
-    event = await planned_event_service.get_planned_event(session, slug, planned_event_id)
+    event = await planned_event_service.lock_planned_event(session, slug, planned_event_id)
     label = event.label
     await planned_event_service.delete_planned_event(session, event)
     await audit("planned_event.delete", target_id=planned_event_id, target_name=label)

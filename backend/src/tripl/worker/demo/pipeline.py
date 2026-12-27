@@ -56,6 +56,7 @@ from tripl.models.signal_triage import SignalTriage
 from tripl.services.alerting.send_queue import queue_delivery_async
 from tripl.services.demo import demo_status
 from tripl.services.search.search_service import reindex_project_branch
+from tripl.services.signals.anomaly_lock import lock_project_anomalies
 from tripl.services.signals.planned_event_service import retag_planned_anomalies
 from tripl.worker.demo.constants import REVENUE_METRIC_NAME
 from tripl.worker.demo.context import DemoContext
@@ -425,6 +426,7 @@ async def fill_history(
     )
     await collect_catalog_metrics(session, ctx, kinds={MetricKind.event_composition})
     await mark_weekly_promo_expected(session, ctx)
+    await session.run_sync(lock_project_anomalies, ctx.project_id)
     await session.run_sync(retag_planned_anomalies, ctx.project_id)
     await session.commit()
     # Run the lifecycle pass again now that the hours up to the build hour are
@@ -609,6 +611,7 @@ async def plan_promo_over_revenue(session: AsyncSession, ctx: DemoContext) -> No
         )
     ).scalar_one_or_none()
     anchor = to_utc(best) if best is not None else ctx.now - 2 * _DAY
+    await session.run_sync(lock_project_anomalies, ctx.project_id)
     session.add(
         PlannedEvent(
             project_id=ctx.project_id,

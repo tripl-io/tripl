@@ -238,3 +238,24 @@ def test_each_sync_settings_fallback_is_counted(monkeypatch: pytest.MonkeyPatch)
         # (test_org_settings.py), still counted.
         getter(object(), org_id=None)  # type: ignore[operator]
         assert counter._value.get() == before + 1
+
+
+def test_project_sync_settings_org_lookup_failure_is_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failed_org_lookup(_session: object, _project_id: object) -> object:
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(app_settings_service, "project_org_id_sync", failed_org_lookup)
+
+    ai_counter = settings_read_failures_total.labels(section="ai")
+    ai_before = ai_counter._value.get()
+    ai_cfg = app_settings_service.get_ai_config_for_project_sync(None, uuid.uuid4())
+    assert ai_cfg.ai_enabled is False
+    assert ai_counter._value.get() == ai_before + 1
+
+    email_counter = settings_read_failures_total.labels(section="email")
+    email_before = email_counter._value.get()
+    email_cfg = app_settings_service.get_email_config_for_project_sync(None, uuid.uuid4())
+    assert email_cfg.smtp_host == ""
+    assert email_counter._value.get() == email_before + 1

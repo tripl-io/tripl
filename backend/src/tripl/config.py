@@ -101,6 +101,24 @@ SMTP_SECURITY_MODES = (
 )
 
 
+def encryption_key_problem(key: str) -> str | None:
+    """Return the problem message if ``key`` is empty or not a valid Fernet key, else ``None``."""
+    if not key:
+        return (
+            "ENCRYPTION_KEY is empty: data-source and alert-destination secrets "
+            "would be stored as plaintext. Generate one with "
+            "`python -c 'from cryptography.fernet import Fernet; "
+            "print(Fernet.generate_key().decode())'`."
+        )
+    from cryptography.fernet import Fernet
+
+    try:
+        Fernet(key.encode())
+    except (ValueError, TypeError) as exc:
+        return f"ENCRYPTION_KEY is not a valid Fernet key: {exc}"
+    return None
+
+
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://tripl:tripl@localhost:5432/tripl"
     sync_database_url: str = "postgresql+psycopg://tripl:tripl@localhost:5432/tripl"
@@ -554,20 +572,9 @@ class Settings(BaseSettings):
 
         problems: list[str] = []
 
-        if not self.encryption_key:
-            problems.append(
-                "ENCRYPTION_KEY is empty: data-source and alert-destination secrets "
-                "would be stored as plaintext. Generate one with "
-                "`python -c 'from cryptography.fernet import Fernet; "
-                "print(Fernet.generate_key().decode())'`."
-            )
-        else:
-            from cryptography.fernet import Fernet
-
-            try:
-                Fernet(self.encryption_key.encode())
-            except (ValueError, TypeError) as exc:
-                problems.append(f"ENCRYPTION_KEY is not a valid Fernet key: {exc}")
+        key_problem = encryption_key_problem(self.encryption_key)
+        if key_problem is not None:
+            problems.append(key_problem)
 
         if not self.session_cookie_secure:
             problems.append(

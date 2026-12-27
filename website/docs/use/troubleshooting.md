@@ -664,7 +664,7 @@ out.
 | `409 Branch must be approved before merging` | The branch isn't in the approved state. | Get the required approvals first. |
 | `409 incomplete_base_snapshot` | The branch was created before complete merge baselines were available, so a safe three-way merge is impossible — and **Update from main** cannot help either. | Copy the intended changes to a new branch opened from current main. |
 | `409 unresolved_field_conflicts` | Both sides changed the same state differently, or one side deleted what the other changed (`field` is `@presence`), and no choice is saved for it. This covers every entity type. A choice saved earlier stops counting once main changes that value again. | Choose **Take main** or **Keep this branch** for each row in the Conflicts panel, then merge again. |
-| `409 conflicts` | Something no choice settles: a rename on one side respelled a reference or moved a property the other side edited, a rename gave an event or property the name another one took on the other side, or main changed an event this branch holds twice under one name (a branch opened before origin tracking). | Click **Update from main** on the branch, then merge again. For a shared name, first rename the branch's event or property. For a namesake, copy the changes to a new branch. |
+| `409 conflicts` | Something no choice settles: a rename on one side respelled a reference the other side edited, a rename gave an event or property the name another one took on the other side, or main changed an event this branch holds twice under one name (a branch opened before origin tracking). | Click **Update from main** on the branch, then merge again. For a shared name, first rename the branch's event or property. For a namesake, copy the changes to a new branch. |
 | `409 merge_retry` | A scan was writing main at the same moment, and the database stopped the merge. Nothing was merged. | Merge again. |
 | `409 missing_owner_approvals` | The branch touches an **owned** event type without that owner's approval. | Request approval from the listed owner(s) before merging. |
 | `409 policy_violations` | An installed extension's plan rule refuses the merge, or a direct edit of main (Enterprise [plan governance](../enterprise/governance.md)). `message` says which rule; each entry of `policy_violations` names one, and `approver_ids` who could clear it. | Fix what the branch breaks, get the approval the rule asks for, or make the change on a branch when main is protected. |
@@ -719,6 +719,10 @@ failed:` followed by a bulleted list. Each bullet is a missing/unsafe setting:
 - **A connection URL still uses the dev defaults** (`tripl:tripl` or
   `guest:guest`). Set real credentials for `DATABASE_URL` and
   `SYNC_DATABASE_URL`.
+
+The worker checks only the encryption key. If it exits with `Secret encryption
+startup check failed: ... ENCRYPTION_KEY is empty` (or `is not a valid Fernet
+key`), give it the same `ENCRYPTION_KEY` as the API.
 
 The production compose file wires these from `.env` and will refuse to even
 render if `POSTGRES_PASSWORD`, `ENCRYPTION_KEY`, `SECRET_KEY`, or

@@ -51,6 +51,7 @@ const OVERLAPS: PlanBranchConflicts = {
           theirs: 'branch edit',
           choice: null,
           dependents: 0,
+          main_value_hash: 'h-plan-desc',
         },
       ],
     },
@@ -68,6 +69,7 @@ const OVERLAPS: PlanBranchConflicts = {
           theirs: 'present',
           choice: 'theirs',
           dependents: 0,
+          main_value_hash: 'h-paid-presence',
         },
       ],
     },
@@ -194,9 +196,9 @@ describe('UpdateFromMainDialog', () => {
       expect(planBranchesApi.updateFromMain).toHaveBeenCalledWith('demo', 'feat-1', {
         expected_main_hash: 'hash-1',
         resolutions: [
-          { entity_type: 'variable', entity_name: 'plan', field_name: 'description', choice: 'ours' },
+          { entity_type: 'variable', entity_name: 'plan', field_name: 'description', choice: 'ours', main_value_hash: 'h-plan-desc' },
           // The stored choice goes too, so one call carries every decision.
-          { entity_type: 'event', entity_name: 'checkout.paid', field_name: '@presence', choice: 'theirs' },
+          { entity_type: 'event', entity_name: 'checkout.paid', field_name: '@presence', choice: 'theirs', main_value_hash: 'h-paid-presence' },
         ],
       }),
     )
@@ -341,6 +343,7 @@ describe('UpdateFromMainDialog', () => {
                   theirs: 'present',
                   choice: null,
                   dependents: 3,
+                  main_value_hash: 'h-checkout-presence',
                 },
               ],
             },
@@ -407,9 +410,9 @@ describe('UpdateFromMainDialog', () => {
       expect(planBranchesApi.updateFromMain).toHaveBeenCalledWith('demo', 'feat-1', {
         expected_main_hash: 'hash-1',
         resolutions: [
-          { entity_type: 'variable', entity_name: 'plan', field_name: 'description', choice: 'ours' },
+          { entity_type: 'variable', entity_name: 'plan', field_name: 'description', choice: 'ours', main_value_hash: 'h-plan-desc' },
           // The deletion keeps its own, stored choice: bulk never makes one.
-          { entity_type: 'event', entity_name: 'checkout.paid', field_name: '@presence', choice: 'theirs' },
+          { entity_type: 'event', entity_name: 'checkout.paid', field_name: '@presence', choice: 'theirs', main_value_hash: 'h-paid-presence' },
         ],
       }),
     )

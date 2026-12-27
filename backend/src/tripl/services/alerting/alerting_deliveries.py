@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -523,18 +523,30 @@ def _loudness_order(item: AlertDeliveryItem) -> tuple[bool, float]:
     return (False, -abs(item.absolute_delta))
 
 
-def _headline_item(rows: list[InboxGroupRow]) -> AlertDeliveryItem:
-    """Select the single item supplying an inbox card's title, link, and counts.
+def headline_item(items: Collection[AlertDeliveryItem]) -> AlertDeliveryItem:
+    """Select the single item supplying an incident's title, link, counts, and owners.
 
     Picks newest by :func:`item_last_bucket` (span end on digest lines, not
     peak), breaking ties by :func:`_loudness_order`, ``scope_name``, and
     ``scope_ref`` so card title and metrics always come from the same item.
     """
-    newest = max(item_last_bucket(row[0]) for row in rows)
+    newest = max(item_last_bucket(item) for item in items)
     return min(
-        (row[0] for row in rows if item_last_bucket(row[0]) == newest),
+        (item for item in items if item_last_bucket(item) == newest),
         key=lambda item: (_loudness_order(item), item.scope_name, item.scope_ref),
     )
+
+
+async def load_incident_items(
+    session: AsyncSession, *, project_id: uuid.UUID, correlation_group_id: uuid.UUID
+) -> list[tuple[AlertDeliveryItem, uuid.UUID]]:
+    """One incident's items with their scan ids: the rows its own card is built from."""
+    rows = await _load_unwindowed_group_rows(
+        session, project_id=project_id, correlation_group_ids=[correlation_group_id]
+    )
+    return [
+        (item, delivery.scan_config_id) for item, delivery, *_ in rows.get(correlation_group_id, [])
+    ]
 
 
 def _ordered_scope_names(rows: list[InboxGroupRow], headline: AlertDeliveryItem) -> list[str]:
@@ -560,7 +572,7 @@ def _build_inbox_group_response(
     now: datetime,
     acted_by_name: str | None,
 ) -> AlertInboxGroupResponse:
-    latest_item = _headline_item(rows)
+    latest_item = headline_item([row[0] for row in rows])
     latest_delivery = max(rows, key=lambda row: row[1].created_at)[1]
     first_delivery_at = min(row[1].created_at for row in rows)
     scope_names = _ordered_scope_names(rows, latest_item)
@@ -646,17 +658,16 @@ async def _with_owners(
 ) -> list[AlertInboxGroupResponse]:
     """Attach resolved owners to the served page of inbox cards in one bulk lookup.
 
-    Owners come from each group's item with the newest peak ``bucket``. That can
-    be a different item from :func:`_headline_item`, which supplies the card's
-    title and scope.
+    Owners come from each group's :func:`headline_item`, so every card shows
+    the owners of the same scope it titles and links to.
     """
     if not page:
         return page
-    latest = [
-        max(rows_by_group[group.correlation_group_id], key=lambda row: row[0].bucket)[0]
+    headline_items = [
+        headline_item([row[0] for row in rows_by_group[group.correlation_group_id]])
         for group in page
     ]
-    owners = await alert_owner_routing.owner_refs_for(session, project_id, latest)
+    owners = await alert_owner_routing.owner_refs_for(session, project_id, headline_items)
     return [
         group.model_copy(update={"owners": refs}) for group, refs in zip(page, owners, strict=True)
     ]
@@ -1406,6 +1417,11 @@ async def prune_disagreeing_signal_verdicts(
     return await delete_verdict_rows(session, project_id, stale)
 
 
+async def invalidate_inbox_caches() -> None:
+    """Clear project-list caches that include the sidebar's open-signal badge."""
+    await cache.delete_prefix(cache.prefix_projects())
+
+
 async def _act_on_incidents(
     session: AsyncSession,
     *,
@@ -1416,8 +1432,10 @@ async def _act_on_incidents(
     not_found: str,
     with_owners: bool,
 ) -> tuple[list[AlertInboxGroupResponse], int | None]:
-    """Apply one decision to every incident in ONE commit, then rebuild their cards.
+    """Apply one decision to every incident, then rebuild their cards.
 
+    Does not commit: the caller commits the change together with its audit rows,
+    then calls :func:`invalidate_inbox_caches`.
     Returns the cards and the number of scope overrides written, which is
     ``None`` unless the action was ``false_positive`` (single incident only).
     """
@@ -1445,10 +1463,7 @@ async def _act_on_incidents(
         await prune_disagreeing_signal_verdicts(
             session, project_id=project_id, correlation_group_ids=correlation_group_ids
         )
-    await session.commit()
-    # The sidebar badge excludes verdicted signals, and an incident's status
-    # acts as the verdict for signals routed into it.
-    await cache.delete_prefix(cache.prefix_projects())
+    await session.flush()
 
     groups = await _build_inbox_groups(
         session,
@@ -1468,6 +1483,7 @@ async def apply_alert_inbox_action(
     data: AlertInboxActionRequest,
     user_id: uuid.UUID,
 ) -> AlertInboxActionResponse:
+    """Apply one triage action to one incident. Does not commit, see :func:`_act_on_incidents`."""
     project = await _get_project(session, slug)
     groups, overrides_written = await _act_on_incidents(
         session,
@@ -1535,6 +1551,7 @@ async def apply_alert_inbox_bulk_action(
     404s the whole batch if any group id is unknown. ``false_positive`` is
     rejected by ``AlertInboxBulkActionRequest`` so ``overrides_written`` is
     always ``None``. Mints ``batch_id`` here so response and route audit rows match.
+    Does not commit, see :func:`_act_on_incidents`.
     """
     project = await _get_project(session, slug)
     group_ids = dedupe_correlation_group_ids(data.correlation_group_ids)
@@ -1547,11 +1564,10 @@ async def apply_alert_inbox_bulk_action(
         not_found="One or more alert correlation groups were not found",
         with_owners=False,
     )
-    # Deleted concurrently: the state change is committed, so this is not a 404.
+    # Deleted concurrently: the state change is already staged, so this is not a 404.
     for group_id in set(group_ids) - {group.correlation_group_id for group in groups}:
         logger.warning(
-            "alert inbox bulk action: no delivery rows left to rebuild group %s "
-            "in project %s; the action committed and was audited",
+            "alert inbox bulk action: no delivery rows left to rebuild group %s in project %s",
             group_id,
             project.id,
         )

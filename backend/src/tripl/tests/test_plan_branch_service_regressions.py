@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -21,6 +22,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from tripl.models.event import Event
+from tripl.models.event_photo import EventPhoto
+from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.models.event_type import EventType
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_revision import PlanRevision
@@ -517,3 +520,78 @@ def test_a_lost_branch_name_race_is_told_apart_from_other_unique_violations(
     or a real defect in the copy would be reported to the user as a name clash."""
     error = IntegrityError("INSERT", None, orig)
     assert plan_branch_service._is_duplicate_branch_name(error) is expected
+
+
+@pytest.mark.asyncio
+async def test_branch_copy_preserves_photo_comment_parent_regardless_of_timestamps(
+    client: AsyncClient,
+) -> None:
+    """Copying a branch keeps reply parent links even when a reply sorts before its parent."""
+    slug = "branch-copy-comment-order"
+    et_id = await _seed_plan(client, slug)
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+
+    async with TestSessionLocal() as session:
+        event = await session.scalar(select(Event).where(Event.event_type_id == uuid.UUID(et_id)))
+        assert event is not None
+        photo = EventPhoto(
+            id=uuid.uuid4(),
+            project_id=event.project_id,
+            event_id=event.id,
+            kind="figma",
+            external_url="https://www.figma.com/file/abc/spec",
+        )
+        session.add(photo)
+        await session.flush()
+
+        # Reply carries an earlier timestamp than its parent, and a nested reply
+        # carries an earlier timestamp still, so ORDER BY created_at returns children first.
+        parent = EventPhotoComment(
+            id=uuid.uuid4(),
+            photo_id=photo.id,
+            body="parent",
+            created_at=t0 + timedelta(seconds=10),
+        )
+        reply = EventPhotoComment(
+            id=uuid.uuid4(),
+            photo_id=photo.id,
+            parent_id=parent.id,
+            body="reply",
+            created_at=t0 + timedelta(seconds=5),
+        )
+        nested = EventPhotoComment(
+            id=uuid.uuid4(),
+            photo_id=photo.id,
+            parent_id=reply.id,
+            body="nested",
+            created_at=t0,
+        )
+        session.add_all([parent, reply, nested])
+        await session.commit()
+
+    branch_id = await _create_branch(client, slug, name="feature")
+
+    async with TestSessionLocal() as session:
+        copied_event = await session.scalar(
+            select(Event).where(Event.branch_id == uuid.UUID(branch_id))
+        )
+        assert copied_event is not None
+        copied_photo = await session.scalar(
+            select(EventPhoto).where(EventPhoto.event_id == copied_event.id)
+        )
+        assert copied_photo is not None
+        copied_comments = list(
+            (
+                await session.execute(
+                    select(EventPhotoComment).where(EventPhotoComment.photo_id == copied_photo.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    by_body = {c.body: c for c in copied_comments}
+    assert set(by_body) == {"parent", "reply", "nested"}
+    assert by_body["parent"].parent_id is None
+    assert by_body["reply"].parent_id == by_body["parent"].id
+    assert by_body["nested"].parent_id == by_body["reply"].id

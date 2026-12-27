@@ -196,7 +196,7 @@ def _not_ready_reason(
     if model_version != rows.MODEL_VERSION:
         return "the writer has not yet rewritten the warehouse for this version"
     if written_through is None or written_through < now - STALE_AFTER:
-        return "the writer is behind (is the worker's beat running?)"
+        return "the writer is behind (is the worker running?)"
     if oldest is None or oldest > now - READY_HISTORY:
         return "the writer is still backfilling history"
     return None

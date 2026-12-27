@@ -63,8 +63,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup: re-apply logging config, fail fast on misconfigured production deploys."""
     configure_logging()
     settings.assert_production_ready()
-    # An extension's cipher (a key management service, say) proves itself now
-    # rather than at the first secret a request reads. Default cipher: no-op.
+    # Prove the active cipher usable now rather than at the first secret read:
+    # the default cipher checks ENCRYPTION_KEY outside debug; an extension's
+    # cipher runs its own check (a key management service, say).
     crypto.check_cipher()
     telemetry_service.log_startup_notice()
     logger.info(

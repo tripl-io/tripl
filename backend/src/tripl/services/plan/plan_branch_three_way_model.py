@@ -182,9 +182,9 @@ class ThreeWay:
     # own would end up sharing a name or ``source_name``.
     blockers: list[dict[str, Any]] = field(default_factory=list)
     # ``{entity_type, name}`` of rows the update combines but the merge cannot:
-    # it writes a reference-bearing field whole, in the branch's spelling, does
-    # not follow a variable main renamed, and would leave main two events under
-    # a name one side renamed onto and the other took. Its gate refuses these.
+    # it writes a reference-bearing field whole, in the branch's spelling, and
+    # would leave main two events under a name one side renamed onto and the
+    # other took. Its gate refuses these.
     merge_only_overlaps: list[dict[str, Any]] = field(default_factory=list)
 
     def main_moved(self) -> bool:

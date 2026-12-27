@@ -237,6 +237,8 @@ async def ask_plan(
     user_prompt = f"Question: {question}\n\nContext:\n{context_text}"
 
     config = await app_settings_service.get_ai_config(session, org_id=require_org_id())
+    # End the read transaction: no connection is held open across the model call.
+    await session.commit()
     raw = await asyncio.to_thread(
         llm_service.complete, config.ask_system_prompt, user_prompt, config=config
     )

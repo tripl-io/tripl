@@ -2,6 +2,7 @@ import http.client
 import json
 import urllib.request
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -98,5 +99,5 @@ async def test_ask_plan_keeps_question_in_truncated_prompt(monkeypatch):
     monkeypatch.setattr(ai_service.search_service, "search_project", fake_search)
     monkeypatch.setattr(ai_service.app_settings_service, "get_ai_config", fake_config)
     monkeypatch.setattr(ai_service.llm_service, "complete", fake_complete)
-    response = await ai_service.ask_plan(None, "project", question, None)
+    response = await ai_service.ask_plan(AsyncMock(), "project", question, None)
     assert response.sources[0].title == "Purchase"

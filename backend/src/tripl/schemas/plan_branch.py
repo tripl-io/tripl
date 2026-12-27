@@ -217,6 +217,9 @@ class ConflictField(BaseModel):
     theirs: Any | None
     choice: ResolutionChoice | None = None
     dependents: int = 0
+    # SHA-256 of main's current value for this conflict row; sent back with a
+    # choice so a save made against an older main value is refused with 409.
+    main_value_hash: str
 
 
 class ConflictEntity(BaseModel):
@@ -260,6 +263,9 @@ class ResolutionCreate(BaseModel):
     entity_name: str = Field(min_length=1, max_length=255)
     field_name: str = Field(min_length=1, max_length=80)
     choice: ResolutionChoice
+    # The conflict field's ``main_value_hash`` as the caller read it; refused
+    # with 409 if main's current value no longer matches.
+    main_value_hash: str = Field(min_length=1, max_length=64)
 
 
 class ResolutionResponse(BaseModel):

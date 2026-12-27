@@ -6,10 +6,9 @@ Organization scope overrides ``ORG_FIELDS``, merged with operator settings by
 is the operator scope (:func:`settings_scope_for`).
 
 Secrets are encrypted at rest and exposed only as ``*_configured`` booleans. On a DB
-error the sync operator readers fall back to env. Organization readers fail closed
-(AI and mail off, row limits re-raise), because env holds the operator's keys. Both
-increment ``tripl_settings_read_failures_total``. A project whose organization
-cannot be read also gets AI and mail off, but is not counted.
+error the sync operator readers fall back to env. Organization and per-project
+readers fail closed (AI and mail off, row limits re-raise), because env holds the
+operator's keys. All DB read failures increment ``tripl_settings_read_failures_total``.
 """
 
 from __future__ import annotations
@@ -264,6 +263,7 @@ def get_ai_config_for_project_sync(session: Session | None, project_id: uuid.UUI
     try:
         org_id = project_org_id_sync(session, project_id)
     except Exception:  # noqa: BLE001
+        settings_read_failures_total.labels(section="ai").inc()
         logger.warning("AI disabled: cannot read the organization of project %s", project_id)
         return disabled_ai_config()
     if org_id is None:
@@ -278,6 +278,7 @@ def get_email_config_for_project_sync(
     try:
         org_id = project_org_id_sync(session, project_id)
     except Exception:  # noqa: BLE001
+        settings_read_failures_total.labels(section="email").inc()
         logger.warning("Email disabled: cannot read the organization of project %s", project_id)
         return disabled_email_config()
     if org_id is None:

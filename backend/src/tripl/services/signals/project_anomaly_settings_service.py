@@ -28,6 +28,7 @@ from tripl.schemas.project_anomaly_settings import (
 )
 from tripl.services.projects.project_lookup import resolve_project_id
 from tripl.services.projects.project_settings_rows import get_or_create_project_row
+from tripl.services.signals.anomaly_lock import lock_project_anomalies_for_request
 from tripl.services.signals.holiday_calendar import sync_project_holidays
 
 
@@ -177,10 +178,15 @@ async def update_project_anomaly_settings(
 ) -> ProjectAnomalySettings:
     project_id = await resolve_project_id(session, slug)
     settings = await get_or_create_project_row(session, ProjectAnomalySettings, project_id)
-    patch = data.model_dump(exclude_unset=True, exclude_none=True)
-    validate_patch(patch, settings)
     # The one field null means something for: it turns the calendar off.
     calendar_set = "holiday_country" in data.model_fields_set
+    if calendar_set:
+        # Taken here, not before the line above, whose commit would release it.
+        # The refresh reads what the writer this one waited for has stored.
+        await lock_project_anomalies_for_request(session, project_id)
+        await session.refresh(settings)
+    patch = data.model_dump(exclude_unset=True, exclude_none=True)
+    validate_patch(patch, settings)
     patch.pop("holiday_country", None)
     for key, value in patch.items():
         setattr(settings, key, value)

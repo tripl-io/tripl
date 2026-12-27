@@ -18,7 +18,7 @@ const TWIN: PlanBranchConflictEntity = {
   label: 'onboarding/starting_place',
   added_on_both: true,
   fields: [
-    { field: 'title', base: null, ours: '', theirs: 'Starting place', choice: null, dependents: 0 },
+    { field: 'title', base: null, ours: '', theirs: 'Starting place', choice: null, dependents: 0, main_value_hash: 'h1' },
     {
       field: 'description',
       base: null,
@@ -26,9 +26,10 @@ const TWIN: PlanBranchConflictEntity = {
       theirs: '',
       choice: null,
       dependents: 0,
+      main_value_hash: 'h2',
     },
-    { field: 'status', base: null, ours: 'active', theirs: 'draft', choice: null, dependents: 0 },
-    { field: 'owner_id', base: null, ours: null, theirs: 'u-1', choice: null, dependents: 0 },
+    { field: 'status', base: null, ours: 'active', theirs: 'draft', choice: null, dependents: 0, main_value_hash: 'h3' },
+    { field: 'owner_id', base: null, ours: null, theirs: 'u-1', choice: null, dependents: 0, main_value_hash: 'h4' },
     {
       field: 'field_values',
       base: null,
@@ -36,6 +37,7 @@ const TWIN: PlanBranchConflictEntity = {
       theirs: [{ field_name: 'screen', value: 'b' }],
       choice: null,
       dependents: 0,
+      main_value_hash: 'h5',
     },
     {
       field: 'meta_values',
@@ -44,8 +46,9 @@ const TWIN: PlanBranchConflictEntity = {
       theirs: [{ meta_field_name: 'team', value: 'growth' }],
       choice: null,
       dependents: 0,
+      main_value_hash: 'h6',
     },
-    { field: 'tags', base: null, ours: [], theirs: ['onboarding'], choice: 'ours', dependents: 0 },
+    { field: 'tags', base: null, ours: [], theirs: ['onboarding'], choice: 'ours', dependents: 0, main_value_hash: 'h7' },
   ],
 }
 
@@ -63,8 +66,9 @@ const DELETED: PlanBranchConflictEntity = {
       theirs: 'present',
       choice: null,
       dependents: 0,
+      main_value_hash: 'h8',
     },
-    { field: 'title', base: 'a', ours: 'b', theirs: 'c', choice: null, dependents: 0 },
+    { field: 'title', base: 'a', ours: 'b', theirs: 'c', choice: null, dependents: 0, main_value_hash: 'h9' },
   ],
 }
 
@@ -119,7 +123,13 @@ describe('bulkChoices', () => {
       name: 'pv.legacy',
     })
     expect(picks).toEqual([
-      { entity_type: 'event', entity_name: 'pv.legacy', field: 'title', choice: 'theirs' },
+      {
+        entity_type: 'event',
+        entity_name: 'pv.legacy',
+        field: 'title',
+        choice: 'theirs',
+        main_value_hash: 'h9',
+      },
     ])
   })
 })

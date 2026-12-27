@@ -7954,6 +7954,10 @@
             "title": "Field",
             "type": "string"
           },
+          "main_value_hash": {
+            "title": "Main Value Hash",
+            "type": "string"
+          },
           "ours": {
             "anyOf": [
               {},
@@ -7977,7 +7981,8 @@
           "field",
           "base",
           "ours",
-          "theirs"
+          "theirs",
+          "main_value_hash"
         ],
         "title": "ConflictField",
         "type": "object"
@@ -29312,13 +29317,20 @@
             "minLength": 1,
             "title": "Field Name",
             "type": "string"
+          },
+          "main_value_hash": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Main Value Hash",
+            "type": "string"
           }
         },
         "required": [
           "entity_type",
           "entity_name",
           "field_name",
-          "choice"
+          "choice",
+          "main_value_hash"
         ],
         "title": "ResolutionCreate",
         "type": "object"
@@ -47582,7 +47594,7 @@
     },
     "/api/v1/projects/{slug}/branches/{branch_id}/resolutions/batch": {
       "post": {
-        "description": "Store many conflict choices at once \u2014 all of them, or none on a 422.",
+        "description": "Store many conflict choices at once \u2014 all of them, or none on a 422 or 409.",
         "operationId": "save_branch_resolutions_api_v1_projects__slug__branches__branch_id__resolutions_batch_post",
         "parameters": [
           {

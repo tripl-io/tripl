@@ -25,9 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN, percent_delta_of
-from tripl.alert_timeline import bucket_clock
+from tripl.alert_timeline import bucket_clock, item_last_bucket
 from tripl.core.bucketing import to_utc
-from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem, trim_scope_name
 from tripl.models.alert_owner_notification import (
     OWNER_NOTIFICATION_TARGET_KEY_MAX_LEN,
@@ -42,7 +41,7 @@ from tripl.models.user import User
 from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.alert_owner import NotifyOwnersResponse
 from tripl.schemas.event_metric import SignalTriageScope
-from tripl.services.alerting import alert_owner_routing
+from tripl.services.alerting import alert_owner_routing, alerting_deliveries
 from tripl.services.alerting.alerting_rendering import (
     ItemFacts,
     build_items_text,
@@ -53,8 +52,7 @@ from tripl.services.settings import app_settings_service
 from tripl.services.signals.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.services.signals.anomaly_attribution_service import _anomaly_in_project
 
-# How many of an incident's newest items the email lists. An incident is one
-# scope over time, so the newest few say everything the owner needs.
+# How many of an incident's items the email lists: its headline item, then the newest.
 INCIDENT_EMAIL_MAX_ITEMS = 10
 # One owner, one target: at most one manual email per this window.
 MANUAL_NOTIFY_COOLDOWN = timedelta(minutes=10)
@@ -259,33 +257,21 @@ async def notify_incident_owners(
 ) -> ManualNotifyResult:
     """Email the owners of one inbox incident, now. Does not commit."""
     project = await resolve_project(session, slug)
-    rows = (
-        (
-            await session.execute(
-                select(AlertDeliveryItem, AlertDelivery.scan_config_id)
-                .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
-                .where(
-                    AlertDelivery.project_id == project.id,
-                    AlertDeliveryItem.correlation_group_id == correlation_group_id,
-                )
-                # Newest by when each line was last seen: a digest line's
-                # ``bucket`` is its peak, its span end the latest reading.
-                .order_by(
-                    func.coalesce(AlertDeliveryItem.span_to, AlertDeliveryItem.bucket).desc(),
-                    AlertDeliveryItem.id.desc(),
-                )
-                .limit(INCIDENT_EMAIL_MAX_ITEMS)
-            )
-        )
-        .tuples()
-        .all()
+    found = await alerting_deliveries.load_incident_items(
+        session, project_id=project.id, correlation_group_id=correlation_group_id
     )
-    items = [item for item, _ in rows]
-    if not items:
+    if not found:
         raise HTTPException(status_code=404, detail="Alert correlation group not found")
-    latest = items[0]
+    # The scope the incident's card names, so the button mails the owners it lists.
+    headline = alerting_deliveries.headline_item([item for item, _ in found])
+    # The headline first, so the cap cannot drop it, then the newest by last bucket.
+    rows = sorted(
+        found,
+        key=lambda row: (row[0] is headline, item_last_bucket(row[0]), row[0].id),
+        reverse=True,
+    )[:INCIDENT_EMAIL_MAX_ITEMS]
     (owners,) = await alert_owner_routing.resolve_owners(
-        session, project.id, [alert_owner_routing.owned_scope_of(latest)]
+        session, project.id, [alert_owner_routing.owned_scope_of(headline)]
     )
     response = await _send_all(
         session,
@@ -293,17 +279,20 @@ async def notify_incident_owners(
         owners=owners,
         actor=actor,
         correlation_group_id=correlation_group_id,
-        title=f"Incident on what you own — {latest.scope_name}",
+        title=f"Incident on what you own — {headline.scope_name}",
         headline=(
             f"{_actor_label(actor)} asked you to look at an alerting incident on "
-            f"{latest.scope_name}, which you own."
+            f"{headline.scope_name}, which you own."
         ),
         items_text=await session.run_sync(
-            _items_text, items, [scan_id for _, scan_id in rows], project.timezone
+            _items_text,
+            [item for item, _ in rows],
+            [scan_id for _, scan_id in rows],
+            project.timezone,
         ),
         target_key=incident_target_key(correlation_group_id),
     )
-    return ManualNotifyResult(project=project, response=response, target_name=latest.scope_name)
+    return ManualNotifyResult(project=project, response=response, target_name=headline.scope_name)
 
 
 async def notify_signal_owners(

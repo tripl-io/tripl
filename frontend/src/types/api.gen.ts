@@ -2183,7 +2183,7 @@ export interface paths {
         put?: never;
         /**
          * Save Branch Resolutions
-         * @description Store many conflict choices at once — all of them, or none on a 422.
+         * @description Store many conflict choices at once — all of them, or none on a 422 or 409.
          */
         post: operations["save_branch_resolutions_api_v1_projects__slug__branches__branch_id__resolutions_batch_post"];
         delete?: never;
@@ -8838,6 +8838,8 @@ export interface components {
             dependents: number;
             /** Field */
             field: string;
+            /** Main Value Hash */
+            main_value_hash: string;
             /** Ours */
             ours: unknown | null;
             /** Theirs */
@@ -17025,6 +17027,8 @@ export interface components {
             entity_type: "event_type" | "field_definition" | "event" | "variable" | "meta_field" | "relation";
             /** Field Name */
             field_name: string;
+            /** Main Value Hash */
+            main_value_hash: string;
         };
         /** ResolutionResponse */
         ResolutionResponse: {

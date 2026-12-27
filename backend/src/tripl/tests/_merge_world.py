@@ -445,7 +445,8 @@ class World:
             assert (await self.client.post(url)).status_code == 409
             found = await self.client.get(_url(self.slug, self.branch_id, "conflicts"))
             for entity in found.json()["entities"]:
-                for field in {row["field"] for row in entity["fields"]}:
+                hashes_by_field = {row["field"]: row["main_value_hash"] for row in entity["fields"]}
+                for field, value_hash in hashes_by_field.items():
                     saved = await self.client.post(
                         _url(self.slug, self.branch_id, "resolutions"),
                         json={
@@ -453,6 +454,7 @@ class World:
                             "entity_name": entity["name"],
                             "field_name": field,
                             "choice": take,
+                            "main_value_hash": value_hash,
                         },
                     )
                     assert saved.status_code == 201, saved.text

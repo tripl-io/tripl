@@ -14,10 +14,10 @@ import pytest
 from pydantic import ValidationError
 
 from tripl.schemas.plan_branch import ResolutionCreate
-from tripl.services.plan.plan_branch_conflicts import detect_field_conflicts, merge_refusals
+from tripl.services.plan.plan_branch_conflicts import merge_refusals
 from tripl.services.plan.plan_branch_three_way import plan_three_way
 from tripl.services.plan.plan_branch_three_way_model import PRESENCE_FIELD
-from tripl.tests._branch_conflicts import _event, _field, _sides
+from tripl.tests._branch_conflicts import _event, _field, _sides, detect_field_conflicts
 
 
 def _rows(base: dict[str, Any], main: dict[str, Any], branch: dict[str, Any]) -> list[dict]:
@@ -251,6 +251,7 @@ def test_resolution_rejects_an_unknown_entity_type() -> None:
             entity_name="x",
             field_name="name",
             choice="ours",  # type: ignore[arg-type]
+            main_value_hash="0" * 64,
         )
 
 
@@ -399,6 +400,83 @@ def test_name_and_source_name_clashes_block_the_update(case: str) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "case",
+    ["main_rename_onto_branch_add", "branch_rename_onto_main_add", "both_rename_to_same"],
+)
+def test_event_name_clashes_block_the_update(case: str) -> None:
+    base, main, branch = _sides()
+    if case == "main_rename_onto_branch_add":
+        main["events"][0]["name"] = "checkout"
+        branch["events"].append(_event("b-ev-9", "checkout"))
+    elif case == "branch_rename_onto_main_add":
+        branch["events"][0]["name"] = "checkout"
+        main["events"].append(_event("ev-9", "checkout"))
+    else:
+        for side in (base, main):
+            side["events"].append(_event("ev-2", "refund"))
+        branch["events"].append(_event("b-ev-2", "refund", origin="ev-2"))
+        main["events"][0]["name"] = "checkout"
+        branch["events"][1]["name"] = "checkout"
+
+    plan = plan_three_way(base, main, branch, origins_complete=True)
+
+    assert [(b["kind"], b["entity_type"], b["name"], b["field"]) for b in plan.blockers] == [
+        ("identity_clash", "event", "track.checkout", "name")
+    ]
+
+
+def test_event_name_clash_ignores_other_types_and_mains_own_namesakes() -> None:
+    # Different event types do not clash.
+    base, main, branch = _sides()
+    main["events"][0]["name"] = "checkout"
+    branch["events"].append(_event("b-ev-9", "checkout", et="screen"))
+    assert plan_three_way(base, main, branch, origins_complete=True).blockers == []
+
+    # Main deliberately adding a second namesake while the branch left it alone does not block.
+    base, main, branch = _sides()
+    main["events"].append(_event("ev-9", "purchase"))
+    assert plan_three_way(base, main, branch, origins_complete=True).blockers == []
+
+
+@pytest.mark.parametrize("case", ["event_deletion", "event_name", "variable_deletion"])
+def test_a_clash_waits_for_the_open_choice_that_may_free_the_name(case: str) -> None:
+    base, main, branch = _sides()
+    kind, key, field = "event", "events", PRESENCE_FIELD
+    second: dict[str, Any] = _event("ev-2", "second")
+    if case == "variable_deletion":
+        kind, key = "variable", "variables"
+        second = {**base[key][0], "id": "var-2", "name": "second", "source_name": "S2"}
+    for side in (base, main):
+        side[key].append(copy.deepcopy(second))
+    branch[key].append({**copy.deepcopy(second), "id": "b-2", "origin_id": second["id"]})
+    held = base[key][0]["name"]
+    if case == "event_name":
+        # Main moves the first row away and gives the name the branch took to the second.
+        field, held = "name", "taken"
+        main[key][0]["name"] = "elsewhere"
+        branch[key][0]["name"] = held
+    else:
+        del main[key][0]
+        branch[key][0]["description"] = "edited"
+    main[key][-1]["name"] = held
+    name = f"track.{held}" if kind == "event" else held
+
+    open_plan = plan_three_way(base, main, branch, origins_complete=True)
+    assert open_plan.unresolved == [{"entity_type": kind, "name": name, "field": field}]
+    assert open_plan.blockers == []
+
+    def chosen(choice: str) -> list[tuple[str, str]]:
+        plan = plan_three_way(
+            base, main, branch, origins_complete=True, resolutions={(kind, name, field): choice}
+        )
+        assert plan.unresolved == []
+        return [(b["kind"], b["name"]) for b in plan.blockers]
+
+    assert chosen("ours") == []
+    assert chosen("theirs") == [("identity_clash", name)]
+
+
 def test_a_main_swap_of_source_names_is_no_clash() -> None:
     base, main, branch = _sides()
     second = {**base["variables"][0], "id": "var-2", "name": "amount", "source_name": "S2"}
@@ -450,6 +528,7 @@ def test_a_long_event_name_stays_within_the_resolution_column() -> None:
         entity_name=row["name"],
         field_name="description",
         choice="ours",  # type: ignore[arg-type]
+        main_value_hash="0" * 64,
     )
     key = (resolution.entity_type, resolution.entity_name, resolution.field_name)
     plan = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "ours"})

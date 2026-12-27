@@ -5,10 +5,10 @@ Delegates ``encrypt_value`` and ``decrypt_value`` to the first extension's
 (Fernet under ``ENCRYPTION_KEY``). Every stored secret is listed in
 :mod:`tripl.services.settings.stored_secrets`.
 
-With an empty ``ENCRYPTION_KEY`` the default cipher stores values as plaintext,
-whatever ``DEBUG`` is. The only guard is ``Settings.assert_production_ready()``,
-which outside debug mode refuses to start the API when the key is empty or
-invalid.
+With an empty ``ENCRYPTION_KEY`` the default cipher stores values as plaintext.
+Outside debug mode, :meth:`FernetCipher.check` refuses an empty or invalid key,
+so :func:`check_cipher` stops both the API and the worker from starting without
+one (and ``Settings.assert_production_ready()`` checks the same rule).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 from cryptography.fernet import Fernet, InvalidToken
 
 from tripl import extensions
-from tripl.config import settings
+from tripl.config import encryption_key_problem, settings
 
 if TYPE_CHECKING:
     from tripl.extensions import Extension
@@ -65,7 +65,12 @@ class FernetCipher:
         return f.decrypt(token.encode()).decode()
 
     def check(self) -> None:
-        """Nothing to reach: ``assert_production_ready`` already validates the key."""
+        """Refuse an empty or invalid ``ENCRYPTION_KEY`` outside debug mode."""
+        if settings.debug:
+            return
+        problem = encryption_key_problem(settings.encryption_key)
+        if problem is not None:
+            raise ValueError(problem)
 
 
 #: The cipher in force when no extension supplies one.
@@ -100,10 +105,12 @@ def reset_cipher_cache() -> None:
 
 
 def check_cipher() -> None:
-    """Refuse to start when the active cipher cannot work (an unreachable key service).
+    """Refuse to start when the active cipher cannot work.
 
-    Raises ``RuntimeError`` naming the failure. The message carries the
-    exception's own text, so a cipher must never put key material in one.
+    Runs once at API and worker startup: the default cipher refuses an empty or
+    invalid ``ENCRYPTION_KEY`` outside debug mode; an extension's cipher runs
+    its own check. Raises ``RuntimeError`` naming the failure, so a cipher must
+    never put key material in its exception text.
     """
     try:
         # Inside: building an extension's cipher can fail too (its configuration).

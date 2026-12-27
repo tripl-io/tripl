@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { planBranchesApi } from '@/api/planBranches'
@@ -19,7 +20,7 @@ import type {
 } from '@/types'
 import { DiffValue } from '../DiffValue'
 import { planBranchConflictsKey, planBranchMergePreviewRootKey } from '@/lib/queryKeys'
-import { entityTypeTitle } from './branchDiffModel'
+import { entityTypeTitle, isMainMovedRefusal } from './branchDiffModel'
 import {
   type BulkScope,
   type BulkStrategy,
@@ -217,11 +218,13 @@ interface ResolveVars {
   entity_name: string
   field: string
   choice: ResolutionChoice
+  main_value_hash: string
 }
 
 export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBranchSummary }) {
   const qc = useQueryClient()
   const canWrite = useCanWriteProject()
+  const [mainChanged, setMainChanged] = useState(false)
   // Two plan snapshots per call, and a landed branch has nothing left to
   // resolve — so a merged or closed one never asks.
   const open = branch.status !== 'merged' && branch.status !== 'closed'
@@ -246,11 +249,11 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
       return Array.isArray(vars) ? vars : vars ? [vars] : []
     },
   }).flat()
-  // One re-read once the last click settles, so an earlier re-read cannot
-  // land without a choice still in flight and flick it back. The choices also
-  // decide what "As merged" shows.
-  const refreshAfterLastSave = () => {
-    if (qc.isMutating({ mutationKey: resolutionMutationKey }) === 1) {
+  // One re-read once the last click settles (or immediately when main moved),
+  // so an earlier re-read cannot land without a choice still in flight and
+  // flick it back. The choices also decide what "As merged" shows.
+  const refreshAfterSave = (_data: unknown, error: unknown) => {
+    if (isMainMovedRefusal(error) || qc.isMutating({ mutationKey: resolutionMutationKey }) === 1) {
       void qc.invalidateQueries({ queryKey: conflictsKey })
       void qc.invalidateQueries({ queryKey: planBranchMergePreviewRootKey(slug, branch.id) })
     }
@@ -259,17 +262,19 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
     mutationKey: resolutionMutationKey,
     // Rendered inline below, beside the choice that failed.
     meta: SILENT_ERROR_META,
-    mutationFn: ({ entity_type, entity_name, field, choice }: ResolveVars) =>
+    mutationFn: ({ entity_type, entity_name, field, choice, main_value_hash }: ResolveVars) =>
       planBranchesApi.saveResolution(slug, branch.id, {
         entity_type,
         entity_name,
         field_name: field,
         choice,
+        main_value_hash,
       }),
     // The choice shows the moment it is clicked. Re-reading the conflicts
     // builds two plan snapshots, and waiting on that left every button greyed
     // out with nothing to say which one was pressed.
     onMutate: async (vars) => {
+      setMainChanged(false)
       await qc.cancelQueries({ queryKey: conflictsKey })
       const current = qc.getQueryData<PlanBranchConflicts>(conflictsKey)
       const previous =
@@ -281,13 +286,14 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
     },
     // Undo only this field: restoring a whole snapshot would also undo a
     // choice made on another row while this one was in flight.
-    onError: (_error, vars, context) => {
+    onError: (error, vars, context) => {
       const current = qc.getQueryData<PlanBranchConflicts>(conflictsKey)
       if (current) {
         qc.setQueryData(conflictsKey, withChoice(current, vars, context?.previous ?? null))
       }
+      if (isMainMovedRefusal(error)) setMainChanged(true)
     },
-    onSettled: refreshAfterLastSave,
+    onSettled: refreshAfterSave,
   })
 
   // A "for all" action: one request for every pick, shown at the click and
@@ -297,14 +303,16 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
     meta: SILENT_ERROR_META,
     mutationFn: (picks: ResolveVars[]) =>
       planBranchesApi.saveResolutions(slug, branch.id, {
-        resolutions: picks.map(({ entity_type, entity_name, field, choice }) => ({
+        resolutions: picks.map(({ entity_type, entity_name, field, choice, main_value_hash }) => ({
           entity_type,
           entity_name,
           field_name: field,
           choice,
+          main_value_hash,
         })),
       }),
     onMutate: async (picks) => {
+      setMainChanged(false)
       await qc.cancelQueries({ queryKey: conflictsKey })
       const current = qc.getQueryData<PlanBranchConflicts>(conflictsKey)
       const previous = picks.map((pick) => ({
@@ -317,11 +325,12 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
       if (current) qc.setQueryData(conflictsKey, withChoices(current, picks))
       return { previous }
     },
-    onError: (_error, _picks, context) => {
+    onError: (error, _picks, context) => {
       const current = qc.getQueryData<PlanBranchConflicts>(conflictsKey)
       if (current && context) qc.setQueryData(conflictsKey, withChoices(current, context.previous))
+      if (isMainMovedRefusal(error)) setMainChanged(true)
     },
-    onSettled: refreshAfterLastSave,
+    onSettled: refreshAfterSave,
   })
 
   if (!open) return null
@@ -364,6 +373,12 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
     >
       <div className="space-y-3 p-4">
         {refreshFailed}
+        {mainChanged ? (
+          <p role="alert" className="text-caption text-warning">
+            Main changed since these conflicts were loaded — review the updated values and choose
+            again.
+          </p>
+        ) : null}
         <p className="text-caption text-fg-tertiary">
           Main and this branch both changed these since the branch was opened. Pick the value to
           keep for each, or for a whole entity at once. The merge lands your choices; Update from
@@ -389,6 +404,7 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
                     entity_name: entity.name,
                     field: field.field,
                     choice,
+                    main_value_hash: field.main_value_hash,
                   })
               : undefined
           }
@@ -404,13 +420,13 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
           // to insert the same row.
           bulkPending={savingFields.length > 0}
         />
-        {batchMut.isError ? (
+        {batchMut.isError && !isMainMovedRefusal(batchMut.error) ? (
           <p role="alert" className="text-caption text-danger">
             Could not save {countOf(batchMut.variables?.length ?? 0, 'choice', 'choices')}:{' '}
             {getErrorMessage(batchMut.error)}
           </p>
         ) : null}
-        {resolutionMut.isError ? (
+        {resolutionMut.isError && !isMainMovedRefusal(resolutionMut.error) ? (
           <p role="alert" className="text-caption text-danger">
             {/* Named: other rows keep saving, so "the choice" alone may not be the last one clicked. */}
             Could not save the choice for {resolutionMut.variables?.entity_name}:{' '}

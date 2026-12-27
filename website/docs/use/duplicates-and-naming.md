@@ -288,13 +288,12 @@ checks the names of the events the scan would add and returns what it finds as
 
 - **`combinatorial_explosion`** is checked only when the scan has a name rule.
   It is raised when more than **50** new names under one event type are the
-  same except in one slot of the rule, and that slot's distinct values still
-  number no more than the scan's **cardinality threshold**. A column with more
-  distinct values than the threshold already becomes a `${...}` template and
-  cannot explode, so below it lowering the threshold (or dropping the slot from
-  the name format) is the fix. A rule `{element}:{offer}` that would add
-  `promo_banner_click:offer_001` through `promo_banner_click:offer_080` under a
-  threshold of 100 is an example. The summary reads
+  same except in one slot of the rule. Columns named in the event name format
+  are enumerated whatever the scan's **cardinality threshold** is, so dropping
+  the slot from the name format or collapsing it with an event group rule is
+  the fix; changing the threshold is not. A rule `{element}:{offer}` that would
+  add `promo_banner_click:offer_001` through `promo_banner_click:offer_080` is
+  an example. The summary reads
   *80 new names under Promo differ only in {offer}
   (`promo_banner_click:*`)* with up to three sample names.
 - **`duplicate`**: a new name that looks like an event of the same event type

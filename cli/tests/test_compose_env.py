@@ -125,3 +125,12 @@ def test_the_dev_stack_publishes_nothing_beyond_the_loopback() -> None:
 
     exposed = [port for port in ports if not port.startswith("127.0.0.1:")]
     assert not exposed, f"compose.dev.yaml publishes {exposed} beyond 127.0.0.1"
+
+
+def test_the_dev_stack_runs_the_worker_in_debug_like_the_api() -> None:
+    """Outside debug mode api and worker refuse to start on the empty ENCRYPTION_KEY it allows."""
+    compose = _read("compose.dev.yaml")
+    assert "DEBUG" in _forwarded(compose)
+    assert re.search(
+        r"^  worker:\n(?:    .*\n)*?    environment: \*backend-environment$", compose, re.M
+    )

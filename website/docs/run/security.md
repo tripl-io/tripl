@@ -100,7 +100,7 @@ If you lose `ENCRYPTION_KEY` and have no backup, the encrypted secrets are unrec
 | CORS not wildcard | Resolves to `*` → credentialed cookie requests break |
 | No dev DB creds | `DATABASE_URL` or `SYNC_DATABASE_URL` still contain the dev-default credentials `tripl:tripl` / `guest:guest` |
 
-After these checks, the active secret cipher runs its own check: a no-op for the Fernet key, and for an Enterprise instance under a key management service, a round trip through it ([Key management](../enterprise/kms.md#startup-check)). The worker runs the same check when it starts.
+After these checks, the active secret cipher runs its own check: for the Fernet key, that `ENCRYPTION_KEY` is present and valid (skipped when `DEBUG=true`), and for an Enterprise instance under a key management service, a round trip through it ([Key management](../enterprise/kms.md#startup-check)). The worker does not run the table above, but it runs this cipher check when it starts: with `DEBUG=false` and an empty or invalid `ENCRYPTION_KEY` it exits with `Secret encryption startup check failed`.
 
 This is a fail-fast guard, not a substitute for the full checklist below. It only inspects configuration values; it cannot verify your TLS, network, or proxy setup.
 
@@ -629,10 +629,11 @@ access, whatever its scope. Every change is audited as `project.member_add`,
 
 Every project response (`GET /projects`, `GET /projects/{slug}`, and the create,
 update and demo reset responses) carries `my_role` (`owner`, `editor` or
-`viewer`) and `can_mutate`. `can_mutate` combines the caller's project role and
-API-key scope, and is the same predicate the routes enforce, so a client can
-hide write controls that would only answer `403`. It is a hint for display; the
-routes still decide.
+`viewer`) and `can_mutate`. `can_mutate` combines the caller's project role,
+API-key scope and any [custom project role](../enterprise/rbac.md): it is `false`
+when every write in the project would answer `403`, so a client can hide its
+write controls. A custom role that allows only some kinds of change gets `true`,
+and the others still answer `403`. It is a hint for display; the routes decide.
 
 Some surfaces carry a stricter gate than the role table alone implies:
 

@@ -314,6 +314,45 @@ async def test_a_nul_in_the_path_is_a_404_before_routing(
     assert response.status_code == 404
     assert response.json() == {"detail": "Not Found"}
     assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.asyncio
+async def test_extension_nul_path_404_also_gets_security_headers_and_no_store(
+    anon_client: AsyncClient,
+) -> None:
+    from collections.abc import Mapping
+
+    from starlette.responses import JSONResponse, Response
+
+    from tripl.extensions import ErrorKind, Extension, override_extensions
+
+    class _ScimErrors(Extension):
+        def error_response(
+            self,
+            path: str,
+            kind: ErrorKind,
+            status_code: int,
+            detail: str,
+            headers: Mapping[str, str] | None = None,
+        ) -> Response | None:
+            if path.startswith("/scim/v2/"):
+                return JSONResponse(
+                    {"detail": detail, "scim": True},
+                    status_code=status_code,
+                    headers={"x-extension": "yes"},
+                )
+            return None
+
+    with override_extensions([_ScimErrors()]):
+        response = await anon_client.get(f"/scim/v2/{_NUL}/Users")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found", "scim": True}
+    assert response.headers["x-extension"] == "yes"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.asyncio

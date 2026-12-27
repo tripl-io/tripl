@@ -59,7 +59,7 @@ FAILURE_BACKOFF_CEILING_SECONDS = 24 * 3600
 # quoting it as "the cause" is precisely the wall the incident hit for four days.
 GENERIC_SCAN_ERROR = "Scan failed due to an internal error."
 
-# The dispatcher beat runs every 300 s and buckets settle, so one missed tick is
+# The dispatcher runs every 300 s and buckets settle, so one missed tick is
 # noise. Three intervals is the point at which a human should look; a check that
 # cries wolf gets muted, and then it is not there for the run that mattered.
 STALE_INTERVALS = 3
@@ -69,7 +69,7 @@ NEVER_COLLECTED_INTERVALS = 2
 # The scheduler throttles a demo to one collection per
 # cooldown and stops collecting entirely while nobody has opened the demo
 # (backend/src/tripl/worker/tasks/_demo_pause.py), and nothing the API exposes
-# tells a deliberately paused demo from a dead beat scheduler. A doctor that
+# tells a deliberately paused demo from a dead worker scheduler. A doctor that
 # reported FAIL on every idle demo - the project every new operator opens
 # first - would be a doctor nobody keeps running. A demo's FAILING runs are
 # still reported: a paused demo creates no jobs, so it cannot fail.
@@ -362,7 +362,7 @@ def _config_findings(
         # newest JOBS_WINDOW jobs were something else — manual runs (run_scan),
         # replays and event-group applies all write ScanJobs without the mode
         # stamp, so a busy config can bury its own scheduled history. Claiming
-        # "the beat scheduler may not be running" there sends the operator after
+        # "the worker scheduler may not be running" there sends the operator after
         # a healthy scheduler.
         if len(jobs) >= JOBS_WINDOW:
             return [
@@ -393,7 +393,7 @@ def _config_findings(
                     target=target,
                     message=(
                         f"No scheduled collection job has ever run for {name!r} ({interval}), "
-                        f"created {format_duration(age)} ago - the beat scheduler may not be "
+                        f"created {format_duration(age)} ago - the worker scheduler may not be "
                         "running."
                     ),
                     evidence={

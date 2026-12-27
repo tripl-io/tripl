@@ -141,6 +141,7 @@ describe('BranchesTab review flows', () => {
             theirs: 'branch edit',
             choice: null,
             dependents: 0,
+            main_value_hash: 'h-checkout-desc',
           },
         ],
       },
@@ -297,6 +298,7 @@ describe('BranchesTab review flows', () => {
         entity_name: 'checkout',
         field_name: 'description',
         choice: 'ours',
+        main_value_hash: 'h-checkout-desc',
       }),
     )
     // A failed save used to leave the buttons as they were and say nothing.

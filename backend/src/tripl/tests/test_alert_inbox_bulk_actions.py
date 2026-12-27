@@ -536,3 +536,89 @@ async def test_bulk_mute_without_an_expiry_is_indefinite_here_too(client: AsyncC
     assert {item["correlation_group_id"] for item in filtered.json()["items"]} == {
         str(group_id) for group_id in group_ids
     }
+
+
+@pytest.mark.asyncio
+async def test_bulk_action_rolls_back_incident_changes_when_auditing_fails(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tripl.models.audit_log import AuditLog
+    from tripl.services.audit import audit_service
+
+    group_ids = await _seed_inbox_groups(client, "bulk-audit-fail", "Bulk Audit Fail", count=3)
+    real_record = audit_service.record
+    calls = 0
+
+    async def fail_on_second(*args: object, **kwargs: object) -> AuditLog:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("audit failure mid-batch")
+        return await real_record(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(audit_service, "record", fail_on_second)
+
+    with pytest.raises(RuntimeError, match="audit failure mid-batch"):
+        await client.post(
+            "/api/v1/projects/bulk-audit-fail/alert-inbox/bulk-actions",
+            json={
+                "correlation_group_ids": [str(group_id) for group_id in group_ids],
+                "action": "acknowledge",
+                "note": "Should roll back",
+            },
+        )
+
+    async with TestSessionLocal() as session:
+        states = (
+            await session.scalars(
+                select(AlertCorrelationState).where(
+                    AlertCorrelationState.correlation_group_id.in_(group_ids)
+                )
+            )
+        ).all()
+        audits = (
+            await session.scalars(
+                select(AuditLog).where(AuditLog.target_type == "alert_correlation_group")
+            )
+        ).all()
+    assert states == []
+    assert audits == []
+
+
+@pytest.mark.asyncio
+async def test_single_action_rolls_back_incident_change_when_auditing_fails(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tripl.models.audit_log import AuditLog
+    from tripl.services.audit import audit_service
+
+    [group_id] = await _seed_inbox_groups(client, "single-audit-fail", "Single Audit Fail", count=1)
+
+    async def fail_audit(*_args: object, **_kwargs: object) -> AuditLog:
+        raise RuntimeError("audit failure")
+
+    monkeypatch.setattr(audit_service, "record", fail_audit)
+
+    with pytest.raises(RuntimeError, match="audit failure"):
+        await client.post(
+            f"/api/v1/projects/single-audit-fail/alert-inbox/{group_id}/actions",
+            json={"action": "acknowledge", "note": "Should roll back"},
+        )
+
+    async with TestSessionLocal() as session:
+        states = (
+            await session.scalars(
+                select(AlertCorrelationState).where(
+                    AlertCorrelationState.correlation_group_id == group_id
+                )
+            )
+        ).all()
+        audits = (
+            await session.scalars(
+                select(AuditLog).where(AuditLog.target_type == "alert_correlation_group")
+            )
+        ).all()
+    assert states == []
+    assert audits == []

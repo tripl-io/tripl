@@ -116,6 +116,29 @@ def test_a_row_may_not_take_the_identity_of_one_the_merge_deletes() -> None:
     assert not takes_deleted_identity([Op("create", "event", main=taker)])
 
 
+def test_values_land_naming_variables_as_main_holds_them() -> None:
+    """Two names main swapped, in an event the branch added and in one it edited."""
+    base, main, branch = _sides()
+    for side in (base, main, branch):
+        side["variables"].append(
+            {**side["variables"][0], "id": "var-2", "name": "amount", "source_name": "S2"}
+        )
+    main["variables"][0]["name"], main["variables"][1]["name"] = "amount", "currency"
+    branch["variables"][0]["description"] = "edited"
+    value = [{"field_name": "name", "value": "${currency}-${amount}-${other}"}]
+    branch["events"][0]["field_values"] = value
+    branch["events"].append(_event("b-new", "refund", meta_values=copy.deepcopy(value)))
+
+    ops = plan_merge(base, main, branch, origins_complete=True).ops
+
+    landed = [(op.kind, op.main) for op in ops if op.entity_type == "event"]
+    expected = [{"field_name": "name", "value": "${amount}-${currency}-${other}"}]
+    assert [kind for kind, _ in landed] == ["write", "create"]
+    assert landed[0][1] is not None and landed[0][1]["field_values"] == expected
+    assert landed[1][1] is not None and landed[1][1]["meta_values"] == expected
+    assert value[0]["value"] == "${currency}-${amount}-${other}"
+
+
 @pytest.mark.parametrize(("source", "refused"), [(None, True), ("S", False)])
 def test_a_rename_onto_a_deleted_variables_name_needs_its_identity(
     source: str | None, refused: bool

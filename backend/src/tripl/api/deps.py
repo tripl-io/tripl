@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Annotated, cast
 
 from fastapi import Depends, HTTPException, Query, Request, Security, status
@@ -486,21 +486,38 @@ async def _require_project_permission(
         )
 
 
-def can_mutate_project(
-    request: Request, user: User, scope: project_access.ProjectMutationScope
-) -> bool:
-    """Whether the key scope and project role pass :func:`get_editor_user`.
+async def can_mutate_projects(
+    request: Request,
+    session: AsyncSession,
+    user: User,
+    scopes: Sequence[project_access.ProjectMutationScope],
+) -> dict[uuid.UUID, bool]:
+    """Whether the caller may make at least one kind of change in each project.
 
-    Non-raising form behind ``ProjectResponse.can_mutate``. It does not ask
-    ``Extension.project_permission_check``, so a write can still answer 403
-    when this is ``True``. ``user`` is kept for the call sites.
+    The value behind ``ProjectResponse.can_mutate``: API-key write scope, project
+    role, and for editors ``Extension.project_permission_check``. The UI gates
+    every write control on it, so it is ``False`` only when extensions refuse
+    every permission; answering for one permission would hide the writes a
+    docs-only role is allowed. A single write can still answer 403.
     """
-    del user
     try:
         require_write_scope(request)
     except HTTPException:
-        return False
-    return scope.allows()
+        return {scope.project_id: False for scope in scopes}
+    refused = {
+        scope.project_id
+        for scope in scopes
+        if scope.allows() and scope.role != project_access.OWNER
+    }
+    for permission in project_permissions.PERMISSIONS:
+        if not refused:
+            break
+        refused = await extensions.project_permission_refused_many(
+            session, user, sorted(refused), permission.key
+        )
+    return {
+        scope.project_id: scope.allows() and scope.project_id not in refused for scope in scopes
+    }
 
 
 async def get_editor_user(request: Request, session: SessionDep, user: CurrentUserDep) -> User:

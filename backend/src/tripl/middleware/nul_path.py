@@ -28,11 +28,12 @@ class NulPathMiddleware:
             await self.app(scope, receive, send)
             return
         own = extensions.error_response(app_path(scope), "http", 404, _DETAIL)
-        # Answered outside SecurityHeadersMiddleware, so the default 404 attaches
-        # the same headers itself, as the app's 500 handler does. An extension's
-        # response is sent as it is.
         if own is None:
-            own = JSONResponse(
-                {"detail": _DETAIL}, status_code=404, headers=build_security_headers()
-            )
+            own = JSONResponse({"detail": _DETAIL}, status_code=404)
+        # Answered outside SecurityHeadersMiddleware, so attach baseline security
+        # headers and no-store to both default and extension 404s without
+        # overwriting headers the response already carries.
+        for name, value in build_security_headers().items():
+            own.headers.setdefault(name, value)
+        own.headers.setdefault("cache-control", "no-store")
         await own(scope, receive, send)

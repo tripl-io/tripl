@@ -343,6 +343,9 @@ async def test_update_from_main_asks_once_for_the_whole_type(client: AsyncClient
     assert blind.json()["detail"]["unresolved_conflicts"] == [
         {"entity_type": "variable", "name": "qty", "field": "variable_type"}
     ]
+    main_value_hash = blind.json()["detail"]["conflicts"]["entities"][0]["fields"][0][
+        "main_value_hash"
+    ]
 
     taken = await client.post(
         url,
@@ -353,6 +356,7 @@ async def test_update_from_main_asks_once_for_the_whole_type(client: AsyncClient
                     "entity_name": "qty",
                     "field_name": "variable_type",
                     "choice": "ours",
+                    "main_value_hash": main_value_hash,
                 }
             ]
         },

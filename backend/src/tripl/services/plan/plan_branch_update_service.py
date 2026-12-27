@@ -35,12 +35,18 @@ from tripl.schemas.plan_branch import (
     UpdateFromMainResult,
 )
 from tripl.services.plan.plan_branch_conflicts import (
+    MadeChoice,
+    choice_key,
     conflicts_response,
     is_behind,
-    load_current_choices,
+    load_made_choices,
     merge_refusals,
     plan_with_choices,
+    replan_of,
+    require_current_choices,
+    settle,
     upsert_resolution,
+    validate_resolution,
 )
 from tripl.services.plan.plan_branch_locks import lock_branch_for_update, lock_main_plan_for_merge
 from tripl.services.plan.plan_branch_lookup import ensure_main_branch_id
@@ -53,7 +59,6 @@ from tripl.services.plan.plan_branch_service import (
     _to_detail,
 )
 from tripl.services.plan.plan_branch_sides import Sides, base_is_complete, read_sides
-from tripl.services.plan.plan_branch_three_way import plan_three_way
 from tripl.services.plan.plan_branch_three_way_model import ThreeWay
 from tripl.services.plan.plan_branch_three_way_slots import build_slots
 from tripl.services.plan.plan_branch_update_apply import apply_update_plan, entity_change_counts
@@ -229,10 +234,10 @@ async def update_from_main(
     # Plain locals BEFORE the first write: a failed flush expires every ORM
     # state, primary keys included (``_commit_merged_plan`` explains why).
     branch_row_id = branch.id
-    origins_complete = branch.origin_ids_complete
     previous_base_id = branch.base_revision_id
 
-    probe = plan_three_way(base, sides.main, sides.branch, origins_complete=origins_complete)
+    replan = replan_of(sides, origins_complete=branch.origin_ids_complete)
+    probe = replan({})
     if not (is_behind(base, sides.main) or probe.main_moved()):
         await session.commit()
         return UpdateOutcome(
@@ -246,26 +251,22 @@ async def update_from_main(
             {},
         )
 
+    picks = {choice_key(r): MadeChoice(str(r.choice), r.main_value_hash) for r in data.resolutions}
     try:
+        for resolution in data.resolutions:
+            validate_resolution(resolution)
+        stored = await load_made_choices(session, branch_row_id)
+        require_current_choices(picks, probe, replan, stored)
         for resolution in data.resolutions:
             await upsert_resolution(session, branch_row_id, resolution, user_id)
         await session.flush()
-        # The previewed choices count only for a caller who saw main as it is
-        # now (the hash matched above); this call's own always do.
-        choices = (
-            await load_current_choices(session, branch_row_id, probe.rows)
-            if data.expected_main_hash is not None
-            else {}
-        )
-        choices.update(
-            {(r.entity_type, r.entity_name, r.field_name): str(r.choice) for r in data.resolutions}
-        )
     except HTTPException:
         await session.rollback()
         raise
-    plan = plan_three_way(
-        base, sides.main, sides.branch, origins_complete=origins_complete, resolutions=choices
-    )
+    # The previewed choices count only for a caller who saw main as it is now
+    # (the hash matched above); this call's own always do.
+    counted = stored if data.expected_main_hash is not None else {}
+    plan, choices = settle(probe, replan, {**counted, **picks})
     if plan.blockers:
         await session.rollback()
         raise HTTPException(

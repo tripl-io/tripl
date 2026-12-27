@@ -61,7 +61,7 @@ class _Grants(Extension):
         self.columns = columns
         self.asked: list[tuple[uuid.UUID, uuid.UUID, str]] = []
 
-    def project_grants(self) -> Select[Any] | None:
+    def project_grants(self) -> Select[*tuple[Any, ...]] | None:
         if not self.rows:
             return None
         selects = [
@@ -346,6 +346,64 @@ async def test_a_failing_permission_check_fails_the_write(people: People) -> Non
 
     with override_extensions([_Broken()]), pytest.raises(RuntimeError, match="down"):
         await client.post(f"{API}/projects/granted/event-types", json=EVENT_TYPE)
+
+
+async def test_can_mutate_reflects_permission_check_and_batches_project_list(
+    people: People,
+) -> None:
+    client, first_id = await _subject(people)
+    await _create_project(people["boss"], "second")
+    second_id = await _project_id("second")
+    await add_member_by_slug("granted", "subject@example.com", "editor")
+    await add_member_by_slug("second", "subject@example.com", "editor")
+
+    # Single-project hook fallback: nothing left to write turns can_mutate False.
+    with override_extensions([_Grants(refuse=project_permissions.PERMISSION_KEYS)]):
+        detail = await client.get(f"{API}/projects/granted")
+        assert detail.status_code == 200
+        assert detail.json()["my_role"] == "editor"
+        assert detail.json()["can_mutate"] is False
+
+    # A role holding one permission keeps its write controls, whichever it is.
+    for held in sorted(project_permissions.PERMISSION_KEYS):
+        with override_extensions([_Grants(refuse=project_permissions.PERMISSION_KEYS - {held})]):
+            detail = await client.get(f"{API}/projects/granted")
+            assert detail.json()["can_mutate"] is True, held
+
+    # Batch hook: list_projects asks once per permission, only for projects refused so far.
+    class _BatchCheck(Extension):
+        def __init__(self, refused_projects: set[uuid.UUID]) -> None:
+            self.refused_projects = refused_projects
+            self.batches: list[tuple[set[uuid.UUID], str]] = []
+
+        async def project_permission_check_many(
+            self,
+            session: AsyncSession,
+            user: User,
+            project_ids: Sequence[uuid.UUID],
+            permission: str,
+        ) -> dict[uuid.UUID, bool | None]:
+            self.batches.append((set(project_ids), permission))
+            return {pid: False if pid in self.refused_projects else None for pid in project_ids}
+
+    batch = _BatchCheck({first_id})
+    with override_extensions([batch]):
+        listed = await client.get(f"{API}/projects")
+        assert listed.status_code == 200
+        by_slug = {item["slug"]: item for item in listed.json()}
+        assert by_slug["granted"]["can_mutate"] is False
+        assert by_slug["second"]["can_mutate"] is True
+        first, *rest = [permission.key for permission in project_permissions.PERMISSIONS]
+        assert batch.batches == [
+            ({first_id, second_id}, first),
+            *(({first_id}, permission) for permission in rest),
+        ]
+
+        # Org owners hold every permission and never ask the extension.
+        batch.batches.clear()
+        boss_listed = await people["boss"].get(f"{API}/projects")
+        assert all(item["can_mutate"] is True for item in boss_listed.json())
+        assert batch.batches == []
 
 
 def _editor_gated(route: Any) -> bool:

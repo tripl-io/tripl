@@ -308,17 +308,14 @@ def find_combinatorial_explosions(
     names: Sequence[str],
     rule: NameRule | None,
     *,
-    cardinality_threshold: int | None = None,
     min_names: int = EXPLOSION_MIN_NAMES,
     max_reports: int = 5,
 ) -> list[Explosion]:
     """Find rule slots with more than ``min_names`` values while the other slots stay the same.
 
     Returns nothing without a ``rule``: similar names typed by people are a catalog,
-    not a high-cardinality column. Groups with more values than
-    ``cardinality_threshold`` are not reported. They can still be real explosions:
-    ``plan_column_meta`` enumerates a regular column named in the format at any
-    cardinality.
+    not a high-cardinality column. The scan's cardinality threshold plays no part:
+    ``plan_column_meta`` enumerates a column named in the format at any cardinality.
     """
     if rule is None:
         return []
@@ -337,8 +334,6 @@ def find_combinatorial_explosions(
     for (index, masked), members in by_shape.items():
         distinct = len(values_by_shape[(index, masked)])
         if distinct <= min_names:
-            continue
-        if cardinality_threshold is not None and distinct > cardinality_threshold:
             continue
         found.append(
             Explosion(

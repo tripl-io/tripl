@@ -28,9 +28,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.api.deps import get_current_user
 from tripl.main import app
 from tripl.models.alert_delivery import AlertDelivery
+from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_owner_notification import AlertOwnerNotification
 from tripl.models.alert_rule import AlertRule
 from tripl.models.audit_log import AuditLog
+from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
@@ -725,3 +727,168 @@ async def test_manual_notify_contacts_at_most_twenty_owners(
     assert len(owners) == 20
     assert [owner["user_id"] for owner in owners] == [str(c.user_id) for c in contacts[:20]]
     assert len(api_mail) == 20
+
+
+async def test_inbox_card_owners_match_headline_item_on_digest_and_tie(
+    client: AsyncClient, api_mail: list[dict[str, object]]
+) -> None:
+    world = await _api_world(client, "owner-headline")
+    other_type = await client.post(
+        f"/api/v1/projects/{world.slug}/event-types",
+        json={"name": "checkout", "display_name": "Checkout"},
+    )
+    assert other_type.status_code == 201, other_type.text
+    other_type_id = uuid.UUID(other_type.json()["id"])
+    other_owner = await persisted_member_user(
+        world.project_id,
+        role="editor",
+        email="owner-checkout@example.com",
+    )
+
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    digest_group = uuid.uuid4()
+    tie_group = uuid.uuid4()
+    async with TestSessionLocal() as session:
+        session.add(EventTypeOwner(event_type_id=other_type_id, user_id=other_owner.id))
+        base_delivery = await session.get(AlertDelivery, world.delivery_id)
+        assert base_delivery is not None
+        base_item = await session.scalar(
+            select(AlertDeliveryItem).where(AlertDeliveryItem.delivery_id == world.delivery_id)
+        )
+        assert base_item is not None
+        track_type_id = base_item.event_type_id
+        assert track_type_id is not None
+
+        # Digest incident: Track's span_to is newest (headline), while Checkout
+        # has a newer peak bucket.
+        d1 = AlertDelivery(
+            id=uuid.uuid4(),
+            project_id=world.project_id,
+            scan_config_id=base_delivery.scan_config_id,
+            destination_id=base_delivery.destination_id,
+            rule_id=base_delivery.rule_id,
+            channel="slack",
+            status="sent",
+            matched_count=2,
+            payload_snapshot={},
+            sent_at=now,
+        )
+        # Tie incident: same bucket, Checkout is louder (headline) than Track.
+        d2 = AlertDelivery(
+            id=uuid.uuid4(),
+            project_id=world.project_id,
+            scan_config_id=base_delivery.scan_config_id,
+            destination_id=base_delivery.destination_id,
+            rule_id=base_delivery.rule_id,
+            channel="slack",
+            status="sent",
+            matched_count=2,
+            payload_snapshot={},
+            sent_at=now,
+        )
+        session.add_all([d1, d2])
+        await session.flush()
+        session.add_all(
+            [
+                AlertDeliveryItem(
+                    id=uuid.uuid4(),
+                    delivery_id=d1.id,
+                    scope_type="event_type",
+                    scope_ref=str(track_type_id),
+                    scope_name="Track",
+                    event_type_id=track_type_id,
+                    bucket=now - timedelta(hours=3),
+                    span_from=now - timedelta(hours=3),
+                    span_to=now - timedelta(hours=1),
+                    direction="drop",
+                    actual_count=10,
+                    expected_count=40,
+                    absolute_delta=30,
+                    percent_delta=75,
+                    correlation_group_id=digest_group,
+                ),
+                AlertDeliveryItem(
+                    id=uuid.uuid4(),
+                    delivery_id=d1.id,
+                    scope_type="event_type",
+                    scope_ref=str(other_type_id),
+                    scope_name="Checkout",
+                    event_type_id=other_type_id,
+                    bucket=now - timedelta(hours=2),
+                    direction="drop",
+                    actual_count=20,
+                    expected_count=40,
+                    absolute_delta=20,
+                    percent_delta=50,
+                    correlation_group_id=digest_group,
+                ),
+                AlertDeliveryItem(
+                    id=uuid.UUID(int=2**128 - 1),
+                    delivery_id=d2.id,
+                    scope_type="event_type",
+                    scope_ref=str(track_type_id),
+                    scope_name="Track",
+                    event_type_id=track_type_id,
+                    bucket=now - timedelta(hours=1),
+                    direction="drop",
+                    actual_count=30,
+                    expected_count=40,
+                    absolute_delta=10,
+                    percent_delta=25,
+                    correlation_group_id=tie_group,
+                ),
+                AlertDeliveryItem(
+                    id=uuid.UUID(int=1),
+                    delivery_id=d2.id,
+                    scope_type="event_type",
+                    scope_ref=str(other_type_id),
+                    scope_name="Checkout",
+                    event_type_id=other_type_id,
+                    bucket=now - timedelta(hours=1),
+                    direction="drop",
+                    actual_count=2,
+                    expected_count=40,
+                    absolute_delta=38,
+                    percent_delta=95,
+                    correlation_group_id=tie_group,
+                ),
+            ]
+        )
+        await session.commit()
+
+    inbox = await client.get(f"/api/v1/projects/{world.slug}/alert-inbox")
+    assert inbox.status_code == 200, inbox.text
+    by_id = {item["correlation_group_id"]: item for item in inbox.json()["items"]}
+
+    digest_card = by_id[str(digest_group)]
+    assert digest_card["scope_ref"] == str(track_type_id)
+    assert digest_card["owners"] == [{"user_id": str(world.owner_id), "name": "Member"}]
+
+    tie_card = by_id[str(tie_group)]
+    assert tie_card["scope_ref"] == str(other_type_id)
+    assert tie_card["owners"] == [{"user_id": str(other_owner.id), "name": other_owner.name}]
+
+    for group_id, expected in (
+        (digest_group, digest_card["owners"]),
+        (tie_group, tie_card["owners"]),
+    ):
+        one = await client.get(f"/api/v1/projects/{world.slug}/alert-inbox/{group_id}")
+        assert one.status_code == 200, one.text
+        assert one.json()["owners"] == expected
+
+    # The button on the card mails exactly those people, about that scope. In the tie
+    # Track has the highest item id, so breaking the tie by id would mail its owner.
+    for group_id, scope_name, expected in (
+        (digest_group, "Track", digest_card["owners"]),
+        (tie_group, "Checkout", tie_card["owners"]),
+    ):
+        api_mail.clear()
+        notified = await client.post(
+            f"/api/v1/projects/{world.slug}/alert-inbox/{group_id}/notify-owners"
+        )
+        assert notified.status_code == 200, notified.text
+        assert [owner["user_id"] for owner in notified.json()["owners"]] == [
+            owner["user_id"] for owner in expected
+        ]
+        [message] = api_mail
+        assert scope_name in str(message["subject"])

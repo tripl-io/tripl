@@ -495,6 +495,7 @@ describe('BranchesTab "Update from main" header', () => {
               theirs: 'c',
               choice: 'theirs',
               dependents: 0,
+              main_value_hash: 'h-checkout-desc',
             },
           ],
         },

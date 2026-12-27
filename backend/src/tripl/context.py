@@ -7,8 +7,9 @@ next one. When unbound, :func:`require_org_id` and every slug lookup raise
 :class:`OrgContextMissing` (500), while :func:`current_org` returns ``None``.
 Workers look projects up by ID, and scripts use :func:`bound_org`.
 
-Plan-branch context is bound only in :func:`tripl.api.deps.get_branch_id_override`
-and read only in :func:`tripl.services.audit.audit_service.record`.
+Plan-branch context is bound only in :func:`tripl.api.deps.get_branch_id_override`,
+cleared only with :func:`no_bound_branch`, and read only in
+:func:`tripl.services.audit.audit_service.record`.
 """
 
 from __future__ import annotations
@@ -142,6 +143,20 @@ def bound_branch(branch_id: uuid.UUID, branch_name: str) -> Iterator[None]:
     the endpoint's exception, and a bare ``finally`` re-raises.
     """
     token = _branch_var.set((branch_id, branch_name))
+    try:
+        yield
+    finally:
+        _branch_var.reset(token)
+
+
+@contextmanager
+def no_bound_branch() -> Iterator[None]:
+    """Unbind the branch for the enclosed block, then bind it again.
+
+    For an audit row about something no branch holds, written by a route that
+    binds one for its other rows.
+    """
+    token = _branch_var.set(None)
     try:
         yield
     finally:

@@ -2365,7 +2365,10 @@ A sale that brings a *drop* is still news when the window expects a rise. Where
 two windows overlap, the one that started first claims the anomaly. Adding,
 editing or deleting a window re-marks the stored anomalies at once; deleting it
 makes the anomalies inside it ordinary signals again. Every change is recorded
-in the audit log (`planned_event.create`, `.update`, `.delete`).
+in the audit log (`planned_event.create`, `.update`, `.delete`). While anomaly
+detection is running for the project, saving a window or the holiday calendar
+waits up to five seconds and then answers `409` without saving; try again when
+the run is over.
 
 Through the API: `GET`/`POST /projects/{slug}/planned-events` and
 `PATCH`/`DELETE /projects/{slug}/planned-events/{planned_event_id}` (editors and
@@ -3191,11 +3194,10 @@ Two more warnings come from the duplicate check (`name_warnings`; see
 in the dry-run summary:
 
 - **`combinatorial_explosion`**: only for a scan with a name rule. More than 50
-  new names under one event type differ only in one slot of the rule, and that
-  slot's distinct values are still at or below the scan's cardinality
-  threshold. The summary names the slot and the pattern, with up to three
-  sample names. Lowering the threshold below the count turns the column into a
-  `${...}` template; dropping the slot from the name format also fixes it.
+  new names under one event type differ only in one slot of the rule, whatever
+  the scan's cardinality threshold is. The summary names the slot and the
+  pattern, with up to three sample names. Drop the slot from the name format or
+  collapse it with an event group rule to fix it.
 - **`duplicate`**: a new name that looks like an event of the same type already
   on main. The summary lists *name looks like existing (score)*, linking to the
   existing event.

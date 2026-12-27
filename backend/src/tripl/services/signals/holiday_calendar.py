@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from tripl.models.planned_event import PLANNED_EVENT_SOURCE_HOLIDAY, PlannedEvent
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
+from tripl.services.signals.anomaly_lock import lock_project_anomalies
 from tripl.services.signals.planned_event_service import retag_planned_anomalies
 
 
@@ -63,6 +64,7 @@ def sync_project_holidays(
     Flushes, does not commit. Retags the project's anomalies when anything
     changed, since a holiday window added or removed moves what is expected.
     """
+    lock_project_anomalies(session, project_id)
     country = session.scalar(
         select(ProjectAnomalySettings.holiday_country).where(
             ProjectAnomalySettings.project_id == project_id

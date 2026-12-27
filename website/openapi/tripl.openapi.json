@@ -29096,7 +29096,7 @@
           "plan-branches"
         ],
         "summary": "Save Branch Resolutions",
-        "description": "Store many conflict choices at once \u2014 all of them, or none on a 422.",
+        "description": "Store many conflict choices at once \u2014 all of them, or none on a 422 or 409.",
         "operationId": "save_branch_resolutions_api_v1_projects__slug__branches__branch_id__resolutions_batch_post",
         "security": [
           {
@@ -43802,6 +43802,10 @@
             "type": "integer",
             "title": "Dependents",
             "default": 0
+          },
+          "main_value_hash": {
+            "type": "string",
+            "title": "Main Value Hash"
           }
         },
         "type": "object",
@@ -43809,7 +43813,8 @@
           "field",
           "base",
           "ours",
-          "theirs"
+          "theirs",
+          "main_value_hash"
         ],
         "title": "ConflictField",
         "description": "One field that diverged on both main (``ours``) and the branch (``theirs``).\n\n``base`` is the value when the branch was created or last updated from main.\n``choice`` names the side to keep, for a merge and an update from main alike;\n``None`` means unresolved. When ``field`` is ``@presence``, values are\n``\"present\"`` or ``\"absent\"``. ``dependents`` counts what the branch added or\nedited under an event type main deleted: choosing ``ours`` removes it."
@@ -65144,6 +65149,12 @@
           },
           "choice": {
             "$ref": "#/components/schemas/MergeResolutionChoice"
+          },
+          "main_value_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Main Value Hash"
           }
         },
         "type": "object",
@@ -65151,7 +65162,8 @@
           "entity_type",
           "entity_name",
           "field_name",
-          "choice"
+          "choice",
+          "main_value_hash"
         ],
         "title": "ResolutionCreate"
       },

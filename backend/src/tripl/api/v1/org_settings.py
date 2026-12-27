@@ -136,6 +136,8 @@ async def test_org_ai_settings(
 ) -> SettingsTestResponse:
     """Probe the AI provider THIS organization would use, with its saved values."""
     config = await app_settings_service.get_ai_config(session, org_id=org.id)
+    # End the read transaction: no connection is held open across the probe.
+    await session.commit()
     return await settings_probe.probe_ai(config, payload.prompt)
 
 
@@ -148,7 +150,10 @@ async def test_org_email_settings(
 ) -> SettingsTestResponse:
     """Send one probe through THIS organization's relay; always 200."""
     config = await app_settings_service.get_email_config(session, org_id=org.id)
-    return await settings_probe.probe_email(config, payload.recipient or current_user.email)
+    recipient = payload.recipient or current_user.email
+    # End the read transaction: no connection is held open across the SMTP send.
+    await session.commit()
+    return await settings_probe.probe_email(config, recipient)
 
 
 async def _tracker_payload(session: SessionDep, org: ManagedOrgDep) -> OrgTrackerDefaultsResponse:

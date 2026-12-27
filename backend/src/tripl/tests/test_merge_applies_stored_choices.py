@@ -32,6 +32,7 @@ from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_conflicts import _sides
 from tripl.tests._branch_update import (
     EVENT,
+    _conflict_hashes,
     _edit,
     _ids,
     _one,
@@ -252,9 +253,16 @@ async def _merge(client: AsyncClient, slug: str, branch_id: str) -> Any:
 async def _choose(
     client: AsyncClient, slug: str, branch_id: str, entity_type: str, name: str, **pick: str
 ) -> None:
+    hashes = await _conflict_hashes(client, slug, branch_id)
+    key = (entity_type, name, pick["field_name"])
     saved = await client.post(
         _url(slug, branch_id, "resolutions"),
-        json={"entity_type": entity_type, "entity_name": name, **pick},
+        json={
+            "entity_type": entity_type,
+            "entity_name": name,
+            "main_value_hash": hashes[key],
+            **pick,
+        },
     )
     assert saved.status_code == 201, saved.text
 
@@ -560,10 +568,18 @@ async def test_a_comment_written_on_main_since_the_cut_survives(
     await _edit(Event, branch_id, {"name": EVENT}, description="branch")
     pick = {"field_name": "description", "choice": "theirs"}
     if by_update:
+        hashes = await _conflict_hashes(client, slug, branch_id)
         updated = await client.post(
             _url(slug, branch_id),
             json={
-                "resolutions": [{"entity_type": "event", "entity_name": f"track.{EVENT}", **pick}]
+                "resolutions": [
+                    {
+                        "entity_type": "event",
+                        "entity_name": f"track.{EVENT}",
+                        "main_value_hash": hashes[("event", f"track.{EVENT}", "description")],
+                        **pick,
+                    }
+                ]
             },
         )
         assert updated.status_code == 200, updated.text
@@ -614,10 +630,12 @@ async def test_the_event_preview_shows_the_chosen_side(
 
 
 def test_what_no_choice_settles_stays_refused_beside_settled_rows() -> None:
-    """A main rename the merge cannot follow blocks, whatever else was chosen."""
+    """An identity clash the merge cannot settle blocks, whatever else was chosen."""
     base, main, branch = _sides()
     main["variables"][0]["name"] = "moved"
-    branch["variables"][0]["description"] = "branch"
+    branch["variables"].append(
+        {**base["variables"][0], "id": "b-var-9", "name": "moved", "source_name": "S9"}
+    )
     main["events"][0]["description"] = "main"
     branch["events"][0]["description"] = "branch"
 
@@ -630,4 +648,4 @@ def test_what_no_choice_settles_stays_refused_beside_settled_rows() -> None:
             resolutions={("event", "track.purchase", "description"): choice},
         )
         assert plan.unresolved == []
-        assert merge_refusals(plan) == [{"entity_type": "variable", "name": "currency"}]
+        assert merge_refusals(plan) == [{"entity_type": "variable", "name": "moved"}]

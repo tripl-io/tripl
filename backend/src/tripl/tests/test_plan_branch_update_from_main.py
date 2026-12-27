@@ -36,6 +36,7 @@ from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_update import (
     EVENT,
     _approve_and_merge,
+    _conflict_hashes,
     _count,
     _edit,
     _ids,
@@ -220,9 +221,12 @@ async def test_unresolved_overlap_refuses_and_writes_nothing(client: AsyncClient
     _project_id, main_id = await _ids(slug)
     await _edit(Event, main_id, {"name": EVENT}, description="main")
     await _edit(Event, branch_id, {"name": EVENT}, description="branch")
+    await _edit(Variable, main_id, {"name": "currency"}, description="main")
+    await _edit(Variable, branch_id, {"name": "currency"}, description="branch")
     await _edit(EventType, main_id, {"name": "track"}, color="#010101")
     before = await _branch_row(branch_id)
     revisions = await _count(PlanRevision)
+    hashes = await _conflict_hashes(client, slug, branch_id)
 
     resp = await client.post(
         _url(slug, branch_id),
@@ -233,6 +237,7 @@ async def test_unresolved_overlap_refuses_and_writes_nothing(client: AsyncClient
                     "entity_name": "currency",
                     "field_name": "description",
                     "choice": "ours",
+                    "main_value_hash": hashes[("variable", "currency", "description")],
                 }
             ]
         },
@@ -243,8 +248,8 @@ async def test_unresolved_overlap_refuses_and_writes_nothing(client: AsyncClient
     assert detail["unresolved_conflicts"] == [
         {"entity_type": "event", "name": f"track.{EVENT}", "field": "description"}
     ]
-    assert detail["conflicts"]["overlap_count"] == 1
-    entity = detail["conflicts"]["entities"][0]
+    assert detail["conflicts"]["overlap_count"] == 2
+    entity = next(e for e in detail["conflicts"]["entities"] if e["entity_type"] == "event")
     assert (entity["parent"], entity["label"]) == ("track", EVENT)
     after = await _branch_row(branch_id)
     assert after.base_revision_id == before.base_revision_id
@@ -265,6 +270,7 @@ async def test_keep_branch_choice_inline_survives_as_the_branch_change(
     await _edit(Event, main_id, {"name": EVENT}, description="main")
     await _edit(Event, branch_id, {"name": EVENT}, description="branch")
 
+    hashes = await _conflict_hashes(client, slug, branch_id)
     resp = await client.post(
         _url(slug, branch_id),
         json={
@@ -274,6 +280,7 @@ async def test_keep_branch_choice_inline_survives_as_the_branch_change(
                     "entity_name": f"track.{EVENT}",
                     "field_name": "description",
                     "choice": "theirs",
+                    "main_value_hash": hashes[("event", f"track.{EVENT}", "description")],
                 }
             ]
         },
@@ -297,6 +304,7 @@ async def test_take_main_choice_stored_beforehand(client: AsyncClient) -> None:
     await _edit(Variable, main_id, {"name": "currency"}, description="main")
     await _edit(Variable, branch_id, {"name": "currency"}, description="branch")
 
+    hashes = await _conflict_hashes(client, slug, branch_id)
     saved = await client.post(
         _url(slug, branch_id, "resolutions"),
         json={
@@ -304,6 +312,7 @@ async def test_take_main_choice_stored_beforehand(client: AsyncClient) -> None:
             "entity_name": "currency",
             "field_name": "description",
             "choice": "ours",
+            "main_value_hash": hashes[("variable", "currency", "description")],
         },
     )
     assert saved.status_code == 201, saved.text
@@ -347,6 +356,9 @@ async def test_main_deleted_what_the_branch_edited(client: AsyncClient, choice: 
         {"entity_type": "event", "name": f"track.{EVENT}", "field": "@presence"}
     ]
 
+    presence_hash = refused.json()["detail"]["conflicts"]["entities"][0]["fields"][0][
+        "main_value_hash"
+    ]
     resp = await client.post(
         _url(slug, branch_id),
         json={
@@ -356,6 +368,7 @@ async def test_main_deleted_what_the_branch_edited(client: AsyncClient, choice: 
                     "entity_name": f"track.{EVENT}",
                     "field_name": "@presence",
                     "choice": choice,
+                    "main_value_hash": presence_hash,
                 }
             ]
         },
@@ -422,6 +435,7 @@ async def test_parent_deleted_on_main_while_branch_added_a_child(
                     "entity_name": "screen",
                     "field_name": "@presence",
                     "choice": choice,
+                    "main_value_hash": entity["fields"][0]["main_value_hash"],
                 }
             ]
         },
@@ -666,6 +680,96 @@ async def test_a_name_clash_with_the_branch_own_row_is_named_before_the_update(
     assert resp.json()["detail"]["update_blocked"][0]["kind"] == "identity_clash"
 
 
+@pytest.mark.asyncio
+async def test_an_event_name_clash_blocks_update_from_main(
+    client: AsyncClient,
+) -> None:
+    slug = "ufm-event-name-clash"
+    branch_id = await _seed(client, slug)
+    project_id, main_id = await _ids(slug)
+    await _edit(Event, main_id, {"name": EVENT}, name="checkout")
+    branch_type = await _one(EventType, branch_id, name="track")
+    async with TestSessionLocal() as session:
+        session.add(
+            Event(
+                project_id=project_id,
+                branch_id=uuid.UUID(branch_id),
+                event_type_id=branch_type.id,
+                name="checkout",
+                description="",
+            )
+        )
+        await session.commit()
+
+    preview = (await client.get(_url(slug, branch_id))).json()
+    assert preview["updatable"] is False
+    assert [(b["kind"], b["entity_type"], b["name"]) for b in preview["blockers"]] == [
+        ("identity_clash", "event", "track.checkout")
+    ]
+    resp = await client.post(
+        _url(slug, branch_id), json={"expected_main_hash": preview["main_hash"]}
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["update_blocked"][0]["kind"] == "identity_clash"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["event", "variable"])
+async def test_an_open_deletion_choice_decides_whether_a_name_clash_blocks(
+    client: AsyncClient, kind: str
+) -> None:
+    """Main gave the name of a row it deleted to another row; the branch edited the deleted one."""
+    slug = f"ufm-open-clash-{kind}"
+
+    async def second_event(session: AsyncSession, project_id: uuid.UUID, main_id: Any) -> None:
+        track = await session.scalar(select(EventType).where(EventType.branch_id == main_id))
+        assert track is not None
+        session.add(
+            Event(project_id=project_id, branch_id=main_id, event_type_id=track.id, name="v2")
+        )
+
+    branch_id = await _seed(client, slug, second_event)
+    _project_id, main_id = await _ids(slug)
+    model: Any = Event if kind == "event" else Variable
+    held, other = (EVENT, "v2") if kind == "event" else ("currency", "country")
+    async with TestSessionLocal() as session:
+        row = await session.scalar(
+            select(model).where(model.branch_id == main_id, model.name == held)
+        )
+        await session.delete(row)
+        await session.commit()
+    await _edit(model, main_id, {"name": other}, name=held)
+    await _edit(model, branch_id, {"name": held}, description="mine")
+    kept_id = (await _one(model, branch_id, name=other)).id
+
+    preview = (await client.get(_url(slug, branch_id))).json()
+    assert (preview["updatable"], preview["blockers"]) == (True, [])
+    assert preview["conflicts"]["unresolved_count"] == 1
+    entity = preview["conflicts"]["entities"][0]
+    field = entity["fields"][0]
+    assert field["field"] == "@presence"
+
+    async def update(choice: str) -> Any:
+        pick = {
+            "entity_type": entity["entity_type"],
+            "entity_name": entity["name"],
+            "field_name": field["field"],
+            "choice": choice,
+            "main_value_hash": field["main_value_hash"],
+        }
+        body = {"expected_main_hash": preview["main_hash"], "resolutions": [pick]}
+        return await client.post(_url(slug, branch_id), json=body)
+
+    refused = await update("theirs")
+    assert refused.status_code == 409, refused.text
+    assert [b["kind"] for b in refused.json()["detail"]["update_blocked"]] == ["identity_clash"]
+
+    accepted = await update("ours")
+    assert accepted.status_code == 200, accepted.text
+    assert (await _one(model, branch_id, name=held)).id == kept_id
+    assert await _count(model, model.branch_id == uuid.UUID(branch_id), model.name == held) == 1
+
+
 # --- gates ----------------------------------------------------------------------------
 
 
@@ -794,7 +898,13 @@ async def test_conflicts_endpoint_reports_every_type_and_the_merge_gate(
 
     bad_type = await client.post(
         _url(slug, branch_id, "resolutions"),
-        json={"entity_type": "widget", "entity_name": "x", "field_name": "name", "choice": "ours"},
+        json={
+            "entity_type": "widget",
+            "entity_name": "x",
+            "field_name": "name",
+            "choice": "ours",
+            "main_value_hash": "0" * 64,
+        },
     )
     assert bad_type.status_code == 422
     bad_field = await client.post(
@@ -804,6 +914,7 @@ async def test_conflicts_endpoint_reports_every_type_and_the_merge_gate(
             "entity_name": f"track.{EVENT}",
             "field_name": "nonsense",
             "choice": "ours",
+            "main_value_hash": "0" * 64,
         },
     )
     assert bad_field.status_code == 422
@@ -996,6 +1107,7 @@ async def test_kept_branch_name_is_the_token_main_values_arrive_with(
         )
         await session.commit()
 
+    hashes = await _conflict_hashes(client, slug, branch_id)
     resp = await client.post(
         _url(slug, branch_id),
         json={
@@ -1005,6 +1117,7 @@ async def test_kept_branch_name_is_the_token_main_values_arrive_with(
                     "entity_name": "currency_iso",
                     "field_name": "name",
                     "choice": "theirs",
+                    "main_value_hash": hashes[("variable", "currency_iso", "name")],
                 }
             ]
         },
@@ -1140,6 +1253,7 @@ async def test_recreating_a_deleted_event_from_main_restores_references_into_it(
     assert await _overrides(branch_id, "currency") == {}
     await _edit(Event, main_id, {"name": EVENT}, description="main")
 
+    hashes = await _conflict_hashes(client, slug, branch_id)
     resp = await client.post(
         _url(slug, branch_id),
         json={
@@ -1149,6 +1263,7 @@ async def test_recreating_a_deleted_event_from_main_restores_references_into_it(
                     "entity_name": f"track.{EVENT}",
                     "field_name": "@presence",
                     "choice": "ours",
+                    "main_value_hash": hashes[("event", f"track.{EVENT}", "@presence")],
                 }
             ]
         },
@@ -1197,8 +1312,23 @@ async def test_conflicts_header_is_behind_for_a_cosmetic_overlap(client: AsyncCl
 # --- references across kept rows and renames, third pass -----------------------
 
 
-def _pick(entity_type: str, name: str, field: str, choice: str) -> dict[str, Any]:
-    return {"entity_type": entity_type, "entity_name": name, "field_name": field, "choice": choice}
+async def _pick(
+    client: AsyncClient,
+    slug: str,
+    branch_id: str,
+    entity_type: str,
+    name: str,
+    field: str,
+    choice: str,
+) -> dict[str, Any]:
+    hashes = await _conflict_hashes(client, slug, branch_id)
+    return {
+        "entity_type": entity_type,
+        "entity_name": name,
+        "field_name": field,
+        "choice": choice,
+        "main_value_hash": hashes[(entity_type, name, field)],
+    }
 
 
 async def _add_override(
@@ -1298,7 +1428,13 @@ async def test_keeping_an_event_main_deleted_keeps_the_references_into_it(
 
     resp = await client.post(
         _url(slug, branch_id),
-        json={"resolutions": [_pick("event", f"track.{EVENT}", "@presence", "theirs")]},
+        json={
+            "resolutions": [
+                await _pick(
+                    client, slug, branch_id, "event", f"track.{EVENT}", "@presence", "theirs"
+                )
+            ]
+        },
     )
 
     assert resp.status_code == 200, resp.text
@@ -1329,7 +1465,13 @@ async def test_main_deleting_an_event_the_branch_pointed_at_asks_first(
 
     resp = await client.post(
         _url(slug, branch_id),
-        json={"resolutions": [_pick("event", f"track.{EVENT}", "@presence", "theirs")]},
+        json={
+            "resolutions": [
+                await _pick(
+                    client, slug, branch_id, "event", f"track.{EVENT}", "@presence", "theirs"
+                )
+            ]
+        },
     )
     assert resp.status_code == 200, resp.text
     assert await _overrides(branch_id, "currency") == {EVENT: ["GBP"]}
@@ -1491,7 +1633,11 @@ async def test_events_rebuilt_with_their_type_take_the_branch_variable_names(
 
     resp = await client.post(
         _url(slug, branch_id),
-        json={"resolutions": [_pick("event_type", "track", "@presence", "ours")]},
+        json={
+            "resolutions": [
+                await _pick(client, slug, branch_id, "event_type", "track", "@presence", "ours")
+            ]
+        },
     )
 
     assert resp.status_code == 200, resp.text
@@ -1617,7 +1763,11 @@ async def test_taking_main_photos_takes_the_uploader_of_a_matched_photo(
 
     resp = await client.post(
         _url(slug, branch_id),
-        json={"resolutions": [_pick("event", f"track.{EVENT}", "photos", "ours")]},
+        json={
+            "resolutions": [
+                await _pick(client, slug, branch_id, "event", f"track.{EVENT}", "photos", "ours")
+            ]
+        },
     )
 
     assert resp.status_code == 200, resp.text

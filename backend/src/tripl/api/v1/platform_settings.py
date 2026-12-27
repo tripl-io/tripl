@@ -72,6 +72,8 @@ async def test_platform_ai_settings(
 ) -> SettingsTestResponse:
     """Probe the operator's AI provider (what organizations inherit)."""
     config = await app_settings_service.get_ai_config(session, org_id=None)
+    # End the read transaction: no connection is held open across the probe.
+    await session.commit()
     return await settings_probe.probe_ai(config, payload.prompt)
 
 
@@ -83,7 +85,10 @@ async def test_platform_email_settings(
 ) -> SettingsTestResponse:
     """Send one probe through the operator's relay: the one account mail uses."""
     config = await app_settings_service.get_operator_email_config(session)
-    return await settings_probe.probe_email(config, payload.recipient or current_user.email)
+    recipient = payload.recipient or current_user.email
+    # End the read transaction: no connection is held open across the SMTP send.
+    await session.commit()
+    return await settings_probe.probe_email(config, recipient)
 
 
 @router.get("/telemetry", response_model=TelemetryStatusResponse)

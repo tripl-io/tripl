@@ -19,7 +19,7 @@ from tripl.services.plan.plan_branch_merge_photos import with_discussion_of
 from tripl.services.plan.plan_branch_three_way_model import PRESENCE_FIELD
 from tripl.services.plan.plan_branch_three_way_slots import build_slots
 from tripl.tests._branch_conflicts import _sides
-from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _seed, _url
+from tripl.tests._branch_update import EVENT, _conflict_hashes, _edit, _ids, _one, _seed, _url
 from tripl.tests.conftest import TestSessionLocal
 
 Snapshot = dict[str, Any]
@@ -166,6 +166,8 @@ async def test_taking_mains_side_keeps_its_comments_from_before_the_cut(
             await session.commit()
         pick["field_name"] = "photos"
 
+    hashes = await _conflict_hashes(client, slug, branch_id)
+    pick["main_value_hash"] = hashes[(pick["entity_type"], pick["entity_name"], pick["field_name"])]
     if by_update:
         updated = await client.post(_url(slug, branch_id), json={"resolutions": [pick]})
         assert updated.status_code == 200, updated.text

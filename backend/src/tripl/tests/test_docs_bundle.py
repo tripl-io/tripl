@@ -236,6 +236,79 @@ async def test_zip_upload_endpoint(client: AsyncClient) -> None:
     assert resp.json()["skipped"] == [{"path": "pack/x.py", "reason": "not a Markdown (.md) file"}]
 
 
+async def test_damaged_and_encrypted_zip_entries_answer_422(client: AsyncClient) -> None:
+    import struct
+
+    await create_project(client, "badzip")
+    valid = _zip({"pack/a.md": "hello world" * 50})
+    cd_idx = valid.find(b"PK\x01\x02")
+    assert cd_idx != -1
+
+    # Entry understating its uncompressed size triggers BadZipFile on read().
+    understated = bytearray(valid)
+    understated[cd_idx + 24 : cd_idx + 28] = struct.pack("<I", 5)
+    resp = await client.post(
+        "/api/v1/projects/badzip/docs/import/zip",
+        params={"scope": "project"},
+        files={"file": ("damaged.zip", bytes(understated), "application/zip")},
+    )
+    assert resp.status_code == 422, resp.text
+    errors = resp.json()["detail"]["errors"]
+    assert errors[0]["path"] == "a.md"
+    assert "damaged" in errors[0]["detail"]
+
+    # Password-protected entry (general-purpose bit 0 set).
+    encrypted = bytearray(valid)
+    encrypted[6] |= 0x01
+    encrypted[cd_idx + 8] |= 0x01
+    resp = await client.post(
+        "/api/v1/projects/badzip/docs/import/zip",
+        params={"scope": "project"},
+        files={"file": ("locked.zip", bytes(encrypted), "application/zip")},
+    )
+    assert resp.status_code == 422, resp.text
+    errors = resp.json()["detail"]["errors"]
+    assert errors[0]["path"] == "a.md"
+    assert "password-protected" in errors[0]["detail"]
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        zipfile.ZIP_STORED,
+        zipfile.ZIP_DEFLATED,
+        zipfile.ZIP_BZIP2,
+        zipfile.ZIP_LZMA,
+        zipfile.ZIP_ZSTANDARD,
+    ],
+)
+def test_a_flipped_byte_in_a_zip_never_escapes_as_another_error(method: int) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
+        archive.writestr("a.md", "hello world " * 20)
+    valid = buffer.getvalue()
+    details: set[str] = set()
+    for position in range(len(valid)):
+        for mask in (0x01, 0x80, 0xFF):
+            damaged = bytearray(valid)
+            damaged[position] ^= mask
+            try:
+                _files, _skipped, errors = parse_zip_upload(bytes(damaged))
+            except HTTPException as exc:
+                assert exc.status_code in (413, 422)
+            else:
+                details.update(error.detail for error in errors)
+    assert "damaged or corrupt zip entry" in details
+
+
+def test_an_unknown_zip_compression_method_is_named() -> None:
+    data = bytearray(_zip({"a.md": "hello"}))
+    data[8] = 9
+    data[data.find(b"PK\x01\x02") + 10] = 9
+    _files, _skipped, errors = parse_zip_upload(bytes(data))
+    assert [error.detail for error in errors] == ["unsupported zip compression method or feature"]
+
+
 async def test_importing_organization_notes_needs_an_org_owner_or_admin(
     client: AsyncClient,
 ) -> None:

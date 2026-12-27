@@ -9,6 +9,8 @@ the ``(project_id, branch_id, name)`` unique constraints are enforced on the liv
 from __future__ import annotations
 
 import uuid
+from collections import deque
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 from fastapi import HTTPException
@@ -324,6 +326,34 @@ async def get_branch(
     return await _to_detail(session, branch)
 
 
+def _order_comments_parent_first(
+    comments: Sequence[EventPhotoComment],
+) -> list[EventPhotoComment]:
+    """Return photo comments with every parent before its replies, regardless of timestamps.
+
+    Self-FK inserts and ``comment_id_map`` both require a parent to precede its
+    replies; rows written in one transaction share ``created_at``.
+    """
+    photo_comments = [c for c in comments if c.photo_id is not None]
+    known = {c.id for c in photo_comments}
+    by_parent: dict[uuid.UUID | None, list[EventPhotoComment]] = {}
+    for c in photo_comments:
+        parent_id = c.parent_id if c.parent_id in known else None
+        by_parent.setdefault(parent_id, []).append(c)
+
+    ordered: list[EventPhotoComment] = []
+    visited: set[uuid.UUID] = set()
+    queue: deque[EventPhotoComment] = deque(by_parent.get(None, ()))
+    while queue:
+        comment = queue.popleft()
+        if comment.id in visited:
+            continue
+        visited.add(comment.id)
+        ordered.append(comment)
+        queue.extend(by_parent.get(comment.id, ()))
+    return ordered
+
+
 async def deep_copy_plan_to_branch(  # noqa: C901
     session: AsyncSession,
     *,
@@ -616,15 +646,12 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 .scalars()
                 .all()
             )
-            # Filled as the loop goes, so the query must list a parent before its
-            # replies. A reply read first silently becomes a top-level comment.
+            # Copy every parent before its replies without relying on created_at
+            # order (rows from one transaction share it); otherwise a reply read
+            # first loses its parent_id and breaks self-FK ordering.
             comment_id_map: dict[uuid.UUID, uuid.UUID] = {}
-            for c in comments:
-                # The query selects on photo_id, so an event-anchored comment
-                # cannot arrive here — and must not: the event discussion is one
-                # conversation read through to main, never deep-copied.
-                if c.photo_id is None:
-                    continue
+            for c in _order_comments_parent_first(comments):
+                assert c.photo_id is not None
                 new_c_id = uuid.uuid4()
                 comment_id_map[c.id] = new_c_id
                 new_objs.append(

@@ -236,7 +236,7 @@ def configure_worker_runtime() -> None:
 
 
 def check_secret_cipher() -> None:
-    """Refuse to start the worker when an extension's cipher cannot work."""
+    """Refuse to start the worker when the active cipher cannot work."""
     try:
         check_cipher()
     except RuntimeError as exc:

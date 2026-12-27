@@ -860,6 +860,7 @@ def _body(method: str, path: str, w: World) -> Any:
             "entity_name": f"{MARKER}_purchase",
             "field_name": "description",
             "choice": "ours",
+            "main_value_hash": "0" * 64,
         },
         f"{p}/branches/{{branch_id}}/resolutions/batch": {
             "resolutions": [
@@ -868,6 +869,7 @@ def _body(method: str, path: str, w: World) -> Any:
                     "entity_name": f"{MARKER}_purchase",
                     "field_name": "description",
                     "choice": "ours",
+                    "main_value_hash": "0" * 64,
                 }
             ]
         },

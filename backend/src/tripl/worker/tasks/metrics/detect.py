@@ -13,7 +13,6 @@ from sqlalchemy import and_ as sa_and
 from sqlalchemy import func as sa_func
 from sqlalchemy import not_ as sa_not
 from sqlalchemy import or_ as sa_or
-from sqlalchemy import text as sa_text
 from sqlalchemy import tuple_ as sa_tuple
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
@@ -60,6 +59,7 @@ from tripl.services.scans.source_freshness import (
     load_settling_delay,
 )
 from tripl.services.signals.anomaly_attribution_service import has_breakdown_columns
+from tripl.services.signals.anomaly_lock import lock_project_anomalies
 from tripl.services.signals.planned_event_service import retag_planned_anomalies
 from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 
@@ -83,9 +83,6 @@ NO_INGESTION_SETTLING = timedelta(0)
 # and a queued job can be created earlier than the window it records. Without the
 # slack such a job is dropped and its zero buckets leave the baseline.
 COVERAGE_HORIZON_SLACK = timedelta(days=1)
-# Namespace of the per-project anomaly lock, so its keys cannot collide with the
-# catalog writers' lock, which uses the same two-key form.
-_ANOMALY_LOCK_NAMESPACE = 0x74726C61
 # Series read by one history query. It bounds what is held in memory at once: a
 # series can carry several hundred buckets.
 _SERIES_BATCH = 50
@@ -123,24 +120,6 @@ def _build_anomaly_settings(
         min_history_buckets=settings.min_history_buckets,
         sigma_threshold=settings.sigma_threshold,
         min_expected_count=settings.min_expected_count,
-    )
-
-
-def lock_project_anomalies(session: Session, project_id: uuid.UUID) -> None:
-    """Serialise a project's anomaly passes until the caller's transaction ends.
-
-    A pass rewrites some anomaly rows and then retags the whole project's, so two
-    passes holding different rows would deadlock on each other's. Take it before
-    the first anomaly write. No-op off PostgreSQL.
-    """
-    if session.get_bind().dialect.name != "postgresql":
-        return
-    session.execute(
-        sa_text("SELECT pg_advisory_xact_lock(:namespace, :key)"),
-        {
-            "namespace": _ANOMALY_LOCK_NAMESPACE,
-            "key": int.from_bytes(project_id.bytes[:4], "big", signed=True),
-        },
     )
 
 

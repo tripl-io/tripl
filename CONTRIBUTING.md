@@ -85,7 +85,7 @@ Useful facts about the dev stack:
   the `api` healthcheck for that reason: started earlier, they would boot
   against an unmigrated schema, where the settings-override load degrades to a
   warning and that worker silently ignores persisted overrides until restarted.
-- `DEBUG=true` is set for the dev `api`, which relaxes the production-readiness
+- `DEBUG=true` is set for the dev `api` and `worker`, which relaxes the production-readiness
   checks (see [Common dev failures](#common-dev-failures)).
 - The `worker` service also runs the scheduler: it checks for due metrics every
   5 minutes (the `check-metrics-due` task; scans themselves fire on interval
