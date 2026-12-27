@@ -22,7 +22,7 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.models.property_drift import PropertyDrift
+from tripl.models.property_drift import PropertyDrift, PropertyDriftScan
 from tripl.models.release_regression import ReleaseRegression
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
@@ -182,15 +182,20 @@ def _value(w: _World, scan_id: uuid.UUID | None, at: datetime) -> VariableValueD
 
 
 def _property(w: _World, scan_id: uuid.UUID | None, at: datetime) -> PropertyDrift:
-    return PropertyDrift(
+    drift = PropertyDrift(
+        id=uuid.uuid4(),
         project_id=w.project_id,
         variable_id=w.variable_id,
         event_id=w.event_id,
-        scan_config_id=scan_id,
         kind="missing_required",
         detail={"presence_rate": 0.4, "threshold": 0.9},
         detected_at=at,
     )
+    if scan_id is not None:
+        drift.scans.append(
+            PropertyDriftScan(property_drift_id=drift.id, scan_config_id=scan_id, last_seen_at=at)
+        )
+    return drift
 
 
 type _Loader = Callable[[Session, CandidateRows], list[DriftAlertCandidate]]
@@ -220,7 +225,11 @@ def test_one_row_becomes_the_same_candidate_live_and_replayed(world: _World, fam
     (replayed,) = load(world.session, world.replay())
 
     assert live == replayed
-    assert (live.scope_type, live.scan_config_id) == (family, world.scan.id)
+    if family == "property_drift":
+        assert live.scan_config_id is None
+        assert live.owner_scan_config_ids == frozenset({world.scan.id})
+    else:
+        assert (live.scope_type, live.scan_config_id) == (family, world.scan.id)
     assert load_drift_candidates(world.session, world.replay()) == [replayed]
 
 
@@ -229,7 +238,13 @@ def test_live_asks_one_scan_and_the_replay_the_project(world: _World, family: st
     _add(world, family, world.other_scan.id, _RECENT)
     load = _FAMILIES[family][0]
 
-    assert load(world.session, world.live(world.scan)) == []
+    if family == "property_drift":
+        # Project-global scope: every scan sees owned drifts so shared state does
+        # not close early; scan-bound rules filter on ``owner_scan_config_ids``.
+        (candidate,) = load(world.session, world.live(world.scan))
+        assert candidate.owner_scan_config_ids == frozenset({world.other_scan.id})
+    else:
+        assert load(world.session, world.live(world.scan)) == []
     assert len(load(world.session, world.live(world.other_scan))) == 1
     assert len(load(world.session, world.replay())) == 1
 

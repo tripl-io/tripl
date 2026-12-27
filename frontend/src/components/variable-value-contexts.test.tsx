@@ -32,6 +32,11 @@ describe('VariableValueContextTrigger', () => {
 
     expect(await screen.findByText('${user_id}')).toBeInTheDocument()
     expect(screen.getByText('All values')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Sampled from the whole column, so it may include values this event never sent.',
+      ),
+    ).toBeInTheDocument()
     expect(screen.getByText('u1')).toBeInTheDocument()
     expect(screen.getByText('u2')).toBeInTheDocument()
   })

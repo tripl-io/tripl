@@ -121,6 +121,71 @@ async def test_ask_plan_ends_its_transaction_before_the_model_call(
 
 
 @pytest.mark.asyncio
+async def test_ask_plan_labels_variable_values_as_column_samples(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tripl.schemas.search import SearchEventVariableValue, SearchResponse, SearchResult
+    from tripl.services.search import search_service
+
+    await _seed(client)
+    config = replace(env_ai_config(), ai_enabled=True, ai_api_key="key")
+
+    async def get_config(_session: object, *, org_id: uuid.UUID) -> AiConfig:
+        return config
+
+    async def fake_search(*_args: object, **_kwargs: object) -> SearchResponse:
+        return SearchResponse(
+            query="login",
+            total=1,
+            semantic_used=False,
+            items=[
+                SearchResult(
+                    id=uuid.uuid4(),
+                    entity_type="event",
+                    entity_id=uuid.uuid4(),
+                    title="Login",
+                    route_path="/p/describe/events",
+                    score=1.0,
+                    variable_values=[
+                        SearchEventVariableValue(
+                            id=uuid.uuid4(),
+                            variable_id=uuid.uuid4(),
+                            variable_name="user_id",
+                            field_definition_id=uuid.uuid4(),
+                            field_name="user_id",
+                            field_display_name="User ID",
+                            source_column="user_id",
+                            value_kind="high",
+                            observed_count=5,
+                            values=["u1", "u2"],
+                        )
+                    ],
+                )
+            ],
+        )
+
+    prompts: list[str] = []
+
+    def complete(_system: str, prompt: str, **_kwargs: object) -> str:
+        prompts.append(prompt)
+        return "ok"
+
+    monkeypatch.setattr(app_settings_service, "get_ai_config", get_config)
+    monkeypatch.setattr(search_service, "search_project", fake_search)
+    monkeypatch.setattr(llm_service, "complete", complete)
+
+    async with TestSessionLocal() as session:
+        with bound_org(OrgRef(id=DEFAULT_ORG_ID, slug="default")):
+            await ai_service.ask_plan(session, "describe", "login", None)
+
+    assert len(prompts) == 1
+    assert (
+        "Variable [user_id] (sampled from column 'user_id', may include other events' values): "
+        "u1, u2"
+    ) in prompts[0]
+
+
+@pytest.mark.asyncio
 async def test_settings_probes_end_transaction_before_outbound_call(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

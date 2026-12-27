@@ -442,6 +442,9 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
 function presenceText(entity: PlanBranchConflictEntity, field: PlanBranchConflictField) {
   const mainDeleted = field.ours === 'absent'
   const label = entityTypeTitle(entity.entity_type).toLowerCase()
+  // A property is held by new event values that name it, its own row unedited.
+  const isProperty = entity.entity_type === 'variable'
+  const edited = isProperty ? 'edited or newly used' : 'edited'
   if (mainDeleted) {
     const dependents = field.dependents
     const parentWarning =
@@ -449,7 +452,7 @@ function presenceText(entity: PlanBranchConflictEntity, field: PlanBranchConflic
         ? ` Taking main also removes ${countOf(dependents, 'entity', 'entities')} this branch added or edited under it.`
         : ''
     return {
-      summary: `Deleted on main · ${field.base === 'absent' ? 'added' : 'edited'} here`,
+      summary: `Deleted on main · ${field.base === 'absent' ? 'added' : edited} here`,
       consequence: {
         ours: `Take main deletes this ${label} on the branch.${parentWarning}`,
         theirs: `Keep this branch keeps it; the next merge adds it back to main.`,
@@ -457,10 +460,12 @@ function presenceText(entity: PlanBranchConflictEntity, field: PlanBranchConflic
     }
   }
   return {
-    summary: 'Edited on main · deleted here',
+    summary: `${isProperty ? 'Edited or newly used' : 'Edited'} on main · deleted here`,
     consequence: {
       ours: `Take main restores this ${label} on the branch as main has it.`,
-      theirs: 'Keep this branch leaves it deleted; the next merge deletes it on main.',
+      theirs: `Keep this branch leaves it deleted; the next merge deletes it on main.${
+        isProperty ? ' Events on main that still use it keep its old name.' : ''
+      }`,
     },
   }
 }

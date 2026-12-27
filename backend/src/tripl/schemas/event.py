@@ -194,13 +194,24 @@ class EventReorder(BaseModel):
 
 
 class EventFieldVariableValueResponse(BaseModel):
+    """The values a scan sampled from the column behind a property on an event field."""
+
     id: uuid.UUID
     variable_id: uuid.UUID
     variable_name: str
     source_column: str
     value_kind: VariableValueKind
-    observed_count: int
-    values: list[str] = []
+    observed_count: int = Field(
+        description=(
+            "Distinct values counted in source_column. May include values from other events."
+        ),
+    )
+    values: list[str] = Field(
+        default=[],
+        description=(
+            "Values sampled from source_column. May include values this event never sent."
+        ),
+    )
     # Last write time, not last confirmation; see
     # ``VariableValueContextResponse.updated_at`` in ``schemas/variable.py``.
     updated_at: datetime

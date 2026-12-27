@@ -4837,7 +4837,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Property Values */
+        /**
+         * List Property Values
+         * @description List the event fields that use a property, with the values sampled for each.
+         *
+         *     Values and counts come from the source column and may include values the
+         *     event never sent.
+         */
         get: operations["list_property_values_api_v1_projects__slug__properties__variable_id__values_get"];
         put?: never;
         post?: never;
@@ -11099,7 +11105,10 @@ export interface components {
              */
             variable_values: components["schemas"]["EventFieldVariableValueResponse"][];
         };
-        /** EventFieldVariableValueResponse */
+        /**
+         * EventFieldVariableValueResponse
+         * @description The values a scan sampled from the column behind a property on an event field.
+         */
         EventFieldVariableValueResponse: {
             /**
              * Excluded From Scans
@@ -11111,7 +11120,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Observed Count */
+            /**
+             * Observed Count
+             * @description Distinct values counted in source_column. May include values from other events.
+             */
             observed_count: number;
             /** Source Column */
             source_column: string;
@@ -11123,6 +11135,7 @@ export interface components {
             value_kind: components["schemas"]["VariableValueKind"];
             /**
              * Values
+             * @description Values sampled from source_column. May include values this event never sent.
              * @default []
              */
             values: string[];
@@ -16600,8 +16613,12 @@ export interface components {
             resolved_at?: string | null;
             /** Resolved By */
             resolved_by?: string | null;
-            /** Scan Config Id */
-            scan_config_id?: string | null;
+            /**
+             * Scan Config Ids
+             * @description Scan configurations that currently observe this drift.
+             * @default []
+             */
+            scan_config_ids: string[];
             /** Snoozed Until */
             snoozed_until?: string | null;
             /** @default open */
@@ -18013,7 +18030,10 @@ export interface components {
             /** Message */
             message: string;
         };
-        /** SearchEventVariableValue */
+        /**
+         * SearchEventVariableValue
+         * @description The values a scan sampled from the column behind a property of an event hit.
+         */
         SearchEventVariableValue: {
             /**
              * Field Definition Id
@@ -18029,13 +18049,17 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Observed Count */
+            /**
+             * Observed Count
+             * @description Distinct values counted in source_column. May include values from other events.
+             */
             observed_count: number;
             /** Source Column */
             source_column: string;
             value_kind: components["schemas"]["VariableValueKind"];
             /**
              * Values
+             * @description Values sampled from source_column. May include values this event never sent.
              * @default []
              */
             values: string[];
@@ -19628,7 +19652,10 @@ export interface components {
             name?: string | null;
             variable_type?: components["schemas"]["VariableType"] | null;
         };
-        /** VariableValueContextResponse */
+        /**
+         * VariableValueContextResponse
+         * @description An event field that uses a property, with the values sampled from the column behind it.
+         */
         VariableValueContextResponse: {
             /**
              * Event Id
@@ -19651,7 +19678,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Observed Count */
+            /**
+             * Observed Count
+             * @description Distinct values counted in source_column. May include values from other events.
+             */
             observed_count: number;
             /** Source Column */
             source_column: string;
@@ -19663,6 +19693,7 @@ export interface components {
             value_kind: components["schemas"]["VariableValueKind"];
             /**
              * Values
+             * @description Values sampled from source_column. May include values this event never sent.
              * @default []
              */
             values: string[];

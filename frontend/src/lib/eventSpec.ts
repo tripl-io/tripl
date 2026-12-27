@@ -76,26 +76,26 @@ const WHOLE_TOKEN = /^\$\{([^}]+)\}$/
 
 /**
  * Fills the tokens inside a parsed json template. A string that is exactly one
- * token and whose documented value is itself a JSON object or array becomes
+ * token and whose sampled value is itself a JSON object or array becomes
  * that structure; any other token is replaced inside the string as plain text,
  * so no quote ever has to be escaped by hand (the old string-level replace put
  * `{"sports": []}` between the template's quotes and broke the JSON).
  */
-function fillTemplate(node: unknown, documented: (name: string) => string | undefined): unknown {
+function fillTemplate(node: unknown, sampled: (name: string) => string | undefined): unknown {
   if (typeof node === 'string') {
     const whole = WHOLE_TOKEN.exec(node)
     if (whole) {
-      const text = documented(whole[1] ?? '')
+      const text = sampled(whole[1] ?? '')
       if (text === undefined) return node
       const parsed = parseJsonValue(text)
       return typeof parsed === 'object' && parsed !== null ? parsed : text
     }
-    return node.replace(TOKEN, (token, name: string) => documented(name) ?? token)
+    return node.replace(TOKEN, (token, name: string) => sampled(name) ?? token)
   }
-  if (Array.isArray(node)) return node.map(item => fillTemplate(item, documented))
+  if (Array.isArray(node)) return node.map(item => fillTemplate(item, sampled))
   if (typeof node === 'object' && node !== null) {
     return Object.fromEntries(
-      Object.entries(node).map(([key, value]) => [key, fillTemplate(value, documented)]),
+      Object.entries(node).map(([key, value]) => [key, fillTemplate(value, sampled)]),
     )
   }
   return node
@@ -103,24 +103,24 @@ function fillTemplate(node: unknown, documented: (name: string) => string | unde
 
 /**
  * The example payload: field values with every `${variable}` token replaced by
- * the first documented value the event knows for it, or left as the token when
- * none is documented — a developer then sees exactly what is still open.
+ * the first value sampled for it, or left as the token when
+ * there is none — a developer then sees exactly what is still open.
  */
 export function buildExamplePayload(rows: SpecRow[]): Record<string, unknown> {
   const payload: Record<string, unknown> = {}
   for (const row of rows) {
     if (!row.value) continue
-    const documented = (name: string) => row.contexts.find(c => c.variable_name === name)?.values[0]
+    const sampled = (name: string) => row.contexts.find(c => c.variable_name === name)?.values[0]
     if (row.field.field_type === 'json') {
       // A template that is valid JSON is filled as structure; only one that is
       // not (a bare token as a value) is filled as text and parsed after.
       const template = parseJsonValue(row.value)
       if (typeof template === 'object' && template !== null) {
-        payload[row.field.name] = fillTemplate(template, documented)
+        payload[row.field.name] = fillTemplate(template, sampled)
         continue
       }
     }
-    const filled = row.value.replace(TOKEN, (token, name: string) => documented(name) ?? token)
+    const filled = row.value.replace(TOKEN, (token, name: string) => sampled(name) ?? token)
     payload[row.field.name] = row.field.field_type === 'json' ? parseJsonValue(filled) : filled
   }
   return payload
@@ -165,15 +165,15 @@ export function buildSpecMarkdown({
   if (rule) lines.push(`Named by scan rule: \`${rule}\``)
   if (description) lines.push('', description)
   if (rows.length > 0) {
-    lines.push('', '| Field | Type | Required | Value | Documented values |', '| --- | --- | --- | --- | --- |')
+    lines.push('', '| Field | Type | Required | Value | Column values |', '| --- | --- | --- | --- | --- |')
     for (const row of rows) {
-      const documented = row.contexts
+      const sampled = row.contexts
         .map(c => `${c.variable_name}: ${c.values.slice(0, 10).join(', ')}`)
         .join('; ')
       const required = rowRequirement(row) === 'optional' ? '' : 'yes'
       const marks = row.namesTheEvent ? ' (names the event)' : ''
       lines.push(
-        `| ${tableCell(codeSpan(row.field.name))}${marks} | ${row.field.field_type} | ${required} | ${row.value ? tableCell(codeSpan(row.value)) : ''} | ${tableCell(documented)} |`,
+        `| ${tableCell(codeSpan(row.field.name))}${marks} | ${row.field.field_type} | ${required} | ${row.value ? tableCell(codeSpan(row.value)) : ''} | ${tableCell(sampled)} |`,
       )
     }
   }

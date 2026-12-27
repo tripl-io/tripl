@@ -58,6 +58,7 @@ from tripl.models.scan_job import ScanJob
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
+from tripl.services.signals.anomaly_lock import lock_project_anomalies
 from tripl.worker.registry import worker_task
 from tripl.worker.utils.advisory_lock import release_advisory_lock, try_acquire_advisory_lock
 
@@ -132,6 +133,9 @@ def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) 
     ``ON DELETE CASCADE``: SQLite (the unit suite) does not enforce foreign
     keys, and an orphaned child is a row a later read joins to nothing.
     """
+    # Taken before deleting metric_anomalies and updating alert_rule_states; each
+    # demo commits in its own transaction so two project locks are never held together.
+    lock_project_anomalies(session, project_id)
     config_ids = list(
         session.execute(select(ScanConfig.id).where(ScanConfig.project_id == project_id))
         .scalars()

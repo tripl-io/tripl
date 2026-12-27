@@ -408,11 +408,7 @@ class _FailingWarehouse(_Warehouse):
 
 
 def test_resumed_replay(sync_session_factory: sessionmaker[Session], collected: uuid.UUID) -> None:
-    """A worker killed in the third chunk; the next one reads that chunk only.
-
-    What a run keeps in memory until it ends is lost with the first worker: the
-    summary's counters and the shadow count of the earlier chunks.
-    """
+    """A worker killed in the third chunk; the next reads only that chunk and matches a full run."""
     before = _snapshot(sync_session_factory)
     job_id = _add_job(sync_session_factory, collected)
     killed = _FailingWarehouse(_LATE_TRAFFIC, hour=11, error=_WorkerKilled())
@@ -426,11 +422,7 @@ def test_resumed_replay(sync_session_factory: sessionmaker[Session], collected: 
     assert warehouse.chunks_read() == [11]
     changes = written(before, _snapshot(sync_session_factory))
     uninterrupted = load_golden("collect_metrics_replay")
-    assert {
-        table
-        for table in changes.keys() | uninterrupted.keys()
-        if changes.get(table) != uninterrupted.get(table)
-    } == {"scan_jobs", "shadow_event_candidates"}
+    assert changes == uninterrupted
     check_golden("collect_metrics_resumed_replay", changes)
 
 

@@ -61,7 +61,7 @@ def _build_alert_audit_url(
     if not app_base_url:
         return None
     anchor = _alert_audit_item_anchor(scope_type, scope_ref)
-    # The incident id is derived (``dispatch._correlation_group_id``) and frozen
+    # The incident id is derived (``rule_state_closing.correlation_group_id``) and frozen
     # into this string: a migration that re-keys incidents has to rewrite
     # ``AlertDeliveryItem.details_path`` with the column, or sent links 404.
     return project_url(

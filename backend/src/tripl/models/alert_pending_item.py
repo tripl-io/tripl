@@ -33,7 +33,7 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
 
     __tablename__ = "alert_pending_items"
     __table_args__ = (
-        # One buffered row per incident (``_correlation_group_id`` key plus
+        # One buffered row per incident (``correlation_group_id`` key plus
         # destination): repeated firings in the same direction collapse into
         # one digest line, while opposite directions stay separate incidents.
         # Maintained by ``dispatch._buffer_pending_items``.
@@ -46,9 +46,9 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
             "direction",
             name="uq_alert_pending_item_scope",
         ),
-        # Covers project-global scopes (``metric`` and ``lifecycle``), which store NULL
-        # ``scan_config_id``. SQL treats NULLs as distinct, so without this index each
-        # scan config would buffer its own copy. It is the upsert conflict target
+        # Covers project-global scopes (``alerting_matching.PROJECT_GLOBAL_SCOPE_TYPES``),
+        # which store NULL ``scan_config_id``. SQL treats NULLs as distinct, so without
+        # this index each scan config would buffer its own copy. It is the upsert target
         # (``dispatch._PENDING_ITEM_METRIC_CONFLICT_KEYS``). Keep ``sqlite_where``: without
         # it the SQLite test schema would apply this index to config-scoped rows too.
         Index(
@@ -76,7 +76,7 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
         ForeignKey("alert_rules.id", ondelete="CASCADE"),
     )
     # Firing scan config. NULL for project-global scopes
-    # (``dispatch._scope_partition_id``), so deleting a config does not drop their
+    # (``rule_state_closing.scope_partition_id``), so deleting a config does not drop their
     # held alerts. The flush picks a config to render them with through
     # ``project_id`` (``alert_flush._build_digest``).
     scan_config_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -118,7 +118,7 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
     sample_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
     window_from: Mapped[datetime | None] = mapped_column(nullable=True)
 
-    # Stamped at buffer time using ``dispatch._scope_partition_id`` and copied
+    # Stamped at buffer time using ``rule_state_closing.scope_partition_id`` and copied
     # verbatim at flush; never recomputed at flush so inbox acknowledgements
     # always match the buffered incident id.
     correlation_group_id: Mapped[uuid.UUID] = mapped_column(Uuid)

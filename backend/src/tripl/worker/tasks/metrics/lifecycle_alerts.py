@@ -2,7 +2,7 @@
 
 Uses ``services.alerting.candidates.load_lifecycle_candidates`` (shared with rule
 replay). Findings are project-global: every scan config emits the same candidates and
-shares the NULL ``scan_config_id`` partition (``dispatch._scope_partition_id``), so
+shares the NULL ``scan_config_id`` partition (``rule_state_closing.scope_partition_id``), so
 ``_claim_rule_state`` sends once per finding. ``bucket`` is ``first_seen_at`` (constant
 while open), so each finding alerts once. ``event_id`` is always the deprecated event.
 ``drift_field`` names the event the message is about: for ``successor_silent`` that is

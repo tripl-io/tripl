@@ -547,8 +547,7 @@ def apply_ops(  # noqa: C901
             name = str(variable.get("name"))
             if name in moving:
                 variable["name"] = moving[name]
-        # The branch's values name the new tokens already, so a merge carries none.
-        for event in state.events.values() if placed is None else ():
+        for event in state.events.values():
             for f in ("field_values", "meta_values"):
                 if isinstance(event.get(f), list):
                     event[f] = retoken_values(event[f], variable_renames)

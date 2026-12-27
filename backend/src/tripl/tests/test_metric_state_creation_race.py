@@ -13,7 +13,7 @@ The race is real and it is the ordinary configuration, not a corner:
 * A ``metric`` scope is project-global: its anomaly row carries a NULL
   ``scan_config_id`` and so does its ``AlertRuleState``, which is exactly why
   both of those runs load, and want to create, the SAME state row
-  (``dispatch._scope_partition_id``). ``signals._get_active_metric_anomaly_candidates``
+  (``rule_state_closing.scope_partition_id``). ``signals._get_active_metric_anomaly_candidates``
   already says so in as many words: "This pass runs once per scan config while
   the anomalies it judges are project-global and share ONE ``AlertRuleState``
   row".
@@ -123,6 +123,7 @@ from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.metric_anomaly import MetricAnomaly
+from tripl.services.alerting import rule_state_closing
 from tripl.tests._metric_alerts import _seed_metric_alerting
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
@@ -140,7 +141,7 @@ def _sibling_worker_opens_the_state_first(
 ) -> tuple[uuid.UUID, dict[str, int]]:
     """Land a peer's state row in the window the race lives in.
 
-    ``_prepare_alert_deliveries`` calls ``_scope_partition_id`` on the statement
+    ``_prepare_alert_deliveries`` calls ``scope_partition_id`` on the statement
     immediately above ``_claim_rule_state``, so patching it puts the competitor
     between the load that found nothing and the insert that acts on it — the
     window a sibling config's worker commits in. Injected ONCE, and the counter
@@ -153,7 +154,7 @@ def _sibling_worker_opens_the_state_first(
     ``alerts._stamp_rule_state`` only on a successful send, which has not
     happened yet).
     """
-    original = metrics_dispatch._scope_partition_id
+    original = metrics_dispatch.scope_partition_id
     competitor_id = uuid.uuid4()
     raced = {"count": 0}
 
@@ -176,9 +177,7 @@ def _sibling_worker_opens_the_state_first(
             )
         return original(scope_type, config_id=config_id)
 
-    monkeypatch.setattr(
-        metrics_dispatch, "_scope_partition_id", _partition_after_a_competitor_lands
-    )
+    monkeypatch.setattr(metrics_dispatch, "scope_partition_id", _partition_after_a_competitor_lands)
     return competitor_id, raced
 
 
@@ -468,7 +467,7 @@ def test_the_claim_names_the_partial_index_on_postgresql() -> None:
 def _metric_incident_handle(session: Session, *, rule: AlertRule, scope_ref: str) -> uuid.UUID:
     """The handle this project-global scope's incident will be filed under.
 
-    Rebuilt through ``_correlation_group_id`` rather than read back off the
+    Rebuilt through ``correlation_group_id`` rather than read back off the
     delivery the run writes, and that is not a style choice: every read of this
     session AUTOFLUSHES, and the whole point of the test below is to reach a
     moment where the collection's own write is still pending. So the handle has
@@ -481,7 +480,7 @@ def _metric_incident_handle(session: Session, *, rule: AlertRule, scope_ref: str
     anomaly = session.execute(
         select(MetricAnomaly).where(MetricAnomaly.scope_ref == scope_ref)
     ).scalar_one()
-    return metrics_dispatch._correlation_group_id(
+    return rule_state_closing.correlation_group_id(
         scan_config_id=None,
         rule_id=rule.id,
         scope_type=_METRIC_SCOPE,

@@ -33,6 +33,21 @@ class PropertyDriftKind(enum.StrEnum):
     type_change = "type_change"
 
 
+class PropertyDriftScan(Base):
+    """Scan config that currently observes a :class:`PropertyDrift` row."""
+
+    __tablename__ = "property_drift_scans"
+    __table_args__ = (Index("ix_property_drift_scans_scan_config_id", "scan_config_id"),)
+
+    property_drift_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("property_drifts.id", ondelete="CASCADE"), primary_key=True
+    )
+    scan_config_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scan_configs.id", ondelete="CASCADE"), primary_key=True
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class PropertyDrift(UUIDMixin, Base):
     """Mismatch between an event's property list and scan observations.
 
@@ -64,9 +79,6 @@ class PropertyDrift(UUIDMixin, Base):
     event_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("events.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    scan_config_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("scan_configs.id", ondelete="SET NULL"), nullable=True
-    )
     kind: Mapped[str] = mapped_column(String(32))
     # What the scan saw: ``{"presence_rate": 0.4, "threshold": 0.95}`` for a
     # missing property, ``{"presence_rate": 0.1}`` for a new one,
@@ -87,6 +99,9 @@ class PropertyDrift(UUIDMixin, Base):
 
     variable: Mapped[Variable] = relationship(lazy="selectin")
     event: Mapped[Event | None] = relationship(lazy="selectin")
+    scans: Mapped[list[PropertyDriftScan]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
+    )
 
     @property
     def variable_name(self) -> str:
@@ -95,3 +110,7 @@ class PropertyDrift(UUIDMixin, Base):
     @property
     def event_name(self) -> str | None:
         return self.event.name if self.event is not None else None
+
+    @property
+    def scan_config_ids(self) -> list[uuid.UUID]:
+        return sorted((scan.scan_config_id for scan in self.scans), key=str)

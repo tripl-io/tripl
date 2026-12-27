@@ -370,7 +370,7 @@ describe('VariablesTab', () => {
     expect(within(dialog).getByText('Edit: user_id')).toBeInTheDocument()
     expect(within(dialog).getByText('Observed values')).toBeInTheDocument()
     expect(within(dialog).getByRole('columnheader', { name: 'Event' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('columnheader', { name: 'Possible values' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('columnheader', { name: 'Column values' })).toBeInTheDocument()
     // The three columns that only repeated the form above on every row are gone.
     expect(within(dialog).queryByRole('columnheader', { name: 'Property' })).not.toBeInTheDocument()
     expect(within(dialog).queryByRole('columnheader', { name: 'Type' })).not.toBeInTheDocument()

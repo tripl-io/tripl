@@ -21,6 +21,7 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.scan_config import ScanConfig
+from tripl.services.alerting import rule_state_closing
 from tripl.tests._freshness_scans import _now, _seed
 from tripl.worker.tasks.metrics import dispatch, freshness_sweep
 
@@ -166,7 +167,7 @@ def test_an_inbox_decision_holds_or_is_released_the_same_way_on_every_path(
 ) -> None:
     with sync_session_factory() as session:
         config, rule, _destination = _seed_overdue(session)
-        group_id: uuid.UUID = dispatch._correlation_group_id(
+        group_id: uuid.UUID = rule_state_closing.correlation_group_id(
             scan_config_id=config.id,
             rule_id=rule.id,
             scope_type=SCOPE_SOURCE_FRESHNESS,

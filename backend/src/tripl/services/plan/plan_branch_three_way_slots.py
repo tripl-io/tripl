@@ -15,6 +15,7 @@ from typing import Any
 
 from tripl.services.plan.origin_pairing import pair_rows, snapshot_id, snapshot_ref
 from tripl.services.plan.plan_branch_three_way_model import (
+    _VALUE_FIELDS,
     ABSENT,
     PRESENCE_FIELD,
     PRESENT,
@@ -199,7 +200,10 @@ def _presence_row(slot: Slot, main: Mapping[str, Any], *, dependents: int = 0) -
         dependents=dependents,
     )
     content = slot.main and {f: _value(slot.main, f) for f in fields_of(slot.entity_type)}
-    row["main_state"] = [_canonical(content), _dependency_state(slot.entity_type, main, slot)]
+    row["main_state"] = [
+        _canonical(content),
+        _dependency_state(slot.entity_type, main, slot.main or slot.base),
+    ]
     return row
 
 
@@ -281,10 +285,49 @@ def _meta_field_dependency_state(payload: dict[str, Any], field_name: str) -> li
     )
 
 
-def _dependency_state(entity_type: str, payload: Mapping[str, Any], slot: Slot) -> str | None:
-    item = slot.base
+def _variable_uses(
+    payload: Mapping[str, Any], name: str, owner: Callable[[Mapping[str, Any]], str]
+) -> Counter[tuple[str, ...]]:
+    """The event values naming the variable, each with ``owner`` of the event holding it."""
+    token = f"${{{name}}}"
+    return Counter(
+        (
+            owner(event),
+            str(event.get("event_type_name")),
+            str(value.get(name_key)),
+            str(value["value"]),
+        )
+        for event in payload.get("events", [])
+        for value_field, name_key in _VALUE_FIELDS.items()
+        for value in event.get(value_field) or []
+        if token in str(value.get("value"))
+    )
+
+
+def _base_event_of(base: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], str]:
+    """Which event of ``base`` a side's event is, by id and then by name; "" for a new one.
+
+    Events often share one template in one field, so without this an event that
+    went would hide the use of a new one.
+    """
+    ids = {str(event.get("id")) for event in base.get("events", [])}
+    by_key = {entity_key("event", event): str(event.get("id")) for event in base.get("events", [])}
+
+    def owner(event: Mapping[str, Any]) -> str:
+        ref = str(event.get("origin_id") or event.get("id"))
+        return ref if ref in ids else by_key.get(entity_key("event", event), "")
+
+    return owner
+
+
+def _dependency_state(
+    entity_type: str, payload: Mapping[str, Any], item: Mapping[str, Any] | None
+) -> str | None:
     if item is None:
         return None
+    if entity_type == "variable":
+        uses = _variable_uses(payload, item["name"], lambda _event: "")
+        return _canonical(sorted(uses.elements())) if uses else None
     if entity_type == "event_type":
         return _canonical(_event_type_dependency_state(dict(payload), item["name"]))
     if entity_type == "field_definition":
@@ -305,8 +348,18 @@ def _side_changed(slot: Slot, side: dict[str, Any] | None) -> bool:
 
 
 def _deps_changed(slot: Slot, base: Mapping[str, Any], side_payload: Mapping[str, Any]) -> bool:
-    before = _dependency_state(slot.entity_type, base, slot)
-    return before is not None and before != _dependency_state(slot.entity_type, side_payload, slot)
+    """Whether what hangs off the entity changed; for a variable, whether new values name it.
+
+    A variable the other side deleted would leave those values naming nothing. The
+    side that deletes it settled the values it already had.
+    """
+    if slot.entity_type == "variable" and slot.base is not None:
+        name, owner = slot.base["name"], _base_event_of(base)
+        return bool(_variable_uses(side_payload, name, owner) - _variable_uses(base, name, owner))
+    before = _dependency_state(slot.entity_type, base, slot.base)
+    return before is not None and before != _dependency_state(
+        slot.entity_type, side_payload, slot.base
+    )
 
 
 def _children_of_type(payload: Mapping[str, Any], name: str) -> list[tuple[str, dict[str, Any]]]:

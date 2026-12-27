@@ -1891,7 +1891,7 @@ For an `event` scope it
 additionally renders value drift review and the Photos & specs panel.
 An event that is not yet `live` also gets a **Spec** card ahead of the charts:
 the scan identity with a copy button, the fields with their required and
-**names the event** marks, documented property values, an example payload, and
+**names the event** marks, values sampled from the column, an example payload, and
 **Copy as JSON** / **Copy as Markdown** for pasting into a ticket. Optional
 fields with no value are folded away on the card and left out of both copies.
 The event's **Discussion** thread is on this page too.
@@ -2030,7 +2030,9 @@ its anomaly-detection toggle is on. Turning that toggle off — or moving the
 metric out of `active` — stops it being scored and closes its signal on every
 surface at once: the catalog row, the metric's own detail page, the Anomalies
 page and the sidebar badge, and it also stops being a candidate for alert rules,
-so any alert already open on it closes on the next check. Anomalies already
+so any alert already open on it closes at once ([PagerDuty](./alerting.md#pagerduty)
+is told to resolve). Turning it back on starts without the old cooldown: an
+anomaly that is still there is sent again. Anomalies already
 recorded stay on the chart as history rather than being deleted. A metric is
 collected only while **active**; `draft` metrics are saved but not collected,
 and `archived` metrics stop collecting.
@@ -2366,9 +2368,9 @@ two windows overlap, the one that started first claims the anomaly. Adding,
 editing or deleting a window re-marks the stored anomalies at once; deleting it
 makes the anomalies inside it ordinary signals again. Every change is recorded
 in the audit log (`planned_event.create`, `.update`, `.delete`). While anomaly
-detection is running for the project, saving a window or the holiday calendar
-waits up to five seconds and then answers `409` without saving; try again when
-the run is over.
+detection is running for the project, saving a window or the holiday calendar,
+deleting a metric or running **Reset anomalies** waits up to five seconds and
+then answers `409` without changing anything; try again when the run is over.
 
 Through the API: `GET`/`POST /projects/{slug}/planned-events` and
 `PATCH`/`DELETE /projects/{slug}/planned-events/{planned_event_id}` (editors and

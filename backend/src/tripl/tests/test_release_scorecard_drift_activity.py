@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from tripl.models.domain_enums import SchemaDriftType
 from tripl.models.event import Event
-from tripl.models.property_drift import PropertyDrift
+from tripl.models.property_drift import PropertyDrift, PropertyDriftScan
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
@@ -64,7 +64,6 @@ async def test_contract_note_follows_drift_activity(
 
     now = datetime.now(UTC)
     lifecycle: dict[str, Any] = {
-        "scan_config_id": scan,
         "status": status,
         "snoozed_until": None if snooze_in is None else now + snooze_in,
         "detected_at": now - age,
@@ -79,9 +78,20 @@ async def test_contract_note_follows_drift_activity(
             "event_id": ids["pay"],
         }
         if kind == "property_drift":
-            session.add(PropertyDrift(kind="missing_required", **context, **lifecycle))
+            session.add(
+                PropertyDrift(
+                    kind="missing_required",
+                    scans=[PropertyDriftScan(scan_config_id=scan)],
+                    **context,
+                    **lifecycle,
+                )
+            )
         elif kind == "value_drift":
-            session.add(VariableValueDrift(observed_values=["x"], **context, **lifecycle))
+            session.add(
+                VariableValueDrift(
+                    observed_values=["x"], scan_config_id=scan, **context, **lifecycle
+                )
+            )
         else:
             type_id = await session.scalar(
                 select(Event.event_type_id).where(Event.id == ids["pay"])
@@ -91,6 +101,7 @@ async def test_contract_note_follows_drift_activity(
                     event_type_id=type_id,
                     field_name="after",
                     drift_type=SchemaDriftType.type_changed.value,
+                    scan_config_id=scan,
                     **lifecycle,
                 )
             )

@@ -23,6 +23,7 @@ from tripl.services.plan.plan_branch_three_way_model import (
     ENTITY_TYPES,
     Op,
     Slot,
+    _canonical_list,
     _value,
     entity_key,
     fields_of,
@@ -58,18 +59,18 @@ def plan_merge(
 
     In a write ``Op.branch`` is main's row, the one written to, and ``Op.main``
     the branch's item it takes the fields from. A row main deleted after the
-    cut stays deleted. An event's values land naming each variable as main will
-    hold it: under the branch's old name a token would point at nothing, or at
-    a variable main has since given that name.
+    cut stays deleted. Values are compared and land naming each variable as main
+    will hold it. The writer moves main's own tokens along with a renamed
+    variable, so only a value that names another variable is the branch's edit:
+    one spelled as in the base can name a new variable under the old name.
     """
     landing = Landing()
-    renames: dict[str, str] = {}
+    # Variables come before events in ``ENTITY_TYPES``.
+    final_names = _FinalNames()
 
     def item(row: dict[str, Any]) -> dict[str, Any]:
-        """The branch's row as it lands. Variables come before events in ``ENTITY_TYPES``."""
-        if not renames or entity_type != "event":
-            return row
-        return row | {f: retoken_values(row.get(f) or [], renames) for f in _VALUE_FIELDS}
+        """The branch's row as it lands."""
+        return _retokened(row, final_names.branch) if entity_type == "event" else row
 
     for entity_type in ENTITY_TYPES:
         slots = build_slots(
@@ -92,7 +93,10 @@ def plan_merge(
                 if slot.base is None:
                     landing.ops.append(Op("create", entity_type, main=item(slot.branch)))
             else:
-                fields = _landing_fields(entity_type, slot.base, slot.main, slot.branch)
+                base_item = slot.base
+                if entity_type == "event" and base_item is not None:
+                    base_item = _retokened(base_item, final_names.base)
+                fields = _landing_fields(entity_type, base_item, slot.main, item(slot.branch))
                 if fields:
                     landing.ops.append(
                         Op(
@@ -103,10 +107,45 @@ def plan_merge(
                             fields=fields,
                         )
                     )
-                old, new = slot.branch.get("name"), slot.main.get("name")
-                if entity_type == "variable" and "name" not in fields and old != new:
-                    renames[str(old)] = str(new)
+        if entity_type == "variable":
+            final_names = _final_names(slots, branch, landing.ops)
     return landing
+
+
+@dataclass(frozen=True)
+class _FinalNames:
+    """The name main ends up holding a variable by, where one side spells it otherwise."""
+
+    base: dict[str, str] = field(default_factory=dict)
+    branch: dict[str, str] = field(default_factory=dict)
+
+
+def _final_names(slots: Sequence[Slot], branch: Snapshot, ops: Sequence[Op]) -> _FinalNames:
+    """A token the branch holds no variable for still names the base's variable of that name."""
+    renamed = {
+        op.branch["id"]
+        for op in ops
+        if op.entity_type == "variable" and op.branch is not None and "name" in op.fields
+    }
+    names = _FinalNames()
+    for slot in slots:
+        if slot.main is None or slot.branch is None:
+            continue
+        final = str((slot.branch if slot.main["id"] in renamed else slot.main)["name"])
+        for side, side_names in ((slot.base, names.base), (slot.branch, names.branch)):
+            if side is not None and side["name"] != final:
+                side_names[str(side["name"])] = final
+    held = {str(variable["name"]) for variable in branch.get("variables", [])}
+    for name, final in names.base.items():
+        if name not in held:
+            names.branch[name] = final
+    return names
+
+
+def _retokened(event: dict[str, Any], names: Mapping[str, str]) -> dict[str, Any]:
+    if not names:
+        return event
+    return event | {f: retoken_values(event.get(f) or [], names) for f in _VALUE_FIELDS}
 
 
 def merged_status(base: Snapshot | None, main: Snapshot, branch: Snapshot) -> tuple[str, bool]:
@@ -142,6 +181,9 @@ def _landing_fields(
         if name == "photos":
             # Raw: the branch's comments land with a photo, though not plan content.
             return bool(branch.get(name) != base.get(name))
+        if name in _VALUE_FIELDS:
+            # Unordered: a rename moves a value among those of a repeated meta field.
+            return _canonical_list(branch.get(name) or []) != _canonical_list(base.get(name) or [])
         return bool(_value(branch, name) != _value(base, name))
 
     return tuple(name for name in fields_of(entity_type) if lands(name))

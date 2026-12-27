@@ -849,16 +849,6 @@ def test_shadow_upsert_keeps_status_and_moves_first_seen_back(sync_session: Sess
     assert refreshed.last_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=1)
     assert refreshed.first_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=10)
 
-    # A chunk of that older run adds nothing onto the newer window's count.
-    _upsert_shadow_event_candidates(
-        sync_session,
-        rows=[{**second_rows[0], "id": uuid.uuid4(), "observed_count": 4}],
-        accumulate_names={"shadow | x"},
-    )
-    sync_session.commit()
-    sync_session.expire_all()
-    assert sync_session.execute(select(ShadowEventCandidate)).scalar_one().observed_count == 10
-
     # A newer window replaces count and samples, and never moves first_seen
     # forward.
     third_rows: list[dict[str, object]] = [

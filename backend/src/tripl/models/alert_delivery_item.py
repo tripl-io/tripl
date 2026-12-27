@@ -79,7 +79,7 @@ class AlertDeliveryItem(UUIDMixin, Base):
     # release regressions. Snapshotted here because ``ReleaseRegression`` rows
     # are rewritten on every scan and would be gone on retry.
     window_from: Mapped[datetime | None] = mapped_column(nullable=True)
-    # Incident id derived solely by ``dispatch._correlation_group_id`` (bucket
+    # Incident id derived solely by ``rule_state_closing.correlation_group_id`` (bucket
     # excluded so incidents span buckets). Set on every new item (co-firing is
     # counted per delivery, not by non-nullness). Nullable only for legacy rows
     # served by ``list_deliveries(ungrouped=True)``.

@@ -3,11 +3,11 @@ from __future__ import annotations
 import enum
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy import ForeignKey, Index, Text
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.enum_types import db_enum
@@ -50,4 +50,18 @@ class ScanJob(UUIDMixin, TimestampMixin, Base):
     # starts, so a user-triggered cancel can best-effort cancel a queued job.
     celery_task_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # What a replay continues from when another worker takes it over: the chunks
+    # done and everything counted in them. Unbounded and internal, so it is loaded
+    # only on request and no response schema carries it.
+    replay_cursor: Mapped[dict[str, Any] | None] = mapped_column(
+        sa.JSON(none_as_null=True), nullable=True, deferred=True
+    )
+
     scan_config: Mapped[ScanConfig] = relationship(back_populates="scan_jobs")
+
+    @validates("status")
+    def _drop_cursor_when_closed(self, _key: str, status: str) -> str:
+        """A closed job is never resumed, whoever closes it: worker, reaper or user."""
+        if status not in (ScanJobStatus.pending.value, ScanJobStatus.running.value):
+            self.replay_cursor = None
+        return status

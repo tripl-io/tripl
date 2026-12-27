@@ -312,6 +312,8 @@ class EventPropertyResponse(BaseModel):
 
 
 class VariableValueContextResponse(BaseModel):
+    """An event field that uses a property, with the values sampled from the column behind it."""
+
     id: uuid.UUID
     variable_id: uuid.UUID
     variable_name: str
@@ -322,8 +324,17 @@ class VariableValueContextResponse(BaseModel):
     field_display_name: str
     source_column: str
     value_kind: VariableValueKind
-    observed_count: int
-    values: list[str] = []
+    observed_count: int = Field(
+        description=(
+            "Distinct values counted in source_column. May include values from other events."
+        ),
+    )
+    values: list[str] = Field(
+        default=[],
+        description=(
+            "Values sampled from source_column. May include values this event never sent."
+        ),
+    )
     # Last write time, not last confirmation or first seen. Scans
     # (``sync_variable_contexts``) and replays update in place, so unchanged
     # re-observations leave ``updated_at`` untouched.

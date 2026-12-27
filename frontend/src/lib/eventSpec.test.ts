@@ -31,7 +31,7 @@ describe('buildExamplePayload', () => {
     expect(JSON.stringify(payload)).not.toContain('\\"')
   })
 
-  it('inserts a documented json value as structure into a token inside a template', () => {
+  it('inserts a sampled json value as structure into a token inside a template', () => {
     const r: SpecRow = {
       ...row('extra', 'json', '{"extra":"${extra}","tag":"v-${v}"}'),
       contexts: [
@@ -45,7 +45,7 @@ describe('buildExamplePayload', () => {
     })
   })
 
-  it('keeps an undocumented token and a non-json documented value as text', () => {
+  it('keeps a token without a value and a non-json sampled value as text', () => {
     const r: SpecRow = {
       ...row('extra', 'json', '{"a":"${a}","b":"${b}"}'),
       contexts: [{ variable_name: 'a', values: ['5'] }] as unknown as SpecRow['contexts'],
@@ -95,7 +95,7 @@ describe('buildSpecMarkdown table', () => {
     expect(cells(line)).toHaveLength(3)
   })
 
-  it('keeps documented values with a pipe or a line break in theirs', () => {
+  it('keeps sampled values with a pipe or a line break in theirs', () => {
     const line = tableRow({
       ...row('page', 'string', 'x'),
       contexts: [{ variable_name: 'v', values: ['a|b', 'c\nd'] }] as unknown as SpecRow['contexts'],

@@ -85,7 +85,7 @@ export function VariableObservedSection({
   return (
     <div className="rounded-md border bg-muted/30 p-3">
       {dialog}
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-1 flex items-center justify-between gap-2">
         <div className="text-body-sm font-semibold uppercase tracking-wide text-fg-tertiary">
           Observed values
         </div>
@@ -104,6 +104,9 @@ export function VariableObservedSection({
           </Button>
         )}
       </div>
+      <p className="mb-2 text-caption text-fg-tertiary">
+        Values are sampled from the whole column, so an event may list values it never sent.
+      </p>
       {clearValuesMut.isError && (
         <p role="alert" className="mb-2 text-body text-destructive">
           Could not clear the observed values: {getErrorMessage(clearValuesMut.error)}
@@ -132,7 +135,7 @@ export function VariableObservedSection({
               <TableRow>
                 <TableHead>Event</TableHead>
                 <TableHead>Source</TableHead>
-                <TableHead>Possible values</TableHead>
+                <TableHead>Column values</TableHead>
                 <TableHead>Last refreshed</TableHead>
               </TableRow>
             </TableHeader>

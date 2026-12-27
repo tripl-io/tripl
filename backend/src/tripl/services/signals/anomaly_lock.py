@@ -1,4 +1,4 @@
-"""Per-project advisory lock shared by detection passes and planned-event writers."""
+"""Per-project advisory lock shared by detection passes, planned events and anomaly deletes."""
 
 from __future__ import annotations
 
@@ -25,12 +25,14 @@ PASS_RUNNING_DETAIL = (
 
 
 def lock_project_anomalies(session: Session, project_id: uuid.UUID) -> None:
-    """Serialise a project's detection passes and planned-event writes until transaction end.
+    """Serialise a project's anomaly writers until transaction end.
 
-    Both retag the whole project's anomalies, so two of them holding different rows
-    would deadlock. Take it before the first write to ``metric_anomalies`` or
-    ``planned_events``. Code that only deletes anomalies does not take it, and can
-    still deadlock with a holder. Re-entrant. No-op off PostgreSQL.
+    Take it before the first write to ``metric_anomalies`` or ``planned_events``, and never
+    while holding the project catalog lock or a ``plan_branches`` lock: a detection pass can
+    hold it for minutes. Event and event type deletes, group and branch merges, metric
+    definition changes and project purges do not take it, so PostgreSQL may abort one side
+    of a deadlock: a branch merge answers a retryable 409 (``is_retryable``), and any other
+    fails and can be run again. Re-entrant. No-op off PostgreSQL.
     """
     if session.get_bind().dialect.name != "postgresql":
         return

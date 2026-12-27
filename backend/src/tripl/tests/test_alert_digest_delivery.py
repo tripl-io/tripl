@@ -34,6 +34,7 @@ from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.services.alerting import rule_state_closing
 from tripl.tests._alert_digests import (
     _ALWAYS_DUE,
     _BUCKET,
@@ -532,8 +533,8 @@ def test_the_buffered_incident_handle_is_the_one_the_digest_will_deliver(
 ) -> None:
     """A `metric` scope is project-global; two scans must not open two incidents.
 
-    The buffer keys metric scopes on NO scan config at all — `_scope_partition_id`
-    answers NULL for `metric`, and `_correlation_group_id` hashes that same
+    The buffer keys metric scopes on NO scan config at all — `scope_partition_id`
+    answers NULL for `metric`, and `correlation_group_id` hashes that same
     project-global partition, so now the two AGREE by
     construction. This test hands the buffer the OLD handle instead, derived from
     the FIRING config: the shape an older worker buffers during a
@@ -590,9 +591,9 @@ def test_the_buffered_incident_handle_is_the_one_the_digest_will_deliver(
                 scope_names={("metric", scope_ref): "Signups"},
                 # The OLD handle, keyed on the FIRING config — what a
                 # older worker buffers. Today's dispatch hashes
-                # ``_scope_partition_id`` here, which is NULL for a metric scope.
+                # ``scope_partition_id`` here, which is NULL for a metric scope.
                 correlation_by_anomaly={
-                    id(candidate): metrics_dispatch._correlation_group_id(
+                    id(candidate): rule_state_closing.correlation_group_id(
                         scan_config_id=config.id,
                         rule_id=rule.id,
                         scope_type="metric",

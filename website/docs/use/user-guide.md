@@ -527,7 +527,7 @@ rows, diff rows and the command palette keep the branch in the URL
 branch, so the developer reads the right copy rather than main's. On that
 event's monitoring page, an event that is not yet live shows a **Spec** card —
 the identity with a copy button, the fields with the ones that name the event
-marked, documented property values and an example payload — with **Copy as
+marked, values sampled from the column and an example payload — with **Copy as
 JSON** / **Copy as Markdown** for the ticket. If a diff row carries a warning
 that an event on the branch has **no scan identity**, fix that before merging:
 such an event would never match its traffic.

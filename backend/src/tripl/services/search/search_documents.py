@@ -510,11 +510,11 @@ def _variable_context_text(
     include_event_names: bool,
     include_values: bool = True,
 ) -> str:
-    """Flatten a variable's bindings into indexable text.
+    """Flatten a variable's bindings and column-sampled values into indexable text.
 
     With ``include_values=False`` (used for event and variable ``keywords``),
-    observed values are omitted, though ``value_kind`` and ``observed_count``
-    remain. Sensitive fields never contribute values under either setting.
+    column-sampled values are omitted so they stay in ``body`` only. Sensitive
+    fields never contribute values under either setting.
     """
     parts: list[str] = []
     for context in contexts:

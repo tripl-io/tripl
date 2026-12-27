@@ -1,6 +1,7 @@
 """One collection's totals: chunk counters, and the catalog counters of its report."""
 
 import uuid
+from collections import Counter
 from dataclasses import fields
 from datetime import UTC, datetime
 from typing import Any
@@ -24,8 +25,11 @@ def test_every_chunk_statistic_reaches_the_totals(name: str) -> None:
     if isinstance(empty, int):
         chunks: list[Any] = [2, 3]
         expected: Any = 5
+    elif isinstance(empty, Counter):
+        chunks = [Counter(a=1, b=2), Counter(b=3, c=4)]
+        expected = {"a": 1, "b": 5, "c": 4}
     else:
-        chunks = [type(empty)({"a", "b"}), type(empty)({"b", "c"})]
+        chunks = [{"a", "b"}, {"b", "c"}]
         expected = {"a", "b", "c"}
 
     totals = ChunkStats()

@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, cast
@@ -197,7 +197,7 @@ def _build_replay_progress_summary(
 ) -> dict[str, object]:
     safe_total = max(total_chunks, 0)
     safe_completed = min(max(completed_chunks, 0), safe_total)
-    summary: dict[str, object] = {
+    return {
         "mode": METRICS_REPLAY_MODE,
         "time_from": time_from_dt.isoformat(),
         "time_to": time_to_dt.isoformat(),
@@ -213,46 +213,61 @@ def _build_replay_progress_summary(
         "replay_current_chunk_from": current_chunk[0].isoformat() if current_chunk else None,
         "replay_current_chunk_to": current_chunk[1].isoformat() if current_chunk else None,
     }
-    return summary
 
 
-def _replay_summary_int(value: object) -> int | None:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return None
-    return None
+def _replay_position(
+    time_from: datetime, time_to: datetime, chunks: list[TimeWindow]
+) -> dict[str, object]:
+    """What must be unchanged for a replay to continue instead of starting over."""
+    return {
+        "time_from": time_from.isoformat(),
+        "time_to": time_to.isoformat(),
+        "chunks": len(chunks),
+        "counters": sorted(item.name for item in fields(ChunkStats)),
+    }
 
 
-def _get_replay_resume_completed_chunks(
-    job: ScanJob | None,
-    *,
-    time_from_dt: datetime,
-    time_to_dt: datetime,
-    total_chunks: int,
-) -> int:
-    if job is None or not isinstance(job.result_summary, dict):
-        return 0
+def _save_replay_cursor(run: _CollectionRun, *, completed_chunks: int) -> None:
+    """Record the chunks done and what they counted, for the worker that may take over.
 
-    summary = job.result_summary
-    if summary.get("mode") != "metrics_replay":
-        return 0
-    if summary.get("time_from") != time_from_dt.isoformat():
-        return 0
-    if summary.get("time_to") != time_to_dt.isoformat():
-        return 0
-    summary_total = _replay_summary_int(summary.get("replay_chunks_total", 0))
-    completed = _replay_summary_int(summary.get("replay_chunks_completed", 0))
-    if summary_total is None or completed is None:
-        return 0
-    if summary_total != total_chunks:
-        return 0
-    return min(max(completed, 0), total_chunks)
+    Only while the job runs: a cancel between two chunks has cleared the cursor.
+    """
+    cursor = {
+        "position": _replay_position(run.time_from, run.time_to, run.chunks),
+        "completed_chunks": completed_chunks,
+        "totals": {
+            item.name: sorted(value) if isinstance(value, set) else value
+            for item in fields(run.totals)
+            for value in (getattr(run.totals, item.name),)
+        },
+        "values_touched": [[str(part) for part in key] for key in run.replay_values_touched],
+    }
+    run.session.execute(
+        update(ScanJob)
+        .where(ScanJob.id == run.job.id, ScanJob.status == ScanJobStatus.running.value)
+        .values(replay_cursor=cursor)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _load_replay_cursor(run: _CollectionRun) -> None:
+    """Continue after the chunks an earlier claim of this job finished, with their totals.
+
+    Without a cursor for this very window the replay starts over: chunks skipped
+    without their totals would be missing from the run report.
+    """
+    cursor = run.session.scalar(select(ScanJob.replay_cursor).where(ScanJob.id == run.job.id))
+    if cursor is None or cursor["position"] != _replay_position(
+        run.time_from, run.time_to, run.chunks
+    ):
+        return
+    for name, value in cursor["totals"].items():
+        setattr(run.totals, name, type(getattr(run.totals, name))(value))
+    run.replay_values_touched = {
+        (uuid.UUID(variable_id), uuid.UUID(event_id), uuid.UUID(field_id))
+        for variable_id, event_id, field_id in cursor["values_touched"]
+    }
+    run.resumed_chunks = cursor["completed_chunks"]
 
 
 def _latest_complete_boundary(delta: timedelta) -> datetime:
@@ -450,11 +465,11 @@ class _CollectionRun:
     time_to: datetime
     is_replay: bool
     chunks: list[TimeWindow]
-    # Chunks an earlier claim of this very job finished; only a replay resumes.
-    resumed_chunks: int
     catalog_window: TimeWindow
     # Whether the operator chose ``catalog_window`` or it is the collection window.
     catalog_window_declared: bool
+    # Chunks an earlier claim of this very job finished; only a replay resumes.
+    resumed_chunks: int = 0
     # The one chunk's rows when the catalog's breakdown is folded from them too.
     tick_rows: TickRows | None = None
 
@@ -621,16 +636,11 @@ def _prepare_run(
         time_to=time_to,
         is_replay=is_replay,
         chunks=chunks,
-        resumed_chunks=(
-            _get_replay_resume_completed_chunks(
-                job, time_from_dt=time_from, time_to_dt=time_to, total_chunks=len(chunks)
-            )
-            if is_replay and is_reclaimed
-            else 0
-        ),
         catalog_window=declared_window or (time_from, time_to),
         catalog_window_declared=declared_window is not None,
     )
+    if is_replay and is_reclaimed:
+        _load_replay_cursor(run)
     if run.resumed_chunks:
         logger.info(
             "Resuming metrics replay for %s after %s/%s completed chunks",
@@ -853,22 +863,19 @@ def _collect_chunks(run: _CollectionRun) -> bool:
                     chunk_from=chunk_from,
                     chunk_to=chunk_to,
                     prefetched=run.tick_rows,
-                    # A later chunk adds to the ``observed_count`` of an identity
-                    # this run already counted. A resumed replay starts empty, so
-                    # its count restarts at the resume point.
-                    accumulate_shadow_names=run.totals.shadow_names,
+                    prior_shadow_counts=run.totals.shadow_counts,
                 )
             )
 
-            # Stored before the heartbeat counts the chunk as completed: a
+            # Committed with the heartbeat that counts the chunk as completed: a
             # cancelled, failed or resumed replay never reads it again.
             _store_replay_samples(run)
-            session.commit()
 
             # Bump the job row after each chunk: chunk writes only touch metric
             # rows, and the staleness reaper fails a job whose ``updated_at``
             # stands still.
             if run.is_replay:
+                _save_replay_cursor(run, completed_chunks=chunk_index)
                 _heartbeat_replay_progress(run, phase="collecting", completed_chunks=chunk_index)
             else:
                 job.updated_at = datetime.now(UTC)

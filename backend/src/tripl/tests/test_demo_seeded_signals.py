@@ -124,7 +124,7 @@ async def test_the_flaky_sink_fails_once_inside_an_incident_and_its_retry_lists_
         assert None not in {item.correlation_group_id for item in failed.items}
         # ...and the main sink's rule caught the same signal and sent it. Not in
         # the same incident: a handle is one rule's, one scope's and one
-        # direction's (``dispatch._correlation_group_id``), and each sink has a
+        # direction's (``rule_state_closing.correlation_group_id``), and each sink has a
         # rule of its own.
         failed_signals = {
             (item.scope_type, item.scope_ref, item.bucket, item.direction) for item in failed.items

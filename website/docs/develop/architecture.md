@@ -213,11 +213,14 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - **Schema drift** — detects fields appearing, disappearing, or carrying new
   values; keeps sample values; and prunes old drift records on a retention
   schedule.
-- **Property value drift** — compares scan-observed values with a property's
-  effective documented list (per-event override, otherwise global) and keeps
-  the review state independent from later evidence refreshes. Accepted rows are
-  frozen: their stored values are the accepted set, and a scan reopens the row
-  only for values outside it.
+- **Property value drift** — compares per-event observations (authored tokens
+  on low-cardinality columns) against the effective documented list (per-event
+  override, otherwise global), and column- or config-wide samples against the
+  property's global documented list plus the values any event's override
+  allows, clearing an untriaged open row once its values are documented for the
+  event. Keeps the review state independent from later evidence refreshes.
+  Accepted rows are frozen: their stored values are the accepted set, and a
+  scan reopens the row only for values outside it.
 - **Property drift** — compares each event's property list with what a
   scan saw (new property, missing required property, per-property type
   change). Its open rows are counted by one implementation
@@ -390,7 +393,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 | `FieldDefinition` | A typed field on an event type. |
 | `MetaFieldDefinition` | Project-level metadata carried by every event. |
 | `Variable` | A typed `${placeholder}` with documented values, source bindings, and scan exclusion state. |
-| `VariableValue` | One scan-observed variable context for an event/field. |
+| `VariableValue` | A property used by one event field, with the values scans sampled from its source column. |
 | `VariableEventValueOverride` | A complete per-event replacement for a variable's global documented list. |
 | `VariableValueDrift` | Novel observed values plus their review/resolution state. |
 | `Relation` | A declared connection between events. |

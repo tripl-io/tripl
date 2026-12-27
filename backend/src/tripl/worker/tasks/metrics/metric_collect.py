@@ -104,6 +104,10 @@ from tripl.worker.tasks.metrics.metric_rows import (
     _upsert_metric_value_breakdown_rows,
     _upsert_metric_values_rows,
 )
+from tripl.worker.tasks.notification_producers import (
+    MetricSignalBatch,
+    produce_notifications,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -637,6 +641,20 @@ def _score_and_alert(
     except Exception:
         session.rollback()
         logger.exception("Anomaly scoring/dispatch failed for project %s", project_id)
+        return
+
+    # Best-effort after commit (matching scan runs) so a notification failure
+    # cannot roll back anomalies or deliveries; demo builds stay quiet with alerts.
+    if dispatch_alerts and scored_ids:
+        produce_notifications(
+            session,
+            "metric_signals",
+            MetricSignalBatch(
+                project_id=project_id,
+                metric_ids=tuple(scored_ids),
+                scored_at=scored_at,
+            ),
+        )
 
 
 def _stamp_batch_dependency_error(session: Session, definition: MetricDefinition) -> None:

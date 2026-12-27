@@ -58,7 +58,7 @@ class ShadowEventCandidate(UUIDMixin, Base):
     # double-count). A run collected in several chunks adds its chunks up.
     observed_count: Mapped[int] = mapped_column(BigInteger, default=0)
     # Up to ``SHADOW_SAMPLE_LIMIT`` column-to-value property dicts from the
-    # latest collection window (replaced, not merged, like ``observed_count``).
+    # latest collection run (replaced by the next one, like ``observed_count``).
     sample_properties: Mapped[list[dict[str, str]]] = mapped_column(
         JSON, default=list, server_default="[]"
     )

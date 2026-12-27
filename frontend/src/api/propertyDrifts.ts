@@ -20,7 +20,7 @@ export interface PropertyDrift {
   /** null for a type change: the sampler cannot tell which event carried the value. */
   event_id: string | null
   event_name: string | null
-  scan_config_id: string | null
+  scan_config_ids: string[]
   kind: PropertyDriftKind
   detail: {
     presence_rate?: number

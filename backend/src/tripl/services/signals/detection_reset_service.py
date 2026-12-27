@@ -30,6 +30,7 @@ from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
+from tripl.services.signals.anomaly_lock import lock_project_anomalies_for_request
 
 
 async def _count_or_delete(
@@ -83,6 +84,8 @@ async def reset_project_anomalies(
 
     Returns per-table deleted counts. Commits; idempotent.
     """
+    if not dry_run:
+        await lock_project_anomalies_for_request(session, project_id)
     project_scan_configs = select(ScanConfig.id).where(ScanConfig.project_id == project_id)
     # ``scope_ref`` stores ``str(metric_definition_id)`` (see signals.py); load the
     # ids and format them the same way so the comparison matches regardless of how

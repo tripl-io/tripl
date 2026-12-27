@@ -87,4 +87,13 @@ describe('VariableObservedSection', () => {
     await waitFor(() => expect(screen.getByText(/Could not refresh the observed values/)).toBeInTheDocument())
     expect(screen.getByText('checkout')).toBeInTheDocument()
   })
+
+  it('says the values come from the whole column', async () => {
+    vi.mocked(variablesApi.values).mockResolvedValue([CONTEXT])
+    renderSection()
+    expect(await screen.findByRole('columnheader', { name: 'Column values' })).toBeInTheDocument()
+    expect(
+      screen.getByText('Values are sampled from the whole column, so an event may list values it never sent.'),
+    ).toBeInTheDocument()
+  })
 })

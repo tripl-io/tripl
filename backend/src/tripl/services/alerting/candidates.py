@@ -16,8 +16,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, false, select
-from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
+from sqlalchemy import ColumnElement, exists, false, select
+from sqlalchemy.orm import InstrumentedAttribute, Session, aliased, lazyload
 
 from tripl.alert_templates import (
     LIFECYCLE_KIND_SUCCESSOR_SILENT,
@@ -44,7 +44,8 @@ from tripl.alerting_property_drift import (
     property_drift_scope_name,
 )
 from tripl.core.bucketing import optional_to_utc
-from tripl.core.drift_activity import DriftModel, active_drift_clauses, retention_cutoff
+from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
+from tripl.core.property_drift import load_drift_owners
 from tripl.models.alert_delivery_item import trim_scope_name
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand, MetricScopeType
@@ -52,7 +53,7 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.lifecycle_finding import LifecycleFinding
 from tripl.models.metric_definition import MetricDefinition
-from tripl.models.property_drift import PropertyDrift
+from tripl.models.property_drift import PropertyDrift, PropertyDriftScan
 from tripl.models.release_regression import ReleaseRegression
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
@@ -62,6 +63,8 @@ from tripl.services.alerting.alerting_rendering import (
     SCOPE_SCHEMA_DRIFT,
     format_distribution_drift_sample,
 )
+
+type ScanOwnedDriftModel = type[SchemaDrift] | type[VariableValueDrift]
 
 
 @dataclass(frozen=True)
@@ -74,11 +77,14 @@ class LiveRows:
     # The one distribution bucket judged; None when the scan has no settled one.
     settled_drift_bucket: datetime | None
 
-    def drift(self, model: DriftModel) -> list[ColumnElement[bool]]:
+    def drift(self, model: ScanOwnedDriftModel) -> list[ColumnElement[bool]]:
         return [
             model.scan_config_id == self.scan_config_id,
             model.detected_at >= retention_cutoff(self.now),
         ]
+
+    def property_drift_window(self) -> list[ColumnElement[bool]]:
+        return [PropertyDrift.detected_at >= retention_cutoff(self.now)]
 
     def distribution(self) -> list[ColumnElement[bool]]:
         if self.settled_drift_bucket is None:
@@ -105,11 +111,14 @@ class ReplayRows:
     def _within(self, column: InstrumentedAttribute[datetime]) -> list[ColumnElement[bool]]:
         return [column >= self.window_from, column < self.window_to]
 
-    def drift(self, model: DriftModel) -> list[ColumnElement[bool]]:
+    def drift(self, model: ScanOwnedDriftModel) -> list[ColumnElement[bool]]:
         # Deleting a scan sets the column NULL, and live dispatch, which asks for
         # one config id, never sees such a row again. Without this the replay
         # would be louder than the pipeline it predicts.
         return [model.scan_config_id.is_not(None), *self._within(model.detected_at)]
+
+    def property_drift_window(self) -> list[ColumnElement[bool]]:
+        return self._within(PropertyDrift.detected_at)
 
     def distribution(self) -> list[ColumnElement[bool]]:
         return self._within(DistributionDrift.bucket)
@@ -282,20 +291,34 @@ def load_variable_value_drift_candidates(
 def load_property_drift_candidates(
     session: Session, rows: CandidateRows
 ) -> list[DriftAlertCandidate]:
+    """Load one project-global candidate per active owned ``PropertyDrift``.
+
+    Every scan in the project sees the same owned drifts so shared project-global
+    rule state alerts once per drift and never closes early when another scan runs.
+    ``owner_scan_config_ids`` lets scan-bound rules match only their own scans.
+    """
+    has_owner = exists(select(1).where(PropertyDriftScan.property_drift_id == PropertyDrift.id))
+    found = session.execute(
+        select(PropertyDrift, Variable.name)
+        .join(Variable, Variable.id == PropertyDrift.variable_id)
+        .where(
+            PropertyDrift.project_id == rows.project_id,
+            has_owner,
+            *rows.property_drift_window(),
+            *active_property_drift_filters(rows.now),
+        )
+        .order_by(PropertyDrift.detected_at.desc())
+        .options(lazyload(PropertyDrift.scans))
+    ).all()
+    owners_by_drift = load_drift_owners(session, [drift.id for drift, _ in found])
     return [
         property_drift_candidate(
-            drift, variable_name=variable_name, scan_config_id=drift.scan_config_id
+            drift,
+            variable_name=variable_name,
+            scan_config_id=None,
+            owner_scan_config_ids=frozenset(owners_by_drift.get(drift.id, ())),
         )
-        for drift, variable_name in session.execute(
-            select(PropertyDrift, Variable.name)
-            .join(Variable, Variable.id == PropertyDrift.variable_id)
-            .where(
-                PropertyDrift.project_id == rows.project_id,
-                *rows.drift(PropertyDrift),
-                *active_property_drift_filters(rows.now),
-            )
-            .order_by(PropertyDrift.detected_at.desc())
-        ).all()
+        for drift, variable_name in found
     ]
 
 

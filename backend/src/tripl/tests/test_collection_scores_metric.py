@@ -14,8 +14,11 @@ from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
+from tripl.models.alert_rule_filter import AlertRuleFilter
 from tripl.models.alert_rule_state import AlertRuleState
+from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
+    AnomalyDirection,
     MetricAggregation,
     MetricComposition,
     MetricKind,
@@ -29,11 +32,24 @@ from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
+from tripl.models.notification import Notification
+from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
+from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
+from tripl.models.subscription import Subscription
+from tripl.models.user import User
 from tripl.models.worker_queue import WorkerJob
+from tripl.schemas.metric_definition import (
+    EventCompositionMetricDefinition,
+    MetricDefinitionBulkUpdate,
+    MetricDefinitionUpdate,
+)
+from tripl.schemas.scan_config import ScanConfigUpdate
+from tripl.services.alerting import rule_state_closing
 from tripl.services.metrics import metric_definition_service
+from tripl.services.scans import datasource_service, scan_service
 from tripl.tests._fact_metrics import (
     B10,
     B10_UTC,
@@ -47,8 +63,10 @@ from tripl.tests._fact_metrics import (
     _values_for,
 )
 from tripl.tests._fake_warehouse import FakeWarehouse
+from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import pipeline as demo_pipeline
 from tripl.worker.exceptions import SoftTimeLimitExceeded
+from tripl.worker.tasks import notification_producers
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import metric_collect
@@ -1327,3 +1345,890 @@ def test_a_demo_build_scores_metrics_without_alerting(
             ).all()
             == []
         )
+
+
+# ── Closing incidents on metric/scan lifecycle changes ───────────────────────
+
+
+def _seed_pagerduty_incident(
+    session: object,
+    *,
+    project_id: uuid.UUID,
+    destination_id: uuid.UUID,
+    rule_id: uuid.UUID,
+    scope_type: str,
+    scope_ref: str,
+    bucket: datetime,
+) -> tuple[AlertRuleState, uuid.UUID]:
+    """Seed one open project-global state and a matching PagerDuty delivery item."""
+    group_id = rule_state_closing.correlation_group_id(
+        scan_config_id=None,
+        rule_id=rule_id,
+        scope_type=scope_type,
+        scope_ref=scope_ref,
+        direction=AnomalyDirection.spike.value,
+    )
+    state = AlertRuleState(
+        id=uuid.uuid4(),
+        rule_id=rule_id,
+        scan_config_id=None,
+        scope_type=scope_type,
+        scope_ref=scope_ref,
+        is_active=True,
+        opened_at=bucket,
+        last_anomaly_bucket=bucket,
+    )
+    delivery = AlertDelivery(
+        id=uuid.uuid4(),
+        project_id=project_id,
+        scan_config_id=None,
+        destination_id=destination_id,
+        rule_id=rule_id,
+        status=AlertDeliveryStatus.sent.value,
+        channel="pagerduty",
+        matched_count=1,
+        payload_snapshot={"scan_name": None, "items": []},
+    )
+    item = AlertDeliveryItem(
+        id=uuid.uuid4(),
+        delivery_id=delivery.id,
+        scope_type=scope_type,
+        scope_ref=scope_ref,
+        scope_name="Tracked scope",
+        bucket=bucket,
+        direction=AnomalyDirection.spike.value,
+        actual_count=400.0,
+        expected_count=20.0,
+        absolute_delta=380.0,
+        percent_delta=1900.0,
+        correlation_group_id=group_id,
+    )
+    session.add_all([state, delivery, item])  # type: ignore[attr-defined]
+    return state, group_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [MetricKind.fact, MetricKind.sql])
+@pytest.mark.parametrize(
+    "action", ["archive", "unmonitor", "delete", "bulk_archive", "bulk_unmonitor"]
+)
+async def test_archiving_unmonitoring_or_deleting_metric_closes_state_and_resolves_pagerduty(
+    kind: MetricKind,
+    action: str,
+) -> None:
+    """In a scan-less project, archiving/unmonitoring/deleting closes states and resolves PD."""
+    bucket = _recent_anchor()
+    slug = f"close-metric-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(id=uuid.uuid4(), name="No Scan", slug=slug, description="")
+        session.add(project)
+        await session.flush()
+
+        destination = AlertDestination(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            type="pagerduty",
+            name="PD",
+            enabled=True,
+            pagerduty_routing_key_encrypted="secret",
+        )
+        rule = AlertRule(
+            id=uuid.uuid4(),
+            destination_id=destination.id,
+            name="PD Metrics",
+            enabled=True,
+            include_metrics=True,
+            notify_on_spike=True,
+            notify_on_drop=True,
+            min_percent_delta=0,
+            min_absolute_delta=0,
+            min_expected_count=0,
+            cooldown_minutes=60,
+        )
+        session.add_all([destination, rule])
+        await session.flush()
+
+        target = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name=f"target-{uuid.uuid4().hex[:6]}",
+            display_name="Target",
+            kind=kind,
+            config={},
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        sibling = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name=f"sibling-{uuid.uuid4().hex[:6]}",
+            display_name="Sibling",
+            kind=kind,
+            config={},
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        session.add_all([target, sibling])
+        await session.flush()
+
+        if action == "delete":
+            # Inclusive filter that will empty on delete, disabling the rule:
+            # PagerDuty resolve must still be queued before clear_rule_states runs.
+            session.add(
+                AlertRuleFilter(
+                    id=uuid.uuid4(),
+                    rule_id=rule.id,
+                    field="metric",
+                    operator="in",
+                    values=[str(target.id)],
+                    position=0,
+                )
+            )
+
+        target_state, target_group = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.metric.value,
+            scope_ref=str(target.id),
+            bucket=bucket,
+        )
+        target_state.last_notified_at = datetime.now(UTC)
+        sibling_state, sibling_group = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.metric.value,
+            scope_ref=str(sibling.id),
+            bucket=bucket,
+        )
+        await session.commit()
+        project_id, target_id = project.id, target.id
+        target_state_id, sibling_state_id = target_state.id, sibling_state.id
+
+    async with TestSessionLocal() as session:
+        if action == "archive":
+            await metric_definition_service.update_metric_definition(
+                session, slug, target_id, MetricDefinitionUpdate(status=MetricStatus.archived)
+            )
+        elif action == "unmonitor":
+            await metric_definition_service.update_metric_definition(
+                session, slug, target_id, MetricDefinitionUpdate(anomaly_detection_enabled=False)
+            )
+        elif action == "delete":
+            await metric_definition_service.delete_metric_definition(session, slug, target_id)
+        elif action == "bulk_archive":
+            await metric_definition_service.bulk_update_metric_definitions(
+                session,
+                slug,
+                MetricDefinitionBulkUpdate(metric_ids=[target_id], status=MetricStatus.archived),
+            )
+        else:
+            await metric_definition_service.bulk_update_metric_definitions(
+                session,
+                slug,
+                MetricDefinitionBulkUpdate(metric_ids=[target_id], anomaly_detection_enabled=False),
+            )
+
+    async with TestSessionLocal() as session:
+        jobs = (
+            await session.scalars(
+                select(WorkerJob).where(WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name)
+            )
+        ).all()
+        assert len(jobs) == 1
+        assert jobs[0].args_json[0] == str(project_id)
+        assert str(target_group) in jobs[0].args_json[1]
+        assert str(sibling_group) not in jobs[0].args_json[1]
+
+        if action != "delete":
+            stored_target = await session.get(AlertRuleState, target_state_id)
+            assert stored_target is not None
+            assert stored_target.is_active is False
+            assert stored_target.closed_at is not None
+            assert stored_target.last_notified_at is None
+
+            stored_sibling = await session.get(AlertRuleState, sibling_state_id)
+            assert stored_sibling is not None
+            assert stored_sibling.is_active is True
+
+
+@pytest.mark.asyncio
+async def test_scan_run_after_metric_close_does_not_close_or_resolve_again() -> None:
+    """A scan run after archiving a metric must not close or resolve it a second time."""
+    bucket = _recent_anchor()
+    slug = f"close-once-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(id=uuid.uuid4(), name="With Scan", slug=slug, description="")
+        source = DataSource(
+            id=uuid.uuid4(),
+            name=f"DS {uuid.uuid4().hex[:8]}",
+            db_type="clickhouse",
+            host="localhost",
+            port=8123,
+            database_name="default",
+            username="default",
+            password_encrypted="",
+        )
+        session.add_all([project, source])
+        await session.flush()
+        config = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=source.id,
+            project_id=project.id,
+            name="Hourly Scan",
+            base_query="SELECT time, event_name FROM events",
+            time_column="time",
+            cardinality_threshold=100,
+            interval="1h",
+        )
+        destination = AlertDestination(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            type="pagerduty",
+            name="PD",
+            enabled=True,
+            pagerduty_routing_key_encrypted="secret",
+        )
+        rule = AlertRule(
+            id=uuid.uuid4(),
+            destination_id=destination.id,
+            name="PD Metrics",
+            enabled=True,
+            include_metrics=True,
+            notify_on_spike=True,
+            notify_on_drop=True,
+            min_percent_delta=0,
+            min_absolute_delta=0,
+            min_expected_count=0,
+            cooldown_minutes=60,
+        )
+        metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name=f"fact-{uuid.uuid4().hex[:6]}",
+            display_name="Revenue",
+            kind=MetricKind.fact,
+            config={},
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        session.add_all([config, destination, rule, metric])
+        await session.flush()
+        state, _group_id = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.metric.value,
+            scope_ref=str(metric.id),
+            bucket=bucket,
+        )
+        await session.commit()
+        metric_id, config_id, state_id = metric.id, config.id, state.id
+
+    async with TestSessionLocal() as session:
+        await metric_definition_service.update_metric_definition(
+            session, slug, metric_id, MetricDefinitionUpdate(status=MetricStatus.archived)
+        )
+
+    async with TestSessionLocal() as session:
+        stored = await session.get(AlertRuleState, state_id)
+        assert stored is not None
+        assert stored.is_active is False
+        first_closed_at = stored.closed_at
+        assert first_closed_at is not None
+
+        def _run_scan_dispatch(sync_sess: Session) -> list[uuid.UUID]:
+            scan = sync_sess.get_one(ScanConfig, config_id)
+            return metrics_dispatch._prepare_alert_deliveries(sync_sess, scan, scan_job_id=None)
+
+        delivery_ids = await session.run_sync(_run_scan_dispatch)
+        await session.commit()
+
+        assert delivery_ids == []
+        await session.refresh(stored)
+        assert stored.is_active is False
+        assert stored.closed_at == first_closed_at
+        jobs = (
+            await session.scalars(
+                select(WorkerJob).where(WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name)
+            )
+        ).all()
+        assert len(jobs) == 1
+
+
+@pytest.mark.parametrize("closed_by_user", [True, False])
+def test_only_a_user_made_close_ends_the_cooldown(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    closed_by_user: bool,
+) -> None:
+    """A metric stopped and started again pages for an anomaly that is still there.
+
+    Stopping it has resolved the PagerDuty incident, so the old cooldown would hide an
+    incident tripl shows as firing. A recovery keeps the cooldown.
+    """
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql", channel="pagerduty"
+    )
+    _collect("sql", metric_id)
+    with sync_session_factory() as session:
+        [delivery] = session.scalars(select(AlertDelivery)).all()
+        delivery.status = AlertDeliveryStatus.sent.value
+        [state] = session.scalars(select(AlertRuleState)).all()
+        state.last_notified_at = datetime.now(UTC)
+        session.flush()
+        if closed_by_user:
+            rule_state_closing._close_after_config_change(
+                session, project_id, [AlertRuleState.scope_ref == str(metric_id)]
+            )
+        else:
+            rule_state_closing.close_rule_states(
+                session,
+                project_id=project_id,
+                states=[state],
+                config_id=None,
+                now=datetime.now(UTC),
+            )
+        assert state.is_active is False
+        session.commit()
+
+    _collect("sql", metric_id)
+
+    with sync_session_factory() as session:
+        [state] = session.scalars(select(AlertRuleState)).all()
+        assert state.is_active is True
+        assert len(session.scalars(select(AlertDelivery)).all()) == (2 if closed_by_user else 1)
+
+
+def test_failing_metric_collection_leaves_open_incident_untouched(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A metric that keeps failing to collect is not a recovery and stays open."""
+    _project_id, metric_id, _rule_id, base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql", channel="pagerduty"
+    )
+    _collect("sql", metric_id)
+
+    class _BrokenWarehouse(FakeWarehouse):
+        def get_preview_rows(
+            self, *args: object, **kwargs: object
+        ) -> tuple[list[str], list[object]]:
+            raise RuntimeError("warehouse offline")
+
+    _patch(
+        monkeypatch,
+        sync_session_factory,
+        _BrokenWarehouse(),  # type: ignore[arg-type]
+        window=(base + timedelta(hours=1), base + timedelta(hours=3)),
+    )
+    with pytest.raises(RuntimeError, match="warehouse offline"):
+        _collect("sql", metric_id)
+
+    with sync_session_factory() as session:
+        [state] = session.scalars(select(AlertRuleState)).all()
+        assert state.is_active is True
+        assert state.closed_at is None
+        assert (
+            session.scalars(
+                select(WorkerJob).where(WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name)
+            ).all()
+            == []
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_scan", [False, True])
+async def test_turning_a_metric_into_a_composition_closes_its_state_only_without_a_scan(
+    has_scan: bool,
+) -> None:
+    """A composition is dispatched by scan runs, so without a scan nothing else would close it."""
+    bucket = _recent_anchor()
+    slug = f"kind-change-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(id=uuid.uuid4(), name="Kind Change", slug=slug, description="")
+        source = DataSource(
+            id=uuid.uuid4(),
+            name=f"DS {uuid.uuid4().hex[:8]}",
+            db_type="clickhouse",
+            host="localhost",
+            port=8123,
+            database_name="default",
+            username="default",
+            password_encrypted="",
+        )
+        session.add_all([project, source])
+        await session.flush()
+        event_type = EventType(project_id=project.id, name="page", display_name="Page")
+        destination = AlertDestination(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            type="pagerduty",
+            name="PD",
+            enabled=True,
+            pagerduty_routing_key_encrypted="secret",
+        )
+        rule = AlertRule(
+            id=uuid.uuid4(), destination_id=destination.id, name="PD", include_metrics=True
+        )
+        metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="revenue",
+            display_name="Revenue",
+            kind=MetricKind.sql,
+            config={"metric_sql": "SELECT ts, value FROM t", "time_column": "ts"},
+            data_source_id=source.id,
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        session.add_all([event_type, destination, rule, metric])
+        if has_scan:
+            session.add(
+                ScanConfig(
+                    id=uuid.uuid4(),
+                    data_source_id=source.id,
+                    project_id=project.id,
+                    name="Hourly Scan",
+                    base_query="SELECT time, event_name FROM events",
+                    time_column="time",
+                    cardinality_threshold=100,
+                    interval="1h",
+                )
+            )
+        await session.flush()
+        state, _group_id = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.metric.value,
+            scope_ref=str(metric.id),
+            bucket=bucket,
+        )
+        await session.commit()
+        metric_id, state_id, event_type_id = metric.id, state.id, event_type.id
+
+    async with TestSessionLocal() as session:
+        await metric_definition_service.update_metric_definition(
+            session,
+            slug,
+            metric_id,
+            MetricDefinitionUpdate(
+                definition=EventCompositionMetricDefinition(
+                    composition=MetricComposition.single, numerator_event_type_id=event_type_id
+                )
+            ),
+        )
+
+    async with TestSessionLocal() as session:
+        stored = await session.get(AlertRuleState, state_id)
+        assert stored is not None
+        assert stored.is_active is has_scan
+        jobs = (
+            await session.scalars(
+                select(WorkerJob).where(WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name)
+            )
+        ).all()
+        assert len(jobs) == (0 if has_scan else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "action", ["delete_scan", "clear_interval", "clear_time_column", "delete_data_source"]
+)
+async def test_removing_last_scheduled_scan_closes_composition_and_lifecycle_states(
+    action: str,
+) -> None:
+    """Deleting or unscheduling the last scheduled scan closes composition & lifecycle states."""
+    bucket = _recent_anchor()
+    slug = f"last-scan-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(id=uuid.uuid4(), name="Last Scan", slug=slug, description="")
+        source = DataSource(
+            id=uuid.uuid4(),
+            name=f"DS {uuid.uuid4().hex[:8]}",
+            db_type="clickhouse",
+            host="localhost",
+            port=8123,
+            database_name="default",
+            username="default",
+            password_encrypted="",
+        )
+        session.add_all([project, source])
+        await session.flush()
+        scheduled = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=source.id,
+            project_id=project.id,
+            name="Scheduled Scan",
+            base_query="SELECT time, event_name FROM events",
+            time_column="time",
+            cardinality_threshold=100,
+            interval="1h",
+        )
+        # An unscheduled scan must not count as a remaining scheduled scan.
+        unscheduled = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=source.id,
+            project_id=project.id,
+            name="Manual Only Scan",
+            base_query="SELECT event_name FROM events",
+            time_column=None,
+            cardinality_threshold=100,
+            interval=None,
+        )
+        destination = AlertDestination(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            type="pagerduty",
+            name="PD",
+            enabled=True,
+            pagerduty_routing_key_encrypted="secret",
+        )
+        rule = AlertRule(
+            id=uuid.uuid4(),
+            destination_id=destination.id,
+            name="PD All",
+            enabled=True,
+            include_metrics=True,
+            include_lifecycle=True,
+            notify_on_spike=True,
+            notify_on_drop=True,
+            min_percent_delta=0,
+            min_absolute_delta=0,
+            min_expected_count=0,
+            cooldown_minutes=60,
+        )
+        comp_metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name=f"comp-{uuid.uuid4().hex[:6]}",
+            display_name="Comp",
+            kind=MetricKind.event_composition,
+            composition=MetricComposition.single,
+            config={},
+            interval=None,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        fact_metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name=f"fact-{uuid.uuid4().hex[:6]}",
+            display_name="Fact",
+            kind=MetricKind.fact,
+            config={},
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        session.add_all([scheduled, unscheduled, destination, rule, comp_metric, fact_metric])
+        await session.flush()
+
+        comp_state, comp_group = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.metric.value,
+            scope_ref=str(comp_metric.id),
+            bucket=bucket,
+        )
+        lifecycle_state, lifecycle_group = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.lifecycle.value,
+            scope_ref=f"sunset_overdue:{uuid.uuid4().hex}",
+            bucket=bucket,
+        )
+        fact_state, fact_group = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.metric.value,
+            scope_ref=str(fact_metric.id),
+            bucket=bucket,
+        )
+        await session.commit()
+        scan_id, source_id = scheduled.id, source.id
+        comp_state_id, lifecycle_state_id, fact_state_id = (
+            comp_state.id,
+            lifecycle_state.id,
+            fact_state.id,
+        )
+
+    async with TestSessionLocal() as session:
+        if action == "delete_scan":
+            await scan_service.delete_scan_config(session, slug, scan_id)
+        elif action == "clear_interval":
+            await scan_service.update_scan_config(
+                session, slug, scan_id, ScanConfigUpdate(interval=None)
+            )
+        elif action == "clear_time_column":
+            await scan_service.update_scan_config(
+                session, slug, scan_id, ScanConfigUpdate(time_column=None)
+            )
+        else:
+            await datasource_service.delete_data_source(session, source_id)
+
+    async with TestSessionLocal() as session:
+        stored_comp = await session.get(AlertRuleState, comp_state_id)
+        stored_life = await session.get(AlertRuleState, lifecycle_state_id)
+        stored_fact = await session.get(AlertRuleState, fact_state_id)
+        assert stored_comp is not None and stored_comp.is_active is False
+        assert stored_comp.closed_at is not None
+        assert stored_life is not None and stored_life.is_active is False
+        assert stored_life.closed_at is not None
+        # Monitored fact metric still collects on its own and stays open.
+        assert stored_fact is not None and stored_fact.is_active is True
+
+        jobs = (
+            await session.scalars(
+                select(WorkerJob).where(WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name)
+            )
+        ).all()
+        assert len(jobs) == 1
+        resolved_groups = set(jobs[0].args_json[1])
+        assert str(comp_group) in resolved_groups
+        assert str(lifecycle_group) in resolved_groups
+        assert str(fact_group) not in resolved_groups
+
+
+@pytest.mark.asyncio
+async def test_deleting_one_of_two_scheduled_scans_keeps_composition_and_lifecycle_open() -> None:
+    """When another scheduled scan remains, composition and lifecycle states stay open."""
+    bucket = _recent_anchor()
+    slug = f"two-scans-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(id=uuid.uuid4(), name="Two Scans", slug=slug, description="")
+        source = DataSource(
+            id=uuid.uuid4(),
+            name=f"DS {uuid.uuid4().hex[:8]}",
+            db_type="clickhouse",
+            host="localhost",
+            port=8123,
+            database_name="default",
+            username="default",
+            password_encrypted="",
+        )
+        session.add_all([project, source])
+        await session.flush()
+        first = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=source.id,
+            project_id=project.id,
+            name="Scan 1",
+            base_query="SELECT time, event_name FROM events",
+            time_column="time",
+            cardinality_threshold=100,
+            interval="1h",
+        )
+        second = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=source.id,
+            project_id=project.id,
+            name="Scan 2",
+            base_query="SELECT time, event_name FROM events",
+            time_column="time",
+            cardinality_threshold=100,
+            interval="1h",
+        )
+        destination = AlertDestination(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            type="pagerduty",
+            name="PD",
+            enabled=True,
+            pagerduty_routing_key_encrypted="secret",
+        )
+        rule = AlertRule(
+            id=uuid.uuid4(),
+            destination_id=destination.id,
+            name="PD All",
+            enabled=True,
+            include_metrics=True,
+            include_lifecycle=True,
+            notify_on_spike=True,
+            notify_on_drop=True,
+            min_percent_delta=0,
+            min_absolute_delta=0,
+            min_expected_count=0,
+            cooldown_minutes=60,
+        )
+        comp_metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name=f"comp-{uuid.uuid4().hex[:6]}",
+            display_name="Comp",
+            kind=MetricKind.event_composition,
+            composition=MetricComposition.single,
+            config={},
+            interval=None,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        session.add_all([first, second, destination, rule, comp_metric])
+        await session.flush()
+
+        comp_state, _ = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.metric.value,
+            scope_ref=str(comp_metric.id),
+            bucket=bucket,
+        )
+        lifecycle_state, _ = _seed_pagerduty_incident(
+            session,
+            project_id=project.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            scope_type=MetricScopeType.lifecycle.value,
+            scope_ref=f"sunset_overdue:{uuid.uuid4().hex}",
+            bucket=bucket,
+        )
+        await session.commit()
+        first_id, comp_state_id, lifecycle_state_id = first.id, comp_state.id, lifecycle_state.id
+
+    async with TestSessionLocal() as session:
+        await scan_service.delete_scan_config(session, slug, first_id)
+
+    async with TestSessionLocal() as session:
+        stored_comp = await session.get(AlertRuleState, comp_state_id)
+        stored_life = await session.get(AlertRuleState, lifecycle_state_id)
+        assert stored_comp is not None and stored_comp.is_active is True
+        assert stored_life is not None and stored_life.is_active is True
+        jobs = (
+            await session.scalars(
+                select(WorkerJob).where(WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name)
+            )
+        ).all()
+        assert jobs == []
+
+
+# ── In-app metric signal notifications from collection ───────────────────────
+
+
+def _add_metric_watcher(session: Session, project_id: uuid.UUID, metric_id: uuid.UUID) -> uuid.UUID:
+    user = User(
+        id=uuid.uuid4(),
+        email=f"watcher-{uuid.uuid4().hex[:6]}@example.com",
+        name="Watcher",
+        password_hash="x",
+    )
+    session.add(user)
+    session.flush()
+    session.add(OrganizationMember(organization_id=DEFAULT_ORG_ID, user_id=user.id, role="member"))
+    session.add(ProjectMember(project_id=project_id, user_id=user.id, role="editor"))
+    session.add(
+        Subscription(
+            user_id=user.id,
+            project_id=project_id,
+            entity_type="metric",
+            entity_id=metric_id,
+            reasons=["manual"],
+            muted=False,
+        )
+    )
+    session.flush()
+    return user.id
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_metric_collection_notifies_watchers_and_scan_does_not_duplicate(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """Fact/SQL collection notifies metric watchers without a scan; scan runs skip them."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, kind
+    )
+    with sync_session_factory() as session:
+        watcher_id = _add_metric_watcher(session, project_id, metric_id)
+        session.commit()
+
+    _collect(kind, metric_id)
+
+    with sync_session_factory() as session:
+        [note] = session.scalars(select(Notification).where(Notification.kind == "signal")).all()
+        assert note.user_id == watcher_id
+        assert note.entity_type == "metric"
+        assert note.entity_id == metric_id
+
+        # Even if a scan exists and prior notifications are cleared (so dedup cannot hide
+        # a duplicate), a scan run produces no signal notification for a fact/SQL metric.
+        session.delete(note)
+        source = session.scalars(select(DataSource)).first()
+        assert source is not None
+        config = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=source.id,
+            project_id=project_id,
+            name="Scan",
+            base_query="SELECT time, event_name FROM events",
+            time_column="time",
+            cardinality_threshold=100,
+            interval="1h",
+        )
+        session.add(config)
+        session.commit()
+
+        assert notification_producers.produce_notifications(session, "signals", config) == 0
+        assert session.scalars(select(Notification)).all() == []
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_demo_build_stays_quiet_for_metric_signal_notifications(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """Demo builds pass dispatch_alerts=False and produce no in-app signal notifications."""
+    project_id, metric_id, _rule_id, base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, kind
+    )
+    with sync_session_factory() as session:
+        _add_metric_watcher(session, project_id, metric_id)
+        session.commit()
+
+    window = (base, base + timedelta(hours=2))
+    with sync_session_factory() as session:
+        demo_pipeline._collect_metrics(session, [metric_id], kinds=None, window=window)
+
+    with sync_session_factory() as session:
+        assert session.scalars(select(MetricAnomaly)).all()
+        assert session.scalars(select(Notification)).all() == []
+
+
+def test_the_soft_time_limit_during_notifications_ends_the_collection(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Swallowed, it would let a fact batch start its next warehouse scan after the limit."""
+    _project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+
+    def _limit(*_args: object) -> list[object]:
+        raise SoftTimeLimitExceeded
+
+    monkeypatch.setitem(notification_producers._SOURCES, "metric_signals", _limit)
+    with pytest.raises(SoftTimeLimitExceeded):
+        _collect("sql", metric_id)
+
+    with sync_session_factory() as session:
+        assert len(session.scalars(select(AlertDelivery)).all()) == 1

@@ -42,6 +42,7 @@ from tripl.tests._scan_dry_runs import _FakeAdapter, _run, _seed
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
 from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
+from tripl.worker.tasks.metrics.chunk_processing import _add_earlier_chunks
 
 INBOX_WARNING = "This scan sends undocumented events to the reconciliation inbox"
 
@@ -522,10 +523,10 @@ def test_the_collection_itself_resolves_a_candidate_the_plan_now_holds(
     assert rows["event_name=Mystery"].status == SHADOW_STATUS_NEW
 
 
-def _upsert(session: Session, rows: list[dict[str, object]], **kwargs: object) -> None:
+def _upsert(session: Session, rows: list[dict[str, object]]) -> None:
     from tripl.worker.tasks.metrics.metric_rows import _upsert_shadow_event_candidates
 
-    _upsert_shadow_event_candidates(session, rows=rows, **kwargs)  # type: ignore[arg-type]
+    _upsert_shadow_event_candidates(session, rows=rows)
     session.commit()
 
 
@@ -534,10 +535,10 @@ def test_a_chunked_run_adds_its_chunks_and_a_resolved_type_stays_put(
 ) -> None:
     """``observed_count`` is one run's window, however many chunks collect it.
 
-    A name an earlier chunk of the run already counted is added to; any other
-    name is replaced, so the previous run's count is never carried over. Once a
-    person has resolved a candidate, its event type is the one they resolved it
-    under, whatever type later windows find busiest.
+    A name an earlier chunk of the run already counted is added to, and keeps that
+    chunk's samples; any other name is replaced, so the previous run's count is
+    never carried over. Once a person has resolved a candidate, its event type is
+    the one they resolved it under, whatever type later windows find busiest.
     """
     with sync_session_factory() as session:
         config = _create_scan_config(session, with_event_type=True)
@@ -552,7 +553,7 @@ def test_a_chunked_run_adds_its_chunks_and_a_resolved_type_stays_put(
         session.commit()
         at = datetime(2026, 1, 1, 10)
 
-        def row(name: str, count: int, type_id: uuid.UUID | None) -> dict[str, object]:
+        def row(name: str, count: int, type_id: uuid.UUID | None, *users: str) -> dict[str, object]:
             return {
                 "id": uuid.uuid4(),
                 "project_id": config.project_id,
@@ -563,19 +564,24 @@ def test_a_chunked_run_adds_its_chunks_and_a_resolved_type_stays_put(
                 "first_seen_at": at,
                 "last_seen_at": at,
                 "status": SHADOW_STATUS_NEW,
-                "sample_properties": [],
+                "sample_properties": [{"user": user} for user in users],
             }
 
         # The previous run.
         _upsert(session, [row("a", 100, config.event_type_id), row("b", 100, config.event_type_id)])
         # This run: chunk 1 sees both, chunk 2 sees ``a`` again.
-        _upsert(session, [row("a", 7, config.event_type_id), row("b", 3, config.event_type_id)])
-        _upsert(session, [row("a", 5, config.event_type_id)], accumulate_names={"a", "b"})
+        _upsert(
+            session, [row("a", 7, config.event_type_id, "u1"), row("b", 3, config.event_type_id)]
+        )
+        # A worker lost before it recorded the chunk reads it a second time.
+        for _ in range(2):
+            rows = [row("a", 5, config.event_type_id, "u2")]
+            _add_earlier_chunks(session, config.id, rows, {"a": 7, "b": 3})
+            _upsert(session, rows)
 
-        counts = {
-            c.event_name: c.observed_count for c in session.scalars(select(ShadowEventCandidate))
-        }
-        assert counts == {"a": 12, "b": 3}
+        stored = {c.event_name: c for c in session.scalars(select(ShadowEventCandidate))}
+        assert {name: c.observed_count for name, c in stored.items()} == {"a": 12, "b": 3}
+        assert stored["a"].sample_properties == [{"user": "u2"}, {"user": "u1"}]
 
         session.execute(
             update(ShadowEventCandidate)

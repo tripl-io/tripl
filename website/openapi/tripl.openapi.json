@@ -14513,6 +14513,7 @@
           "properties"
         ],
         "summary": "List Property Values",
+        "description": "List the event fields that use a property, with the values sampled for each.\n\nValues and counts come from the source column and may include values the\nevent never sent.",
         "operationId": "list_property_values_api_v1_projects__slug__properties__variable_id__values_get",
         "security": [
           {
@@ -49330,7 +49331,8 @@
           },
           "observed_count": {
             "type": "integer",
-            "title": "Observed Count"
+            "title": "Observed Count",
+            "description": "Distinct values counted in source_column. May include values from other events."
           },
           "values": {
             "items": {
@@ -49338,6 +49340,7 @@
             },
             "type": "array",
             "title": "Values",
+            "description": "Values sampled from source_column. May include values this event never sent.",
             "default": []
           },
           "updated_at": {
@@ -49361,7 +49364,8 @@
           "observed_count",
           "updated_at"
         ],
-        "title": "EventFieldVariableValueResponse"
+        "title": "EventFieldVariableValueResponse",
+        "description": "The values a scan sampled from the column behind a property on an event field."
       },
       "EventGroupCondition": {
         "properties": {
@@ -64104,17 +64108,15 @@
             ],
             "title": "Event Name"
           },
-          "scan_config_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scan Config Id"
+          "scan_config_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Scan Config Ids",
+            "description": "Scan configurations that currently observe this drift.",
+            "default": []
           },
           "kind": {
             "$ref": "#/components/schemas/PropertyDriftKind"
@@ -68178,7 +68180,8 @@
           },
           "observed_count": {
             "type": "integer",
-            "title": "Observed Count"
+            "title": "Observed Count",
+            "description": "Distinct values counted in source_column. May include values from other events."
           },
           "values": {
             "items": {
@@ -68186,6 +68189,7 @@
             },
             "type": "array",
             "title": "Values",
+            "description": "Values sampled from source_column. May include values this event never sent.",
             "default": []
           }
         },
@@ -68201,7 +68205,8 @@
           "value_kind",
           "observed_count"
         ],
-        "title": "SearchEventVariableValue"
+        "title": "SearchEventVariableValue",
+        "description": "The values a scan sampled from the column behind a property of an event hit."
       },
       "SearchReindexResponse": {
         "properties": {
@@ -72139,7 +72144,8 @@
           },
           "observed_count": {
             "type": "integer",
-            "title": "Observed Count"
+            "title": "Observed Count",
+            "description": "Distinct values counted in source_column. May include values from other events."
           },
           "values": {
             "items": {
@@ -72147,6 +72153,7 @@
             },
             "type": "array",
             "title": "Values",
+            "description": "Values sampled from source_column. May include values this event never sent.",
             "default": []
           },
           "updated_at": {
@@ -72170,7 +72177,8 @@
           "observed_count",
           "updated_at"
         ],
-        "title": "VariableValueContextResponse"
+        "title": "VariableValueContextResponse",
+        "description": "An event field that uses a property, with the values sampled from the column behind it."
       },
       "VariableValueDriftActionRequest": {
         "properties": {

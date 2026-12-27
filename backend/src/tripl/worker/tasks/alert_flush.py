@@ -23,12 +23,14 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from tripl.alerting_matching import (
+    SCOPE_PROPERTY_DRIFT,
     AlertMatchCandidate,
     DriftAlertCandidate,
     rule_matches_anomaly,
 )
 from tripl.core.alert_schedule import previous_fire_at
 from tripl.core.bucketing import optional_to_utc
+from tripl.core.property_drift import load_drift_owners
 from tripl.jobs.catalog import FLUSH_DUE_ALERT_DIGESTS
 from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDelivery
@@ -203,12 +205,30 @@ def _build_digest(
         # reading (not peak) so edits made during the hold window take effect;
         # misses are dropped with the claimed rows. ``confirm_hourly_anomalies``
         # is evaluated at buffer time only.
+        # A held property drift stores no scan, so a scan-bound rule matches on its owners.
+        drift_owners = (
+            {}
+            if rule.scan_config_id is None
+            else load_drift_owners(
+                session,
+                [
+                    row.source_anomaly_id
+                    for row in live
+                    if row.scope_type == SCOPE_PROPERTY_DRIFT and row.source_anomaly_id is not None
+                ],
+            )
+        )
         latest = [
             replace(
                 _rehydrate(row),
                 bucket=row.bucket,
                 actual_count=row.actual_count,
                 expected_count=row.expected_count,
+                owner_scan_config_ids=(
+                    frozenset(drift_owners.get(row.source_anomaly_id, ()))
+                    if row.scope_type == SCOPE_PROPERTY_DRIFT and row.source_anomaly_id is not None
+                    else None
+                ),
             )
             for row in live
         ]
