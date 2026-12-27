@@ -1,27 +1,11 @@
-"""The one-step "event + properties" scan setup (F23.4c, #306).
+"""One-step "event + properties" scan setup preset.
 
-Many warehouses store analytics as one row per event: a column holding the
-event's name and a JSON column holding its properties (Segment, RudderStack,
-Amplitude and Mixpanel exports, GA4 flattened). The custom setup can express
-that, but only by knowing four of its internals: a name format of exactly
-``{event}``, no JSON value paths (a listed path becomes a literal value instead
-of a property), no Event name column (it would give every event its own event
-type) and an event type to file the events under.
-
-The preset is a MAPPING onto those existing fields, not a second pipeline:
-:func:`apply_setup_preset` derives them from the two columns the user picked,
-so the scan task, the scheduled collection, replay and the dry run run the
-single-event-type path they already run, and name events exactly as before. What
-the preset adds on top is small and lives in ``worker.utils.scan_preset``: the
-run reads only the columns the preset needs (a ``SELECT *`` base query would
-otherwise multiply the breakdown by every other column), and it makes sure the
-two fields exist on the event type.
-
-``setup_preset``, ``event_name_column`` and ``properties_column`` are stored on
-the config so an edit reopens the preset rather than a custom form that happens
-to match it.
-
-Pure: imported by the API schemas, the scan service and the worker alike.
+Maps ``event_name_column`` and ``properties_column`` onto the standard
+single-event-type scan fields (``event_name_format`` is ``event_name_column`` in braces, no
+``event_type_column``, no ``json_value_paths``, no ``event_group_rules``) so
+all scan, collection, replay, and dry-run paths run unchanged.
+``worker.utils.scan_preset`` narrows projected columns and ensures both fields
+exist on the event type. Pure: imported by schemas, services, and worker.
 """
 
 from __future__ import annotations
@@ -55,16 +39,11 @@ def apply_setup_preset(
     *,
     explicit: Collection[str],
 ) -> dict[str, object]:
-    """Check the preset against the config and return the fields it derives.
+    """Validate preset fields and return the derived scan config overrides.
 
-    ``fields`` is the config as it will be stored (on an update: the saved
-    config with the patch merged in). ``explicit`` names the fields the caller
-    actually sent: only those can conflict. A value merged in from the saved
-    config is the preset's to overwrite, which is what makes switching a custom
-    scan to the preset (and back) a one-field edit.
-
-    Raises ``ValueError`` with a message a person can act on; the schemas turn
-    it into a 422 as they do for their other cross-field checks.
+    ``fields`` is the merged config; ``explicit`` names the keys sent in this write.
+    A derived field such as ``json_value_paths`` conflicts only if sent, else it is overwritten.
+    With the preset on, missing, equal or already used preset columns always raise ``ValueError``.
     """
     preset = fields.get("setup_preset") or SETUP_PRESET_CUSTOM
     event_column = _column(fields.get("event_name_column"))

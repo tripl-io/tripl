@@ -1,40 +1,14 @@
-"""Contracts on properties (F23, #306): what a typed property promises, as checks.
+"""Translate typed event properties into warehouse ``FieldContractExpectation`` checks.
 
-A field contract is declared by hand on a FieldDefinition. A property carries
-its contract already: its variable's type and JSON Schema fragment, its
-documented values, and the event property list that marks it required. This
-module reads those into the same ``FieldContractExpectation``s a field
-contract becomes, keyed on the property's warehouse path
-(``<json_column>.<path>``), so the adapters count them in the same statement
-and a violation becomes the same ``SchemaDrift`` row, alert and health fact.
-
-What maps to what:
-
-* **required** on every event of the type -> ``required_null_violation``. A
-  missing path counts like a NULL. The allowed null rate is
-  ``1 - presence threshold``, the lowest threshold among the type's events,
-  so the contract fires where property drift would call the entry
-  ``missing_required``.
-* **documented values** (the variable's list, or an event's override) ->
-  ``enum_violation``, for a scalar type.
-* **``pattern``** in the schema -> ``regex_violation``.
-* **``minimum`` / ``maximum``** in the schema -> ``range_violation``.
-
-Contracts run per event type, the unit ``catalog_sync`` filters the warehouse
-rows by; events are not a filter a scan can express in SQL. So an event-level
-rule has to hold for the whole type before it becomes a check: a property is
-required only when every event of the type requires it, and the enum is the
-union of every listing event's values, plus the global list when some event
-does not list the property, and only exists when each of those lists has
-values. The per-event verdicts stay with property drift.
-
-The documented rules are strict claims, so a property's enum, regex and range
-contracts tolerate no bad rows (threshold 0): there is no per-property
-``contract_max_bad_rate`` to loosen them with.
-
-Pure but for ``load_typed_properties``, the one read of the rows: a scan checks
-the contracts with it and event health scores them with it, so the two cannot
-count a different set of events or variables.
+Checks run per event type because a scan cannot filter warehouse rows per event.
+An event-level rule therefore becomes a check only when it holds for the whole type.
+``required_null_violation`` needs every event to require the property. A missing path counts
+as NULL. The allowed rate is 1 minus the lowest presence threshold of those events.
+``enum_violation`` accepts the union of the events' documented values for a scalar type. An event
+that does not list the property adds the global list, and one empty list means no check.
+Schema ``pattern`` gives ``regex_violation``; ``minimum`` and ``maximum`` give ``range_violation``.
+Enum, regex and range checks tolerate no bad rows. Scans and event health must both read
+through :func:`load_typed_properties` so they judge the same events and variables.
 """
 
 from __future__ import annotations
@@ -94,12 +68,10 @@ class TypedProperty:
 
 
 def property_source(variable: Variable, json_columns: Collection[str] | None) -> str | None:
-    """The ``<json_column>.<path>`` a variable's value lives at, if any.
+    """Return the ``<json_column>.<path>`` source token for a variable, if any.
 
-    The first of the variable's warehouse tokens (``source_name``, then its
-    bindings, then its name) that is a well-formed path — of one of
-    ``json_columns`` when given, the JSON columns a run read. The same tokens
-    property drift judges presence through.
+    Uses the first valid dotted path from ``VariableIndex.source_tokens_of``
+    whose column is in ``json_columns`` (when given), matching property drift.
     """
     for token in VariableIndex.source_tokens_of(variable):
         try:
@@ -122,17 +94,16 @@ def typed_properties_by_type(
     variables: Iterable[Variable],
     json_columns: Collection[str] | None = None,
 ) -> dict[uuid.UUID, list[TypedProperty]]:
-    """Each event type's typed properties, from the rows that describe them.
+    """Build each event type's typed properties from raw event, listing, and variable rows.
 
-    ``events``: event -> (event type, presence threshold), the type's
-    non-archived events. ``variables``: the listed variables, excluded ones
-    already left out. One path gets one set of checks per type, even when two
-    variables are bound to it.
+    ``events`` maps event id to ``(event_type_id, presence_threshold)`` for
+    non-archived events; ``variables`` excludes scan-excluded rows. Only one
+    variable (first by name) owns checks per path per event type.
     """
     event_counts: dict[uuid.UUID, int] = {}
     for event_type_id, _threshold in events.values():
         event_counts[event_type_id] = event_counts.get(event_type_id, 0) + 1
-    # variable -> event type -> its entries in that type's events.
+    # Map variable_id to {event_type_id: [PropertyListing, ...]}.
     listings: dict[uuid.UUID, dict[uuid.UUID, list[PropertyListing]]] = {}
     for variable_id, event_id, required, values in listing_rows:
         if event_id not in events:

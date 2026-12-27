@@ -34,8 +34,7 @@ class BreakdownAnalysis:
 
 
 def _is_json_type(type_name: str) -> bool:
-    # Delegates to the shared classifier: the old case-sensitive "JSON" substring
-    # match silently missed PostgreSQL's lowercase json/jsonb and BigQuery RECORD.
+    # Case-insensitive across dialects via the shared complex-type classifier.
     return is_complex_type(type_name)
 
 

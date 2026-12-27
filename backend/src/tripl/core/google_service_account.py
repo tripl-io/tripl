@@ -20,13 +20,11 @@ class UnsafeServiceAccount(ValueError):
 
 
 def pinned_service_account_info(info: Mapping[str, Any]) -> dict[str, Any]:
-    """A copy of an organization's service-account key that only talks to Google.
+    """Return a copy of a service-account key pinned to Google's public endpoints.
 
-    ``token_uri`` is overwritten with :data:`GOOGLE_TOKEN_URI` whatever the key
-    said, and a ``universe_domain`` other than :data:`GOOGLE_UNIVERSE_DOMAIN`
-    raises :class:`UnsafeServiceAccount`. Applied when the key is saved and
-    again every time a driver is built, so a key stored before the check
-    existed cannot reach another host either.
+    Overwrites ``token_uri`` with :data:`GOOGLE_TOKEN_URI` and raises
+    :class:`UnsafeServiceAccount` for any other ``universe_domain``. Applied on
+    save and when building a driver so stored keys cannot reach another host.
     """
     universe = info.get("universe_domain")
     if universe not in (None, "", GOOGLE_UNIVERSE_DOMAIN):

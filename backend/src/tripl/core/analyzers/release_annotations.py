@@ -1,16 +1,11 @@
-"""Which app versions earn an automatic "Release <version>" chart annotation.
+"""Automatic "Release <version>" chart annotation selection using activation gates.
 
-Pure functions only, like :mod:`tripl.core.analyzers.version_activation` whose gate
-they reuse: the metrics worker loads the per-version series and writes the rows,
-and the demo seeder draws its marker with the same label and colour, so a real
-scan of the demo cannot add a second marker for the same release.
+Pure functions: ``worker.tasks.metrics.release_annotations`` loads the series and writes
+the rows.
 
-A release is marked at the bucket it ACTIVATED in — the first bucket of its run
-of ``min_buckets`` buckets at ``share_min`` or more of total traffic, on at least
-``min_volume`` events — never where it was first seen: a dev build surfacing at
-0.1% is not a release anyone's chart should point at — and only for a version
-that was absent when the loaded slice begins, since a version already carrying
-traffic then shipped before it (:func:`releases_to_annotate`).
+Marks a release at its activation bucket (``min_buckets`` consecutive buckets at
+``>= share_min`` on ``>= min_volume`` events), never at first sight, and only
+for versions absent at the start of the loaded slice.
 """
 
 from __future__ import annotations
@@ -46,26 +41,12 @@ def releases_to_annotate(
     min_volume: float = DEFAULT_MIN_RELEASE_VOLUME,
     prerelease_pattern: re.Pattern[str] | None = None,
 ) -> dict[str, datetime]:
-    """Versions that shipped INSIDE the loaded slice, with their activation bucket.
+    """Return versions that shipped inside the slice, mapped to their activation bucket.
 
-    A version is a release candidate only when it had zero traffic in the
-    leading buckets of the slice (the first ``min_buckets`` of them): it did not
-    exist yet when the slice begins, so its later activation is the moment it
-    shipped. Anything already carrying traffic there — the baseline, or a legacy
-    version sitting under the gate at slice start and crossing it later, or the
-    baseline itself re-crossing after a dip — was live before the slice and its
-    activation inside it says nothing about when it shipped. That also makes the
-    first scan after a deploy, which loads a series starting with every current
-    version already live, mark none of them.
-
-    When the leading buckets carry no traffic at all, nothing can be told apart
-    from "already live", so nothing is marked.
-
-    Among the candidates, the activation gate still decides WHEN (and whether)
-    to mark: ``share_min`` of total traffic for ``min_buckets`` consecutive
-    buckets on at least ``min_volume`` events. Prereleases (SemVer tag, or the
-    scan's own pattern) are never marked, the same rule that keeps them from
-    being the latest release elsewhere.
+    A version with traffic in the first ``min_buckets`` buckets was live before the slice
+    and is skipped. If those buckets carry no traffic at all, nothing is marked: every live
+    version would look new. The rest must reach ``min_volume`` events and pass
+    ``activation_bucket``. Prereleases are never marked.
     """
     leading = sorted(all_by_bucket)[: max(min_buckets, 1)]
     if not leading or sum(all_by_bucket.get(bucket, 0) for bucket in leading) <= 0:

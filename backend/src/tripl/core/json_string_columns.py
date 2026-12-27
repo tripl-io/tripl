@@ -1,25 +1,14 @@
-"""Opt-in: read String columns as JSON (F23.9, #306).
+"""Opt-in parsing of text columns as JSON.
 
-Many event tables keep their properties as JSON *text* in a plain String
-(ClickHouse), STRING (BigQuery, Databricks, Snowflake) or varchar (Trino,
-Athena) column. A scan config lists such columns in ``json_string_columns``,
-and every warehouse read of the scan's source goes through
-:func:`scan_source_query`, which hands the adapter's
-``json_string_source`` wrapper back instead of the bare ``base_query``. In that
-wrapper the listed columns ARE JSON columns: introspection reports them as JSON,
-so the cardinality split, path discovery and sampling (whole objects included),
-event generation, object grouping, the "event + properties" preset, property
-breakdowns, drift fields and contracts, replay and metric collection all take the
-path they already take for a native JSON column. There is no second code path to
-drift from the first.
+When a scan config lists text columns in ``json_string_columns``,
+:func:`scan_source_query` wraps ``base_query`` via the adapter's
+``json_string_source`` so introspection and every downstream stage treat those
+columns as native JSON.
 
-A row whose text is not a JSON object reads as a document with no keys; the
-adapters use the engine's non-failing parse for that (see their
-``json_string_source``).
-
-PostgreSQL is not supported: it has no non-failing cast from text to ``jsonb``
-before version 16 (``pg_input_is_valid``), and an opt-in that fails a whole scan
-on one malformed row is worse than none. The API refuses the setting there.
+Text that is not a JSON object, including a valid scalar or array, never fails the
+query. It reads as ``{}`` on ClickHouse and as NULL on the other engines.
+PostgreSQL is refused because versions before 16 lack a non-failing cast from
+text to ``jsonb``.
 """
 
 from __future__ import annotations
@@ -157,18 +146,11 @@ def check_json_string_db_type(db_type: str, json_string_columns: Sequence[str]) 
 def resolve_json_string_source(
     adapter: BaseAdapter, base_query: str, columns: Sequence[str]
 ) -> str:
-    """The query every warehouse read of this source should run on.
+    """Return the query every warehouse read of this source should run on.
 
-    ``base_query`` itself when nothing is opted in, so a config without the
-    setting issues exactly the statements it always did. Otherwise the adapter's
-    ``json_string_source`` over the opted-in columns that ARE text: the raw
-    source is introspected first, and a column that is missing or already JSON
-    (or any other type) is left alone and logged, since the parse would be
-    either an error or a no-op.
-
-    Cached on the adapter per ``(base_query, columns)``, so the many call sites
-    of one run share a single answer and a single extra introspection. The
-    adapter is left introspected on the wrapped query, as the callers expect.
+    Returns ``base_query`` when ``columns`` is empty. Otherwise introspects it,
+    wraps only String columns via ``json_string_source``, leaves the adapter
+    introspected on the wrapped query, and caches per ``(base_query, columns)``.
     """
     wanted = tuple(dict.fromkeys(column for column in columns if column))
     if not wanted:

@@ -1,37 +1,14 @@
-"""Pure rules behind ``POST /projects/{slug}/plan/validate`` (GH #261, F08).
+"""Pure validation rules for ``POST /projects/{slug}/plan/validate``.
 
-``tripl check`` scans source code for tracking calls, or reads a file of
-captured payloads, and asks the plan one question per call: is this an event
-the plan knows, and do its values fit? Everything that answers that question
-without a database lives here, so each rule is unit-testable on plain data and
-the service (``services.plan.plan_validation_service``) only loads the plan and
-hands it over.
+Called by ``services.plan.plan_validation_service`` after loading the plan.
 
-Two ideas carry the module:
-
-* **An identity is a string with holes.** The plan names events by a governing
-  ``event_name_format`` such as ``{category}:{action}:{label}``; a call builds
-  the same string from its field values. A value the scanner could not read
-  (a variable, a function result) arrives as ``null`` and becomes a ``${key}``
-  hole, the same token grammar the plan already uses for variables
-  (``core.name_template.VARIABLE_TOKEN_PATTERN``). An interpolated name such as
-  ``promo_sheet_${id}_shown`` arrives with its holes already in place. Matching
-  is then "does one string with holes fit another", in both directions: the
-  plan's own ``${variable}`` holes capture the call's literal text (and that
-  text is then checked against the variable's allowed values), and the call's
-  holes accept whatever the plan wrote there.
-* **Unknown is never wrong.** A hole is not an error. A value the scanner
-  could not read produces no finding unless the caller asks for ``strict``,
-  and then only an ``info`` note. An identity with holes that matches nothing
-  is reported as a WARNING, not an error: the scanner cannot prove the call
-  sends an unplanned event, only that nothing it could read matches one.
-
-Contract checks mirror the warehouse contracts the schema-drift job runs
-(``worker.tasks.metrics.schema_drift``): ``enum_options`` for an enum field,
-``contract_regex`` as a PARTIAL match (a search, which is what
-``REGEXP_CONTAINS``, ClickHouse ``match()`` and the fallback adapter do), and
-``contract_min_value`` / ``contract_max_value`` with a non-numeric value
-counting as out of range, as the fallback adapter counts it.
+- Identities are matched bidirectionally with ``${...}`` holes (unreadable runtime
+  values arrive as ``None`` or ``${token}``). Plan holes capture literal text for
+  allowed-value checks; call holes match any plan text.
+- Unreadable values never error (``strict`` emits ``info``); an unmatched identity
+  with holes emits a warning rather than an error.
+- Field contracts mirror ``worker.tasks.metrics.schema_drift``: ``enum_options``,
+  partial-match ``contract_regex``, and numeric min/max (non-numeric values fail).
 """
 
 from __future__ import annotations
@@ -149,8 +126,8 @@ class PlanEvent:
 @dataclass(frozen=True)
 class IdentityMatch:
     event: PlanEvent
-    # ``${variable}`` holes of the plan identity -> the call's literal text there.
-    # A capture the call itself left dynamic is omitted.
+    # Pairs of (variable_name, literal_text) captured from plan identity holes;
+    # captures that remain dynamic on the call side are omitted.
     captures: tuple[tuple[str, str], ...] = ()
 
 
@@ -168,11 +145,11 @@ class ValidationItem:
 class EventContext:
     """What the checks need about ONE matched event, loaded after resolution."""
 
-    # Field name -> the value the plan stores for this event (may hold ``${var}``).
+    # Stored plan field values by field name (may contain ``${var}`` tokens).
     field_values: Mapping[str, str] = field(default_factory=dict)
-    # Variable token -> this event's override list, which REPLACES the global one.
+    # Per-event allowed-value overrides by variable token; replaces the global list.
     overrides: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    # Tokens of the variables this event's property list marks required (F23).
+    # Variable tokens marked required on this event's property list.
     required_tokens: frozenset[str] = frozenset()
 
 
@@ -247,14 +224,11 @@ def template_fullmatch(
     *,
     guard: safe_regex.PatternGuard | None = None,
 ) -> regex.Match[str] | None:
-    """``pattern`` (a :func:`template_regex`) over all of ``subject``.
+    """Match a :func:`template_regex` ``pattern`` across all of ``subject``.
 
-    Lazy holes separated by a literal backtrack polynomially when the literal
-    recurs: ``a_${x}_${y}_${z}_b`` against a subject made of many ``_`` tries
-    every way to place the three holes. A match that runs out of time counts
-    as no match, as for a subject of the wrong shape. With ``guard``, a
-    template that ran out of time once is not run again for that guard's
-    request, so many distinct subjects cost one timeout, not one each.
+    Returns ``None`` on timeout as well as mismatch so polynomial backtracking on
+    repeated literals cannot stall a request. Pass ``guard`` to skip a timed-out
+    pattern on subsequent subjects in the same request.
     """
     if guard is not None:
         return guard.fullmatch(pattern, subject)
@@ -274,24 +248,20 @@ def literal_prefix(template: str) -> str:
     return template if match is None else template[: match.start()]
 
 
-#: What the scan writes into the event name for a key the row does not carry
-#: (a NULL column, a JSON path the row lacks): ``format_value`` and
-#: the ``fmt_kwargs[key] = ""`` seed in ``event_plan``.
+#: What the scan writes into the event name for a key the row does not carry (a NULL column
+#: or an absent JSON path). Must match ``_event_generator_merge.format_value`` for ``None``
+#: and the ``kwargs.setdefault(key, "")`` default in ``event_plan``.
 SCAN_MISSING_VALUE: Final = ""
 
 
 def build_identity(
     name_format: str, values: Mapping[str, str | None], *, missing: str | None = None
 ) -> str:
-    """The identity a call's values give under ``name_format``, with holes.
+    """Build an identity string under ``name_format``, keeping unreadable keys as ``${key}``.
 
-    Known values substitute their ``{key}``; a key whose value is ``None``
-    (unreadable) becomes a ``${key}`` hole. A key the call does not name at
-    all is a hole too, unless ``missing`` is given: a complete payload says
-    everything the event carries, so an absent key renders the way the scan
-    renders a missing value (``SCAN_MISSING_VALUE``). Dotted keys
-    (``{payload.screen}``) are walked out of a literal JSON value exactly as the
-    scan does (``resolve_dotted_keys``).
+    Walks dotted keys out of literal JSON via ``resolve_dotted_keys``. Absent keys
+    become ``${key}`` unless ``missing`` is set (used in ``complete`` payload mode
+    to match :data:`SCAN_MISSING_VALUE`).
     """
     literal = {key: value for key, value in values.items() if value is not None}
     resolved = resolve_dotted_keys(name_format, literal)
@@ -375,14 +345,11 @@ def _names_format_key(name_format: str, values: Mapping[str, str | None]) -> boo
 
 
 class IdentityIndex:
-    """Plan events of one scope (one type, or the whole plan) by identity.
+    """Index plan events for one scope by identity, name, and ``${...}`` template.
 
-    ``match`` answers a query identity in three steps, cheapest first: exact
-    identity, exact display name, then the hole-aware comparisons. Results are
-    memoised per query because a scan reports the same call many times.
-
-    ``guard`` times the template matches; ``PlanSnapshot`` hands every index of
-    a request the same one, so a template given up on is given up on in all.
+    Checks exact identity, exact display name, then hole-aware matches; results
+    are memoized per query. All indexes in a :class:`PlanSnapshot` share one
+    ``guard`` so timed-out patterns are skipped across every scope.
     """
 
     def __init__(
@@ -478,14 +445,12 @@ class PlanSnapshot:
 
     types_by_name: Mapping[str, PlanEventType]
     events: Sequence[PlanEvent]
-    # Every token naming a variable (``VariableIndex.tokens_of``: name, source
-    # name, bindings; first variable by name wins a token, as in the scan) ->
-    # that variable's global allowed values.
+    # Global allowed values keyed by every token from ``VariableIndex.tokens_of``
+    # (first variable by name wins, matching scan resolution).
     variable_allowed: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    # Variable id -> the tokens it WON above, so a per-event override is keyed
-    # by exactly the tokens the global list is.
+    # Tokens won by each variable id above so per-event overrides use identical keys.
     variable_tokens: Mapping[uuid.UUID, tuple[str, ...]] = field(default_factory=dict)
-    # Every token above -> its variable's (variable_type, json_schema) (F23).
+    # Mapping of token to (variable_type, json_schema).
     variable_types: Mapping[str, tuple[str, Mapping[str, Any] | None]] = field(default_factory=dict)
     # Contract and template patterns already too slow for this request: a
     # snapshot lives for one request, so a pattern given up on is given up on
@@ -682,12 +647,10 @@ def check_template_value(
     variable_allowed: Mapping[str, tuple[str, ...]],
     guard: safe_regex.PatternGuard | None = None,
 ) -> tuple[list[Finding], set[str]]:
-    """A literal value against the plan's stored ``${variable}`` template.
+    """Check a literal value against the plan's stored ``${variable}`` template.
 
-    Returns the findings and the variables checked. A stored literal, or a
-    value that does not have the template's shape, is not judged here: stored
-    values of scanned events are representative samples, not rules. ``guard``
-    is the request's (``PlanSnapshot.pattern_guard``).
+    Returns ``(findings, checked_variables)``. Stored literals and non-matching
+    shapes are ignored because scanned field values are samples, not rules.
     """
     if not VARIABLE_TOKEN_PATTERN.search(template):
         return [], set()
@@ -713,20 +676,13 @@ def check_template_value(
 
 
 def resolve_item(item: ValidationItem, plan: PlanSnapshot) -> Resolution:
-    """Which event type and which event the item is, before any value check.
+    """Resolve an item's event type and matching plan event before value checks.
 
-    * ``event_type`` given: the type must exist (``unknown_event_type``). When
-      the type has a naming rule and the item names any of its keys, or names
-      no event at all, the identity is BUILT from the rule; otherwise the item's
-      ``name`` is the identity. A built identity with nothing literal in it
-      falls back to the item's ``name`` when there is one. In payload mode
-      (``complete``) a rule key the item lacks renders as the scan renders a
-      missing value, not as a hole. Matching stays within the type.
-    * only ``name``: matched across every type.
-
-    An identity with holes and no literal text is left unresolved; one with
-    more than ``MAX_HOLES_PER_QUERY`` holes gets a ``too_dynamic`` note and is
-    skipped. A fully literal identity is always looked up.
+    With ``event_type``, matching stays within the type. ``name_format`` builds the identity if
+    ``item.name`` is empty or the values hold a key of the format. Otherwise, or if the built
+    identity has no literal text, ``item.name`` is used. With only ``name``, all types are searched.
+    An identity with holes is not matched if it has no literal text or more than
+    ``MAX_HOLES_PER_QUERY`` holes.
     """
     res = Resolution(item=item)
     index: IdentityIndex
@@ -981,15 +937,12 @@ def _properties_of(
 def _flat_payload(
     item: ValidationItem, etype: PlanEventType | None, props: Mapping[str, EventProperty]
 ) -> tuple[dict[str, object], set[str]]:
-    """The payload's property values by dotted path, and the paths read as text.
+    """Flatten payload properties to dotted paths and return ``(flat, text_only_paths)``.
 
-    A nested object is walked (``{"cart": {"total": 1}}`` -> ``cart.total``)
-    until it reaches a property's own path, whose value is kept whole: a
-    ``json`` property holds an object. One under a JSON FIELD's own name is
-    that field's content, so the field name is not part of the path: a payload
-    may send ``{"properties": {...}}`` or the properties at the top level.
-    A key of ``fields`` that is a property, not a field, counts too; its value
-    is warehouse text, so its type cannot be judged.
+    A payload may send properties at the top level or wrapped under a JSON field's name, which
+    is not part of the path. Descent stops at any path in ``props`` so a ``json`` property stays
+    whole. A key of ``item.fields`` that is a property and not a field is added if the payload
+    lacks it. It goes in ``text_only_paths``: its value is warehouse text, so its type is unknown.
     """
     json_fields = (
         {fd.name for fd in etype.fields.values() if fd.field_type == "json"} if etype else set()

@@ -1,19 +1,10 @@
-"""Which JSON-path properties a person documented, for the object fold (F23).
+"""Identify user-documented JSON paths that must not be folded into object properties.
 
-A scan folds a nested object's leaves into one object property
-(``json_paths.object_property_paths``). Folding rewrites the event templates,
-so a dotted property that is only the scan's own — never edited, on no event's
-property list — loses its last ``${token}`` and is retired by the sweep like
-any other orphan. A property a person made theirs must not be folded away:
-its path is handed to the planner as documented, which keeps a documented leaf
-dotted and folds a documented object exactly where it is.
-
-"Made theirs" is ``variable_retirement.human_claim`` — the sweep's own
-predicate, so the fold never drops a property the sweep would keep for a
-person — plus a place on an event's property list, the per-event entries a
-person writes (F23.3). An exclusion is not a claim here: an excluded path is
-one the person asked the scan to stop tracking, and folding it into its
-object is exactly that.
+``json_paths.object_property_paths`` folds scan-only nested leaves into one
+object property. Paths claimed by ``variable_retirement.human_claim`` or listed
+on an event's property list stay dotted (or keep their chosen object boundary)
+so the fold never drops a user-documented variable. Excluded variables are not
+protected because exclusion asks the scan to stop tracking them.
 """
 
 from __future__ import annotations
@@ -70,10 +61,9 @@ def documented_json_paths(
 
 
 def is_object_property(variable: Variable) -> bool:
-    """A ``json`` variable whose schema says it holds one object (F23.4e).
+    """Return whether ``variable`` is a ``json`` variable with an ``object`` schema.
 
-    What the samplers ask whole objects for, and what replay must not extract
-    as a grouping value.
+    Used by samplers to request whole objects and by replay to skip grouping on it.
     """
     schema = variable.json_schema or {}
     return variable.variable_type == "json" and schema.get("type") == "object"

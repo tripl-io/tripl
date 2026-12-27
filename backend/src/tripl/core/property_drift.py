@@ -1,27 +1,13 @@
-"""Property drift (F23, #306): an event's property list against what a scan saw.
+"""Property drift detection comparing event property lists against scanned data.
 
-Three findings, each a ``PropertyDrift`` row keyed on (variable, event, kind):
+Three ``PropertyDrift`` kinds keyed on ``(variable_id, event_id, kind)``:
+- ``new_property``: observed path missing from a non-empty event property list.
+- ``missing_required``: required property presence rate below the event threshold.
+- ``type_change``: sampled values violate the variable type (``event_id`` is NULL).
 
-* ``new_property`` — the event carried a JSON path whose variable is not on
-  its property list. Only for events whose list names at least one property:
-  an empty list means "not described yet", not "carries nothing".
-* ``missing_required`` — a required entry's presence rate fell below the
-  event's threshold, or the path was absent from every row of the event.
-* ``type_change`` — the sampled values of a typed variable are of a kind its
-  type does not admit. Per variable, ``event_id`` NULL: the sampler reads the
-  whole scan config and cannot attribute a value to an event. One sample may
-  agree and the next disagree, so the row stays across scans and counts them
-  (``settle_type_findings``) rather than clearing on the first agreement.
-
-The scan never writes the property list (a user-owned table): drift is how it
-reports disagreement. Rows are refreshed in place; ``status`` is never touched
-except that an ``accepted`` row reopens when the finding comes back, since
-accepting changes the plan so that the finding cannot recur on its own.
-
-Several scan configs can feed one event and disagree about it. A row belongs to
-the config that last found it, since alerts and notifications go out through the
-owner's collection. Another config that does not find it leaves the row alone;
-a row whose config was deleted is cleared by any scan that measured it.
+Scans never edit property lists; rows update in place, reopening ``accepted`` rows
+if the drift recurs. Each row belongs to the scan config that last detected it;
+another config does not clear it, while rows with a NULL config can be cleared by any scan.
 """
 
 from __future__ import annotations
@@ -54,9 +40,8 @@ from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT
 from tripl.models.variable import Variable, VariableType
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 
-# Owner decision 6 sets the threshold per event; this is what an event that
-# sets none gets. A property carried on 95% of occurrences is one the event is
-# meant to carry and a tracking bug drops now and then.
+# Default presence threshold for events that set none (95% tolerates occasional
+# tracking drops while catching consistently missing required properties).
 DEFAULT_REQUIRED_PRESENCE = 0.95
 
 # How long a type change must go without a disagreeing scan before an agreeing
@@ -83,12 +68,10 @@ def admitting_type(observed_types: Sequence[str]) -> str | None:
 
 
 def is_typed_by_hand_or_scan(variable: Variable) -> bool:
-    """Whether the variable's type is a claim worth checking values against.
+    """Return whether the variable has a real type worth checking values against.
 
-    A scan-minted variable that is still ``string`` with no schema has no type
-    anyone chose: F23.4 types it once from its first samples, and one observed
-    before that keeps the placeholder. Reporting every number under it as a
-    type change would bury the real ones.
+    Scan-minted variables that are still untyped placeholders (``string``, no
+    schema, scan provenance description) are skipped to avoid noisy type drift.
     """
     return not (
         variable.variable_type == "string"
@@ -113,14 +96,12 @@ def event_findings(
     thresholds: Mapping[uuid.UUID, float | None],
     json_variables: Collection[uuid.UUID],
 ) -> list[Finding]:
-    """The per-event findings of one run. Pure.
+    """Compute per-event property drift findings for one scan run.
 
-    ``presence``: (variable, event) -> rate this run measured.
-    ``measured_events``: events whose rows all carried counts, so absence
-    from ``presence`` means the path was carried by none of its rows.
-    ``entries``: event -> {variable -> required}, the property list.
-    ``json_variables``: variables bound to a JSON path of a column this run
-    read; a required entry for any other variable cannot be judged here.
+    ``presence`` maps ``(variable_id, event_id)`` to the observed rate. ``measured_events``
+    must hold only events whose presence was measured: a path missing from ``presence`` counts
+    as rate 0 for them. ``entries`` maps ``event_id`` to ``{variable_id: required}``.
+    ``json_variables`` limits ``missing_required`` checks to paths read in this run.
     """
     findings: list[Finding] = []
     for event_id in sorted(measured_events, key=str):
@@ -296,14 +277,10 @@ def clear_stale_findings(
     scope: ColumnElement[bool],
     still_found: Collection[tuple[uuid.UUID, uuid.UUID | None, str]],
 ) -> int:
-    """Delete untriaged rows, this scan's or unowned, that it no longer finds.
+    """Delete untriaged open rows (this scan's or unowned) no longer found in ``scope``.
 
-    An ``open`` row with no note carries nothing a person wrote, so when its
-    condition has gone — the property reached its threshold, or someone put
-    it on the list by hand — it goes too, rather than counting as open for
-    the retention window. Snoozed, false-positive and accepted rows are
-    triage, and stay. ``scope`` is what this run measured; rows outside it
-    are left alone.
+    Keeps snoozed, false-positive, accepted, and noted rows as user triage;
+    leaves rows outside ``scope`` untouched.
     """
     stale = [
         row
@@ -330,15 +307,11 @@ def clear_stale_findings(
 def _type_change_detail(
     previous: Mapping[str, Any] | None, found: Mapping[str, Any], now: datetime
 ) -> dict[str, Any]:
-    """A disagreeing scan's detail, folded into what the row already holds.
+    """Merge a disagreeing scan's detail into the row's existing ``detail``.
 
-    ``previous`` is ``None`` for a row this scan opens or reopens, whose
-    evidence starts here. A row written before the counters existed reads as
-    checked by no scan, its one observed type the one it names. A nested
-    finding (keys inside an object) and a plain one (the whole value of another
-    type) describe different schemas, so when the shape changes the nested
-    changes, the observed schema and the observed types start again; the
-    counts carry on.
+    Starts fresh evidence when ``previous`` is ``None`` (new or reopened row);
+    missing counters default to 0. When switching between nested-key drift and
+    whole-value drift, resets nested changes, schema, and types while keeping counts.
     """
     observed_type = found["observed_type"]
     detail = dict(found)
@@ -391,17 +364,11 @@ def settle_type_findings(
     checked: Collection[uuid.UUID],
     now: datetime | None = None,
 ) -> int:
-    """Write one scan's ``type_change`` findings into the rows that carry them.
+    """Upsert ``type_change`` findings and settle agreeing variables in ``checked``.
 
-    ``checked``: the variables this scan inferred a type for. Each keeps one
-    row across scans: a disagreeing scan updates it (same id, so an alert's
-    cooldown and incident follow it) and folds its evidence in; an agreeing
-    scan only counts itself. An open row nobody wrote a note on is deleted
-    when its owner (any scan, if it has none) agrees and no scan has disagreed for
-    ``TYPE_CHANGE_CLEAR_GRACE``. Variables outside ``checked`` are left alone.
-    Snoozed and false-positive rows are triage and stay; an accepted row
-    freezes, and reopens with fresh evidence when its finding comes back.
-    Returns how many findings were written.
+    Disagreeing scans update rows in place (keeping ids for alerts) and reopen
+    accepted rows. Agreeing scans increment counts and delete untriaged open rows
+    owned by this scan (or unowned) after ``TYPE_CHANGE_CLEAR_GRACE``.
     """
     findings = [f for f in findings if f.kind is PropertyDriftKind.type_change]
     found = {finding.variable_id: finding for finding in findings}
@@ -465,14 +432,10 @@ def _object_finding(
     inferred: tuple[str, dict[str, Any] | None],
     samples: Sequence[object],
 ) -> Finding | None:
-    """Key drift of an object property's sampled objects (F23.4e), or ``None``.
+    """Return container or nested-key ``type_change`` drift for a ``json`` variable.
 
-    A ``json`` variable admits any container, so a whole object turning into
-    an array is reported here, and so is each nested key that disagrees with
-    the sub-schema: new, missing though required, or of another type. It is a
-    ``type_change`` (the variable's schema no longer describes its values)
-    whose ``nested_changes`` say where; ``observed_schema`` is the stored one
-    with the changes applied, which accepting writes.
+    Flags object-versus-array switches and nested key drift (new, missing required,
+    or type mismatch). ``observed_schema`` carries the merged schema that Accept writes.
     """
     schema = variable.json_schema
     if variable.variable_type != "json" or not schema:
@@ -544,13 +507,11 @@ def type_findings(
     object_samples: Mapping[str, Sequence[object]] | None = None,
     mixed_objects: Mapping[str, Sequence[tuple[str, dict[str, Any] | None]]] | None = None,
 ) -> list[Finding]:
-    """``type_change`` findings for variables whose samples disagree. Pure.
+    """Compute ``type_change`` findings for variables whose samples disagree.
 
-    ``observed``: raw token (``column.path``) -> the inferred type pair.
-    ``object_samples``: raw token -> the decoded objects sampled for it, which
-    an object property's sub-schema is checked against. ``mixed_objects``: raw
-    token -> the type pairs of what was sampled beside objects, in a sample that
-    mixes the two and so has no type in ``observed``.
+    ``observed`` maps raw ``column.path`` tokens to inferred ``(type, schema)``.
+    ``object_samples`` gives decoded objects for sub-schema checks.
+    ``mixed_objects`` gives non-object types seen alongside objects.
     """
     object_samples = object_samples or {}
     mixed_objects = mixed_objects or {}

@@ -1,4 +1,4 @@
-"""Word lists for event-name order rules (GH #265, F12).
+"""Word lists for event-name order rules.
 
 Small, built-in and English: a word missing here only means a name does not
 vote on verb order and is never reordered by the lint. Kept apart from
@@ -85,8 +85,8 @@ VERBS: frozenset[str] = frozenset(
 #: a lint that turns "Purchase Done" into "Done Purchase" is worse than none.
 AMBIGUOUS_VERBS: frozenset[str] = frozenset({"purchase", "search", "share", "rate", "like"})
 
-#: Irregular participles. A name ending in one ("Signup Done", "Tutorial
-#: Completed") describes a state, not an action with a movable verb.
+#: Irregular participles. A name ending in one ("Signup Done", "Banner Shown")
+#: describes a state, not an action with a movable verb.
 IRREGULAR_PARTICIPLES: frozenset[str] = frozenset(
     {
         "done",

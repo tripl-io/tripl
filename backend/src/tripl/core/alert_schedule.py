@@ -1,39 +1,14 @@
-"""Wall-clock cron schedules for alert digest delivery.
+"""Wall-clock 5-field cron schedules for alert digest delivery in a project's IANA timezone.
 
-An alert destination may hold its alerts back and deliver them on a cadence
-instead of after every metrics collection. The cadence is a standard 5-field
-cron expression (``minute hour day-of-month month day-of-week``) evaluated in
-the owning project's IANA timezone; the UI's friendly presets ("daily at
-09:00") are just cron strings the frontend generates, so there is exactly ONE
-encoding of a cadence in the system and one implementation that reads it.
+Supports ``*``, ``*/15``, ``9,17``, ``mon-fri``, month names, and ``0..7`` day-of-week
+(folding ``7`` onto ``0``).
 
-Parsing is a self-contained pure-Python 5-field cron implementation (supporting
-``*``, ``*/15``, ``9,17``, ``mon-fri``, month names, and ``0..7`` day-of-week
-with ``7`` folded onto ``0``). What standard cron evaluators cannot do on
-their own is answer "when did this last fire" in a project's IANA timezone —
-so the walk over fire instants lives here.
-
-Two properties the rest of the system depends on:
-
-* **Instants are compared in UTC, never in wall time.** Local wall clock is
-  not monotonic: on the autumn DST fold a wall time occurs twice, so "is
-  02:30 still in the future?" has no answer in local terms. Every candidate is
-  converted to UTC and compared there. Getting this wrong silently skips one
-  digest per year. The flip side is deliberate: a cadence whose hour falls
-  inside the fold hour fires TWICE that day, because 02:30 CEST and 02:30 CET
-  are an hour apart and each opens a window of its own. Nothing downstream
-  collapses that pair — the flusher claims windows by UTC instant, so its
-  compare-and-set rejects a repeat of the same instant and has no way to
-  recognise, or any reason to reject, a repeated wall time.
-* **A nonexistent local time folds FORWARD.** On the spring gap, ``02:30``
-  simply does not happen, and :class:`zoneinfo.ZoneInfo` will answer for it
-  two ways: ``fold=0`` resolves it to 03:30 local (an hour late) while
-  ``fold=1`` resolves it to 01:30 local (an hour EARLY). Only the forward
-  answer is kept, deliberately. A skipped digest is a silent 24h outage and
-  firing an hour late is the strictly better failure — but firing an hour
-  BEFORE the wall time an operator configured is not a better failure at
-  all: it ships a digest while the window it claims to summarise is still
-  open, and it does so at a time the schedule never named.
+DST contract:
+- Candidate instants are compared in UTC because local wall time is not monotonic across folds.
+- On the autumn fold, a repeated wall time gives two UTC instants and both fire. The flusher
+  claims any instant later than the last one it claimed, so it does not collapse the pair.
+- On the spring gap, a nonexistent local time resolves forward only (``fold=0``), never backward
+  (``fold=1``), so a digest never fires early before its window closes.
 """
 
 from __future__ import annotations
@@ -94,10 +69,8 @@ _WEEKDAY_NAMES: dict[str, int] = {
 class CronSpec:
     """A parsed 5-field cron expression.
 
-    ``dom_restricted``/``dow_restricted`` record whether the day-of-month and
-    day-of-week fields were literally ``*``. Standard cron day matching is not
-    a plain conjunction: when BOTH day fields are restricted a day matches if
-    EITHER matches, which is why the raw sets are not enough on their own.
+    ``dom_restricted`` and ``dow_restricted`` record whether each day field was
+    not ``*``. When both are restricted, standard cron matches if either hits.
     """
 
     expression: str
@@ -250,30 +223,11 @@ def _day_matches(spec: CronSpec, day: _dt.date) -> bool:
 
 
 def _utc_instants(day: _dt.date, hour: int, minute: int, tz: ZoneInfo) -> list[_dt.datetime]:
-    """Every distinct UTC instant the given local wall time maps to.
+    """Return every distinct UTC instant the given local wall time maps to.
 
-    Normally one. On the autumn fold a wall time is ambiguous and maps to two
-    real instants an hour apart; BOTH are returned and both are fire instants,
-    ordered by the caller in UTC because the wall clock is not monotonic there.
-    A cadence inside the fold hour therefore gets two windows that day, and the
-    flusher neither collapses them nor mistakes them for a double send: its
-    compare-and-set is keyed on the instant, and the two differ. Collapsing the
-    pair here is the tempting tidy-up and it is wrong — an hourly cadence has
-    25 real fires on that local day, and keeping only ``fold=0`` drops one.
-
-    On the spring gap it maps to NEITHER of ``fold``'s two answers, because it
-    does not occur: ``fold`` stops choosing between two real readings of one
-    instant and starts choosing which side of the jump to land on. ``fold=0``
-    keeps the pre-transition offset and lands 02:30 on 03:30 local; ``fold=1``
-    keeps the post-transition offset and lands it on 01:30 local, an hour
-    BEFORE the configured time. Returning the pair there would hand the
-    flusher two windows for a wall time that happened zero times, and the
-    earlier of the two ships the digest ahead of its own schedule
-     — so the gap keeps only the forward instant.
-
-    The gap is recognised by converting ``first`` back into the zone: a wall
-    time that exists always comes back as itself, and only a nonexistent one
-    comes back as a different wall time.
+    Autumn fold returns both: keeping only ``fold=0`` drops a real hourly fire.
+    Spring gap keeps only forward ``fold=0`` so digests never fire early; a gap is
+    detected when round-tripping ``first`` back into ``tz`` changes the wall time.
     """
     naive = _dt.datetime(day.year, day.month, day.day, hour, minute)
     first = naive.replace(tzinfo=tz, fold=0).astimezone(_dt.UTC)
@@ -308,12 +262,10 @@ def previous_fire_at(
     now: _dt.datetime,
     not_before: _dt.datetime | None = None,
 ) -> _dt.datetime | None:
-    """The most recent fire instant at or before ``now``, as aware UTC.
+    """Return the most recent fire instant at or before ``now``, as aware UTC.
 
-    ``not_before`` bounds the backwards walk. The only question the flusher
-    asks is "did a fire fall in ``(last_flushed_at, now]``", so there is no
-    point walking past the watermark — and without that bound a sparse cron
-    such as ``0 0 1 1 *`` would need a year-long scan on every tick.
+    ``not_before`` bounds the backwards walk so sparse crons (such as
+    ``0 0 1 1 *``) do not scan a full year on every tick.
     """
     spec = parse_cron(expression)
     tz = resolve_timezone(tz_name)

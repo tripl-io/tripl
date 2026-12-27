@@ -13,22 +13,13 @@ _CATALOG_LOCK_NAMESPACE = 0x74726C63
 
 
 def lock_project_catalog(session: Session, project_id: uuid.UUID) -> None:
-    """Serialise catalog writers of one project until the caller's transaction ends.
+    """Serialize catalog writers for one project until the caller's transaction ends.
 
-    Several scan configs of one project can sync the same event type in the same
-    scheduler tick. Each deletes stale ``variable_values`` rows it read earlier and
-    inserts fresh ones, so without a lock the second writer's INSERT meets the
-    first one's committed row on ``uq_variable_value_context`` and its whole
-    collection fails. The lock is taken before the variable index
-    is read, so the second writer plans against what the first committed.
-    The apply-groups pass takes it before loading the events it folds, so a scan
-    never records a context for an event that pass has just deleted.
-    ``ensure_event_type_with_fields`` takes it too, because it inserts shared
-    event types and field definitions before ``generate_events``: a writer that
-    inserted those and then waited here would deadlock against the holder.
-    Advisory locks are re-entrant within a session, so the second call is free.
-
-    No-op off PostgreSQL: SQLite tests are single-connection.
+    Take it before reading the variable index: a stale read makes the INSERT fail on
+    ``uq_variable_value_context``. Take it before apply-groups loads events: a scan
+    could otherwise record a context for an event that pass deletes. Take it before
+    inserting shared event types or fields: a writer that inserts first and then waits
+    here deadlocks with the holder. Re-entrant within a session. No-op off PostgreSQL.
     """
     bind = session.get_bind()
     if bind.dialect.name != "postgresql":

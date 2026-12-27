@@ -1,18 +1,9 @@
-"""What to do with a reference to an event that is going away.
+"""Shared reference-update helpers for event merges and deletes.
 
-Two paths remove an event and they want opposite things. A group-rule MERGE has
-a survivor, so a reference is re-pointed
-(``core.analyzers._event_generator_merge_refs``). A DELETE has none, so the
-reference is dropped (``services.events.event_reference_cleanup``). This module holds
-the parts that are the same either way, so the two executors cannot drift into
-two policies.
-
-The list helpers return a NEW list rather than mutating in place, and that is
-load-bearing rather than stylistic: these columns are plain ``JSON`` and this
-repository maps no ``MutableList`` anywhere, so an in-place edit leaves the
-instance unflagged, the write is never flushed, and every assertion made
-against the in-memory object still passes. A test that cannot fail is how
-a past bug survived as long as it did.
+Merges re-point references (``core.analyzers._event_generator_merge_refs``) and
+deletes drop them (``services.events.event_reference_cleanup``). List helpers must
+return new lists rather than mutating in place: these columns are plain ``JSON``
+without ``MutableList``, so in-place mutations are not marked dirty or flushed.
 """
 
 from __future__ import annotations
@@ -75,29 +66,13 @@ class AlertFilterChange:
 def plan_alert_filter_change(
     *, operator: str, values: Iterable[str], removed: set[str]
 ) -> AlertFilterChange | None:
-    """Decide one filter's fate when the events in *removed* are deleted.
+    """Decide one filter's fate when the events in ``removed`` are deleted.
 
-    ``None`` means the filter mentions none of them and must not be touched.
-
-    The empty case is the whole reason this is a function rather than a line of
-    inline code, because getting it wrong is the difference between a narrowed
-    rule and a rule that pages on everything:
-
-    * an emptied **inclusive** filter (``in`` / ``eq``) matches NOTHING, so
-      leaving the row would silence the rule invisibly — and deleting the row
-      alone would WIDEN it, because a rule narrowed to three events would then
-      fire on every event its destination watches. Neither is what the author
-      asked for, so the row goes and the rule is disabled: visibly off, and
-      repairable from the UI.
-    * an emptied **exclusive** filter (``not_in`` / ``ne``) matches EVERYTHING,
-      which is exactly what "exclude these three" degrades to once the three are
-      gone. The author's intent survives intact, so the row goes and the rule
-      stays enabled.
-
-    An empty ``values`` list must never be persisted either way:
-    ``AlertRuleFilterResponse`` inherits the "must have at least one value"
-    validator, so one stored empty list makes the destinations endpoint 500 for
-    the whole project — including the screen an operator would use to fix it.
+    Returns ``None`` if no removed id appears. An emptied filter row is always deleted:
+    ``AlertRuleFilterResponse`` rejects an empty list, so storing one makes the project's
+    destinations endpoint return 500. An emptied inclusive filter (``eq``, ``in``) also disables
+    the rule, which would otherwise widen to every event. An emptied exclusive filter excluded
+    only deleted events, so the rule stays enabled.
     """
     current = [str(value) for value in values]
     if not removed.intersection(current):

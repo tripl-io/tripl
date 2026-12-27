@@ -22,15 +22,9 @@ def collection_progress_to(
 ) -> datetime | None:
     """Exclusive upper bound of the source grid a metric has already collected.
 
-    Two independent signals carry that progress, and the later one wins:
-
-    * the last stored bucket, whose exclusive end is the bucket plus one interval;
-    * ``last_collection_window_to`` — the watermark a successful collection leaves
-      behind even when it returned NO rows. Without it such a metric would look
-      permanently un-collected and be re-dispatched on every scheduler tick.
-
-    ``None`` means the metric has never been collected: callers read that as "due
-    now", and the worker falls back to its default backfill.
+    Takes the later of ``last_bucket + delta`` and ``watermark`` (written even on
+    empty runs so empty metrics are not re-dispatched every tick). ``None`` means
+    never collected: due now, using default backfill.
     """
     value_progress_to = to_utc(last_bucket) + delta if last_bucket is not None else None
     watermark_to = to_utc(watermark) if watermark is not None else None

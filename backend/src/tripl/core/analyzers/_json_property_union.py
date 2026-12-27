@@ -1,18 +1,10 @@
-"""Fold an event's breakdown rows into one property set (F23, #306).
+"""Merge per-row JSON templates for each event identity into a key union with presence rates.
 
-A breakdown row is one combination of values, and for a JSON column one
-combination of the keys present. Several rows collapse into one event whenever
-the name format does not depend on the JSON, and the event keeps one value per
-field. Before F23 the busiest row's JSON won, so a key that appears only on
-some occurrences — an optional property — vanished from the plan.
-
-Here the JSON of every row of an identity is merged into one template carrying
-the UNION of the keys, and each ``${column.path}`` token gets a presence rate:
-the share of the identity's rows, weighted by their counts, that carried it.
-On a leaf two rows disagree about (a kept literal value), the busier row wins,
-the rule ``_rows_most_frequent_last`` already applies to every other field.
-
-Pure, no session: ``generate_events`` calls it before writing anything.
+When multiple breakdown rows collapse into one event, merges their JSON keys
+so optional properties survive instead of taking only the busiest row's keys.
+Disagreeing literal leaves take the busier row (matching
+``_rows_most_frequent_last``). Pure: it takes no session. ``generate_events`` calls it
+before it writes any event.
 """
 
 from __future__ import annotations
@@ -28,7 +20,7 @@ from tripl.json_paths import flatten_json_paths
 
 _TOKEN = re.compile(r"^\$\{([^}{]*)\}$")
 
-# event identity -> raw token -> presence rate in [0, 1].
+# Mapping of event identity to {raw_token: presence_rate in [0, 1]}.
 Presence = dict[str, dict[str, float]]
 
 
@@ -63,17 +55,11 @@ def _parse(value: str) -> dict[str, Any] | None:
 def fold_json_properties(
     ordered: Sequence[PlannedEvent], json_columns: Collection[str]
 ) -> tuple[list[PlannedEvent], Presence]:
-    """``ordered`` with every row's JSON replaced by its identity's union.
+    """Replace each row's JSON with its identity's key union and return ``(rows, presence)``.
 
-    ``ordered`` is ``_rows_most_frequent_last``'s output: each identity's rows
-    ascending by count, so merging in order lets the busiest row win a leaf.
-    Every row of an identity gets the same union, so whichever row is written
-    last — and the ``max_events`` cap can stop anywhere — carries all the keys.
-
-    Presence is reported only for identities whose rows all carry a count; a
-    hand-built analysis without counts says nothing about how often. Every
-    such identity with a JSON document is a key of the result, with an empty
-    map when none of its rows carried a key.
+    Expects ``ordered`` ascending by count per identity so the busiest row wins
+    disagreeing leaves and every row carries the full union even under ``max_events``.
+    Reports presence only for identities whose rows all have counts.
     """
     if not json_columns:
         return list(ordered), {}

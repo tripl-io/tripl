@@ -23,13 +23,9 @@ from tripl.semver import is_prerelease
 
 logger = logging.getLogger(__name__)
 
-# The single source of truth for the activation gate. These began life in a
-# decision note that has since been deleted as stale, so the values here ARE the
-# specification — there is no other document to reconcile them against.
-#
-# A release counts as active once it holds >=5% of total traffic for >=2 buckets
-# on >=200 events. That is what excludes the dev/tester build phase, before a
-# rollout reaches real users, from being compared against a mature release.
+# Activation gate defaults shared across release regression and app-version
+# series selection: >=5% of total traffic for >=2 consecutive buckets on >=200
+# events excludes dev/tester builds before rollout reaches real users.
 DEFAULT_ACTIVE_SHARE_MIN = 0.05
 DEFAULT_ACTIVATION_MIN_BUCKETS = 2
 DEFAULT_MIN_RELEASE_VOLUME = 200
@@ -45,12 +41,11 @@ def resolve_share_min(share_min: float | None) -> float:
 
 
 def compile_prerelease_pattern(pattern: str | None) -> re.Pattern[str] | None:
-    """Compile a per-scan prerelease regex, or ``None`` when unset or invalid.
+    """Compile a per-scan prerelease regex, returning ``None`` when unset or invalid.
 
-    An invalid regex is treated as "no pattern" so a bad config value can never
-    crash a scan — selection just falls back to the SemVer prerelease-tag default.
-    Invalid means either library refuses it: ``is_prerelease_version`` matches
-    through ``core.safe_regex``, the ``re`` object only carries the pattern there.
+    Validates with ``safe_regex.compile_pattern`` (which checks both ``re`` and
+    ``regex``) and degrades invalid configs to ``None`` so bad patterns never
+    crash scans.
     """
     if not pattern:
         return None
@@ -68,15 +63,11 @@ def is_prerelease_version(
     prerelease_pattern: re.Pattern[str] | None = None,
     guard: safe_regex.PatternGuard | None = None,
 ) -> bool:
-    """Whether ``version`` is a prerelease/dev build ineligible to be latest/active.
+    """Return whether ``version`` is a prerelease ineligible to be latest or active.
 
-    True when the string carries a SemVer prerelease tag (the always-on default)
-    or, when a per-scan ``prerelease_pattern`` is supplied, when the raw string
-    matches that pattern. App versions come from event data, so the pattern runs
-    with a timeout; one that cannot decide in time reads as no match, the same
-    fallback to the SemVer default an invalid pattern gets. A caller checking
-    many versions passes one ``guard`` so a pattern that timed out is not run
-    again for the rest of them.
+    Matches SemVer prerelease tags by default, plus optional ``prerelease_pattern``
+    under ``safe_regex`` timeouts (timeouts return ``False``). Pass one ``guard``
+    across a batch so a timed-out pattern is skipped on remaining versions.
     """
     if is_prerelease(version):
         return True
@@ -169,16 +160,11 @@ def active_release_versions(
     min_buckets: int = DEFAULT_ACTIVATION_MIN_BUCKETS,
     min_volume: float = DEFAULT_MIN_RELEASE_VOLUME,
 ) -> set[str]:
-    """Return the set of versions that have activated.
+    """Return versions with ``min_volume`` events and an ``activation_bucket`` run.
 
-    A version activates when it both clears an absolute volume floor
-    (``min_volume`` events summed across all buckets) and holds at least
-    ``share_min`` of total traffic for ``min_buckets`` consecutive buckets.
-
-    ``all_by_bucket`` is the traffic denominator; when omitted it is derived by
-    summing every version's per-bucket totals. Callers that track an "Other"
-    bucket (rolled-up non-retained releases) should pass an explicit
-    ``all_by_bucket`` that includes it so shares are not inflated.
+    The run is ``min_buckets`` consecutive buckets at ``share_min`` or more of total traffic.
+    Pass an ``all_by_bucket`` that includes any rolled-up "Other" bucket, or shares are
+    inflated. When omitted, it is the sum across the given versions.
     """
     denominator = (
         all_by_bucket

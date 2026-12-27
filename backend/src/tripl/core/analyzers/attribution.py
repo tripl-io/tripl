@@ -1,28 +1,13 @@
-"""Why did it change? Contribution breakdown of a flagged bucket (F02, #255).
+"""Pure contribution breakdown and release context for a flagged anomaly bucket.
 
-Pure functions only — no database access — so the arithmetic is unit-testable
-and shared by the metrics worker (which stores the result with the anomaly at
-detection time) and the demo seeder.
+For one column: ``delta = actual_total - expected_total``, each value's baseline
+share ``baseline_v / baseline_total`` scales ``expected_total`` to ``expected_v``,
+and ``contribution_v = actual_v - expected_v``. ``Other`` absorbs the remainder
+so contributions sum to ``delta`` and is never ranked. ``explained_share`` is the
+same-sign top-value sum divided by ``delta`` (clipped to 0..1).
 
-The model, for ONE flagged bucket of ONE scope and ONE breakdown column:
-
-* ``delta = actual_total - expected_total`` — the anomaly row's own numbers;
-* each value's baseline share ``share_v = baseline_v / baseline_total``, read off
-  the buckets before the flagged one;
-* ``expected_v = expected_total * share_v`` and ``contribution_v = actual_v -
-  expected_v``;
-* an ``Other`` bucket takes whatever the named values leave, so the
-  contributions of a column ALWAYS sum to ``delta`` — values the breakdown
-  rolled into its own "Other" row, values that never reached the breakdown, and
-  any gap between the breakdown's sum and the scope total all land there;
-* ``explained_share`` is the part of ``delta`` the column's top values explain:
-  the sum of their contributions that point the same way as ``delta``, divided
-  by ``delta``, clipped to 0..1.
-
-Columns are STORED ranked by their top value's absolute contribution; the
-headline quotes the column with the highest ``explained_share``
-(``attribution_headline``). ``Other`` is never a ranked value: it has no
-filter to open and says nothing about where the change came from.
+Columns are stored ranked by top-value ``|delta|``; :func:`attribution_headline`
+quotes the column with the highest ``explained_share``.
 """
 
 from __future__ import annotations
@@ -137,13 +122,12 @@ def column_contributions(
     baseline_total: float | None = None,
     top_n: int = TOP_VALUES,
 ) -> ColumnContribution | None:
-    """Split ``actual_total - expected_total`` across one column's values.
+    """Split ``actual_total - expected_total`` across one column's named values.
 
-    ``actual_by_value`` / ``baseline_by_value`` hold NAMED values only; a
-    breakdown's own "Other" row is left out and falls into the remainder.
-    ``baseline_total`` is the denominator of the baseline shares — the scope's
-    total over the baseline buckets. It defaults to the named values' baseline
-    sum. Returns ``None`` when there is no baseline to take shares from.
+    The caller must leave the breakdown's own "Other" row out of both maps, or it is ranked
+    as a named value. Pass the scope's total over the baseline buckets as ``baseline_total``:
+    the default, the sum of the named values, overstates their shares when some traffic is
+    unnamed. Returns ``None`` when ``baseline_total <= 0``.
     """
     if baseline_total is None:
         baseline_total = math.fsum(baseline_by_value.values())
@@ -220,14 +204,11 @@ def _traffic_at_or_before(
 
 @dataclass(frozen=True)
 class ReleaseActivation:
-    """When a release crossed the activation gate, and from when that is KNOWN.
+    """When a release crossed the activation gate and when that becomes visible.
 
-    ``reached_at`` is the first bucket of the gate run (the release marker's
-    bucket). ``known_at`` is the first bucket by which a slice ending there
-    already shows the activation: the gate has held for ``min_buckets``
-    buckets AND the release has carried ``min_volume`` events. A flagged bucket
-    before ``known_at`` must not see the release — that would be the future
-    leaking into the past.
+    ``reached_at`` is the first bucket of the gate run; ``known_at`` is the
+    first bucket by which both ``min_buckets`` and ``min_volume`` are satisfied.
+    Never expose an activation to a bucket before ``known_at`` (no future leak).
     """
 
     version: str
@@ -270,14 +251,11 @@ def release_activations(
     min_volume: float = DEFAULT_MIN_RELEASE_VOLUME,
     prerelease_pattern: re.Pattern[str] | None = None,
 ) -> dict[str, ReleaseActivation]:
-    """Every release that shipped inside the slice — computed ONCE per run.
+    """Compute every release that shipped inside the slice in one pass.
 
-    The same rule as ``releases_to_annotate`` (absent from the slice's leading
-    buckets, then clears the activation gate on ``min_volume`` events), but over
-    the whole loaded slice, remembering from which bucket each activation is
-    visible. ``releases_to_annotate`` over the slice truncated at bucket ``B``
-    returns exactly the versions here with ``known_at <= B``, at the same
-    ``reached_at`` — so one pass serves every flagged bucket of the run.
+    Matches ``releases_to_annotate`` (absent in leading buckets, then clears the
+    activation gate and ``min_volume``) while recording ``known_at`` so callers
+    can filter ``known_at <= B`` per bucket without re-scanning.
     """
     buckets = sorted(all_by_bucket)
     leading = buckets[: max(min_buckets, 1)]
@@ -321,12 +299,10 @@ def release_context_at(
     window: timedelta,
     prerelease_pattern: re.Pattern[str] | None = None,
 ) -> ReleaseContext | None:
-    """The release that activated within ``window`` before the flagged bucket.
+    """Return the most recent release activated within ``window`` before ``anomaly_bucket``.
 
-    Only activations already visible at the flagged bucket (``known_at``) and
-    reached inside ``window`` before it count; the most recent one wins. The
-    share and the previous version read buckets at or before the flagged one
-    only.
+    Includes only activations with ``known_at <= anomaly_bucket``; share and
+    previous version read only buckets at or before ``anomaly_bucket``.
     """
     earliest = anomaly_bucket - window
     recent = [
@@ -428,12 +404,10 @@ def _headline_column(columns: list[Mapping[str, Any]]) -> Mapping[str, Any]:
 
 
 def _gross_movement(column: Mapping[str, Any], deltas: list[float], delta: float) -> float:
-    """``sum(|contribution|)`` over the column, ``Other`` included.
+    """Return ``sum(|contribution|)`` over the column including ``Other``.
 
-    The worker stores it as ``gross_movement``. A payload without it (written
-    before the field existed) falls back to the stored top values plus the rest
-    of the delta as one lump — a lower bound, so the guard only errs towards
-    quoting a value.
+    Uses stored ``gross_movement`` when present; otherwise computes a lower bound
+    from stored top values plus the remaining delta as one lump.
     """
     stored = _number(column.get("gross_movement"))
     if stored is not None:
@@ -444,20 +418,11 @@ def _gross_movement(column: Mapping[str, Any], deltas: list[float], delta: float
 def attribution_headline(
     payload: Mapping[str, Any] | None, direction: str | None = None
 ) -> str | None:
-    """``92% of the drop comes from platform = ios (−3,120 of −3,390)``.
+    """Format a one-line attribution headline from a stored payload, or ``None``.
 
-    Reads the STORED payload shape (``{delta, columns: [...], release}``):
-
-    * the column is the one with the highest ``explained_share``;
-    * the value is that column's largest value pointing the same way as the
-      delta; the percent is its delta over the scope's delta, clipped to 0..1
-      and rounded to a whole percent;
-    * when the column's gross movement (``sum(|contribution|)``) exceeds twice
-      ``|delta|``, or no value points the same way, the headline is
-      ``<Column> shifted in both directions; no single value explains the
-      <drop|spike>`` — no percent.
-
-    ``None`` when there is nothing to say (no delta, no column, no values).
+    Picks the column with highest ``explained_share`` and its largest same-sign
+    value. Reports a bidirectional mix shift (no percent) when gross movement
+    exceeds ``OFFSETTING_GROSS_RATIO * |delta|`` or no value matches sign.
     """
     if not payload or not isinstance(payload, Mapping):
         return None

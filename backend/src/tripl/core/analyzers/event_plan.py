@@ -1,26 +1,11 @@
-"""Plan the events a breakdown analysis WOULD produce, writing nothing.
+"""Pure event-planning logic shared by ``generate_events``, dry runs, and metrics collection.
 
-This is the pure half of :mod:`tripl.core.analyzers.event_generator`: a dry-run
-answers "what would this scan create?" through the *same* code a real run uses,
-and the metric collector names its rows with the same :func:`name_row`.
-
-The split is: everything from the breakdown rows up to and including the group
-rules is here; everything that touches a ``Session`` stays in
-``generate_events``. Two consequences worth naming:
-
-* the two ``ensure_variable`` calls become :class:`VariableNeed` entries on the
-  result, in first-seen order. Order is load-bearing — ``ensure_variable``
-  creates a variable with the FIRST type it is asked for and registers it on the
-  index — so this is an ordered, de-duplicated list and not the ``set`` an
-  earlier sketch called for;
-* ``normalize_variable_tokens`` is NOT applied here. It rewrites raw path tokens
-  to a variable's display name and needs the session-built index; it also runs
-  strictly after the event name is built, so nothing here depends on it.
-
-The event name is built from columns that have a field definition, which is why
-``field_ids`` is the input rather than the ``FieldDefinition`` objects: a caller
-planning a *hypothetical* catalog (the dry-run) can mint ids for fields the run
-would create, and a caller writing a real one passes the ids it already has.
+Covers everything from breakdown rows through group rules with no ``Session``:
+- ``variables_needed`` is ordered first-seen (not a set) because
+  ``ensure_variable`` registers each variable with its first inferred type.
+- ``normalize_variable_tokens`` runs only in ``generate_events`` after naming,
+  so event identities do not depend on variable display names.
+- Takes ``field_ids`` rather than ORM rows so dry runs can pass synthetic ids.
 """
 
 from __future__ import annotations
@@ -64,25 +49,17 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_EVENTS = 10000
 
 # How many available column names a NameFormatError lists before summarising.
-# ``user_facing_error`` truncates a curated message at 500 chars from the RIGHT,
-# so an uncapped list on a wide table pushes the missing key — the only
-# actionable part — out of the persisted message.
+# A wide table can have hundreds of columns, and a longer list is unreadable.
+# ``_NAME_FORMAT_ERROR_BUDGET`` caps the length in characters.
 _AVAILABLE_KEYS_IN_ERROR = 10
 
-# The same 500 chars, as a character budget rather than a name count. A count
-# alone is not enough: ten 60-character column names still overrun the cap, and
-# the truncation lands mid-token and eats the "… and N more" tail that tells the
-# operator the list was summarised at all.
-#
-# Declared here rather than imported: this is ``core``, which must never import
-# ``worker`` (``test_architecture``). The mirror is pinned by
+# Character budget matching ``user_facing_error``'s 500-char right-truncation
+# cap so long column names do not clip the "… and N more" tail. Declared here
+# because ``core`` cannot import ``worker``; pinned by
 # ``test_name_format_errors.test_error_budget_mirrors_the_curated_cap``.
 _NAME_FORMAT_ERROR_BUDGET = 500
 
-# The ``{key}`` grammar has exactly one definition, in ``core.name_template``.
-# It used to be re-declared here and in worker/tasks/metrics/generation.py, held
-# in step by a comment in name_template's docstring saying the three "MUST stay
-# identical" — which is the drift this repo keeps paying for (Copilot, PR #74).
+# Single ``{key}`` grammar imported from ``core.name_template``.
 _FMT_PATTERN = NAME_FORMAT_PATTERN
 
 # Database limit on ``events.name``.
@@ -117,36 +94,20 @@ def truncate_event_name(name: str) -> str:
 
 
 def unnamed_skip_detail(count: int) -> str:
-    """What ``plan_events`` says about the rows it refused to name.
+    """Format the summary line for rows skipped with an empty derived event name.
 
-    Reaches the run report through ``generate_events``' ``details.extend`` and
-    the dry-run's ``warnings``, so both surfaces disclose the skip without either
-    of them re-deriving the rule. Agreement is spelled out because this is copy
-    an operator reads, and "1 rows" is a defect already fixed on the other
-    side of the wire.
-
-    Public because a grouped dry run plans once PER EVENT TYPE and has to sum the
-    per-plan counts into one sentence (``worker.tasks.scan_dry_run``). Summing
-    there and calling back here keeps the pluralised copy in one place; deriving
-    the aggregate string at the call site is how "1 rows" comes back.
+    Shared by ``plan_events`` and grouped dry runs (``worker.tasks.scan_dry_run``)
+    so both surfaces use identical pluralized copy.
     """
     noun = "row" if count == 1 else "rows"
     return f"Skipped {count} {noun} whose derived event name was empty"
 
 
 def absent_json_path_detail(keys: Sequence[str]) -> str:
-    """What ``plan_events`` says about a dotted placeholder no row carried.
+    """Format the warning line for dotted JSON format keys absent from every row.
 
-    The disclosure half of ``json_name_format_keys``' seed. Seeding ``""`` keeps
-    a quiet window collecting, but a path that NO row carried is
-    also what a producer-side rename or a typo in the format looks like, and
-    that renders every affected event name with an empty segment — a different
-    identity, silently, for as long as nobody notices. The run cannot tell the
-    two apart, so it reports rather than guesses: the operator reads the line and
-    decides whether the path is gone or the window was simply quiet.
-
-    Pluralised in one place for the same reason as ``unnamed_skip_detail``:
-    "1 paths" is a defect already fixed on the other side of the wire.
+    ``name_row`` renders such a key as an empty segment. The scan cannot tell a
+    quiet window from a renamed or mistyped path, so the operator must decide.
     """
     noun = "path" if len(keys) == 1 else "paths"
     segments = "an empty segment" if len(keys) == 1 else "empty segments"
@@ -157,44 +118,22 @@ def absent_json_path_detail(keys: Sequence[str]) -> str:
 
 
 def event_name_format_columns(event_name_format: str | None) -> set[str]:
-    """Columns an ``event_name_format`` builds the event name from.
+    """Return the placeholder keys an ``event_name_format`` references.
 
-    Shared with ``worker.utils.reserved_columns`` and the replay path in
-    ``worker.tasks.metrics.generation`` so none of them can disagree about what
-    a placeholder is: a column named here is the event's identity, which makes
-    it both something to enumerate (see ``name_columns`` below) and something
-    that must never be reserved away — reserving it skips its FieldDefinition,
-    and the name format is then evaluated without it.
+    The planner and the replay path in ``worker.tasks.metrics.generation`` use it to
+    enumerate identity columns at any cardinality. To decide which columns must not
+    be reserved or deleted, use :func:`name_format_base_columns`: a dotted key also
+    needs its base column.
     """
     return set(format_keys(event_name_format)) if event_name_format else set()
 
 
 def name_format_base_columns(event_name_format: str | None) -> set[str]:
-    """Warehouse columns a name format needs a FieldDefinition for.
+    """Return warehouse column names a format needs a ``FieldDefinition`` for.
 
-    Placeholders come from ``event_name_format_columns`` — the one ``{key}``
-    grammar — and are then reduced to their BASE column. A dotted placeholder
-    like ``{event.category}`` is resolved by walking JSON out of the ``event``
-    column, and the ``col.path`` keys below are assembled only from ``col_meta``
-    entries, which every column enters through ``field_ids.get(col_name)``.
-    So deleting the FieldDefinition for ``event`` kills ``{event.category}``
-    exactly as it kills ``{action}``, and reserving ``event`` away
-    from ``catalog_sync`` does the same thing by another route.
-
-    The FULL key is included as well, because a dot does not make a name a
-    path: a ClickHouse ``Nested`` column comes back as a column literally named
-    ``params.screen`` and its FieldDefinition is stored under that name. A
-    format ``{params.screen}`` over such a column needs ``params.screen`` itself
-    unreserved and undeletable; reducing it to ``params`` alone left it
-    reserved, so every run failed on the missing placeholder.
-    Returning both is safe either way: the full key of a JSON path names no
-    top-level column, and the base of a real dotted column names none either.
-
-    Lives beside ``event_name_format_columns`` because both consumers already
-    import from here — ``services.scans.scan_config_lookup`` (which guards field
-    deletion) and ``worker.utils.reserved_columns`` (which guards reservation).
-    Putting it in ``services`` would make the sync worker import an async-session
-    module for one pure string helper.
+    Returns both the base column before the first dot (for JSON paths) and the
+    full key (for dotted ClickHouse ``Nested`` columns like ``params.screen``).
+    Shared by ``services.scans.scan_config_lookup`` and ``worker.utils.reserved_columns``.
     """
     keys = event_name_format_columns(event_name_format)
     return {key.split(".", 1)[0] for key in keys} | set(keys)
@@ -204,46 +143,13 @@ def json_name_format_keys(
     event_name_format: str | None,
     col_meta: Mapping[str, Mapping[str, Any]],
 ) -> tuple[str, ...]:
-    """Dotted placeholders whose base column is a JSON column in *col_meta*.
+    """Return dotted format keys whose base column is JSON in ``col_meta``.
 
-    These are the keys a row may legitimately not carry. ``GROUP BY ALL`` over
-    ``JSONAllPaths`` gives a row that omits the key a group of its own, and the
-    key is then absent from that row's path list; seeding it empty makes an
-    absent JSON path behave exactly like a NULL regular column instead of
-    killing the whole scan on "references unknown keys".
-
-    Deliberately narrow at the COLUMN level. A dotted key whose BASE column is
-    missing from ``col_meta`` — its FieldDefinition was deleted, or the column
-    was reserved away — or that is not JSON is not seeded and still raises: that
-    failure is what the earlier fixes for it exist for.
-
-    Deliberately NOT narrowed at the PATH level, which is the question a reader
-    asks next. Nothing here checks that ``col.path`` is a path the scan collects
-    or that any row carried it, so a placeholder whose path the producer renamed
-    away — or simply mistyped — seeds ``""`` and renders as an empty segment
-    instead of raising. That is a considered trade, not an oversight:
-
-    * a path absent from the whole window is indistinguishable from a path
-      renamed away, and raising on it would stop all collection for a quiet
-      window — a known outage class;
-    * the obvious narrowing, "require the key to be in
-      ``meta['json_passthrough_paths']``", is wrong twice over. In the planner
-      that list is declared INTERSECT observed (see ``plan_column_meta``), so it
-      excludes a path the row does carry but the scan does not KEEP — rendered
-      as the ``${col.path}`` variable template, a supported configuration — and
-      the seed would go back to aborting the run for it. And the replay rebuild
-      in ``worker.tasks.metrics.generation`` fills the same key from the declared
-      map alone, so the planner and the collector would disagree about which
-      keys may be seeded, which is precisely how a row's volume becomes a shadow
-      candidate.
-
-    The silence is what is fixed instead: ``plan_events`` reports every dotted
-    placeholder that NO row of the analysis carried as a ``details`` line, so an
-    operator sees "rendered as an empty segment" rather than nothing at all.
-
-    Reads ``is_json`` with ``.get`` because the same helper runs against the
-    planner's ``col_meta`` and against the replay rebuild in
-    ``worker.tasks.metrics.generation``, which does not always set the key.
+    ``name_row`` fills these with ``""`` when a row lacks the path. A key whose
+    base column is missing or not JSON is left out, so the format raises unless a
+    column has that full name. Do not restrict the keys to ``json_passthrough_paths``:
+    a path absent from a quiet window would then fail the whole scan. ``plan_events``
+    reports the paths that no row carried.
     """
     if not event_name_format:
         return ()
@@ -279,13 +185,10 @@ OBJECT_PROPERTY_SCHEMA: dict[str, Any] = {"type": "object"}
 
 @dataclass(frozen=True)
 class PlannedEvent:
-    """One breakdown row resolved to an event identity and its field values.
+    """One breakdown row resolved to a scan identity and its field values.
 
-    ``name`` is the scan identity — the formatted name AFTER group rules, which
-    is what ``Event.source_name`` stores and what dedup keys on. There is one
-    entry per breakdown row, so the same ``name`` appears more than once whenever
-    rows collapse; collapsing them is the caller's job because "already in the
-    plan" means different things to a run and to a preview.
+    ``name`` is the post-group-rule ``Event.source_name``. One entry is emitted
+    per breakdown row; callers collapse duplicate names as needed.
     """
 
     name: str
@@ -313,16 +216,10 @@ class EventPlan:
 
 
 def _value_kind_for(observed_count: int, cardinality_threshold: int) -> str:
-    """Enumerable, or too many to list?
+    """Classify a true distinct count as ``low`` or ``high`` (0 maps to ``high``).
 
-    Zero observations is ``high`` — "nothing seen" is not "an empty enumeration".
-
-    Takes a COUNTED number of distinct values, and only a counted one. The JSON
-    path branch deliberately does not call this and hardcodes ``high`` instead:
-    its number comes from a capped sample, which can say "at least n" but never
-    "exactly n", and ``low`` is rendered to the reader as "All values". A future
-    caller holding a real COUNT(DISTINCT) is welcome here; one holding a sample
-    is not.
+    Use only for real distinct counts, never capped samples: JSON-path samples
+    hardcode ``high`` because ``low`` claims an exhaustive value list.
     """
     if 0 < observed_count <= cardinality_threshold:
         return VariableValueKind.low.value
@@ -341,45 +238,13 @@ def plan_column_meta(
     json_path_samples: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
     documented_json_paths: Collection[str] = (),
 ) -> tuple[dict[str, dict[str, Any]], list[VariableNeed], list[str], int]:
-    """Per-column metadata: is it JSON, is it enumerated, or is it templated.
+    """Build ``(col_meta, variables_needed, details, columns_analyzed)`` per column.
 
-    Returns ``(col_meta, variables_needed, details, columns_analyzed)``.
-
-    ``json_path_samples`` (``column -> path -> values``) is how a caller supplies
-    the observed values of a JSON-path variable. It is optional and defaults to
-    supplying none, in which case every such variable is planned exactly as this
-    function used to plan all of them — ``high``, zero observations, no values —
-    which is still what the dry-run and any caller without a sampler want.
-
-    Its SCOPE is not the scope of anything else here, which the code cannot show
-    and a reader will otherwise assume: a grouped scan calls this once per group
-    with that group's own ``BreakdownAnalysis``, so ``card_result.sample_values``
-    and every regular-column variable derived from it belong to the group —
-    while ``sync_catalog`` samples the JSON paths once for the whole scan config
-    and hands each group the same map (it argues out why at the call site). So a
-    JSON path's values are examples drawn from the config's rows, not an
-    enumeration of what this group emitted, and the ``high`` kind below is the
-    only claim they support.
-
-    The values have to be handed IN because they cannot be read off the rows this
-    function is given, and that is worth stating because reaching for the rows is
-    the obvious mistake. A JSON path mints a variable only when it is ABSENT from
-    ``json_value_index``, and that index is exactly the scan config's
-    ``json_value_paths`` — so the paths whose values the breakdown row carries and
-    the paths that become variables are complements, and the row can never hold a
-    value for a path that needs one. Widening the query to close the gap is worse
-    than useless: ``get_time_bucketed_counts`` groups by ALL selected columns, so
-    every added path becomes a grouping key that multiplies the result grain, and
-    overflowing ``metrics_row_limit`` raises rather than degrades — it would trade
-    missing values for a failed collection job.
-
-    Nested objects fold into ONE property each (owner decision 5, see
-    ``object_property_paths``): ``meta['json_object_paths']`` maps each folded
-    leaf to its object's path, and the object — not its leaves — is the
-    variable planned. The kept ``json_value_paths`` and the name format's
-    placeholders always stay dotted leaves. ``documented_json_paths`` (full
-    ``column.path`` tokens) are the JSON-path properties a person made their
-    own; the caller reads them off the catalog, and the fold keeps naming them.
+    ``json_path_samples`` holds config-wide examples, not this group's values, so
+    JSON-path variables are always ``high``. Do not add paths to the metric query to
+    get their values: every selected column is a grouping key, and exceeding
+    ``metrics_row_limit`` fails the collection. Nested objects fold into one property,
+    except kept paths, name-format keys and ``documented_json_paths``.
     """
     col_meta: dict[str, dict[str, Any]] = {}
     variables_needed: list[VariableNeed] = []
@@ -436,22 +301,11 @@ def plan_column_meta(
 
         fd_id = field_ids.get(col_name)
         if fd_id is None:
-            # A grouped scan reads one flat table, so this pass sees every
-            # column of the query even when the event type in hand uses only a
-            # few. Staying silent about a column that held NOTHING for these
-            # rows keeps the warning meaningful: an undeclared column that DOES
-            # carry data is a real plan gap and still reports.
-            # ``count`` excludes NULLs, so 0 means no value in any row here.
-            #
-            # A RESERVED column is the other false positive: app_version,
-            # platform and the event-group-rule columns are metric dimensions or
-            # identity inputs, and ``reserved_catalog_columns`` is precisely what
-            # kept them from ever getting a FieldDefinition. Reporting that as a
-            # plan gap sent a fresh demo's first scan out claiming six missing
-            # fields when one was missing. Only the MESSAGE is
-            # suppressed — a reserved column that does carry a FieldDefinition
-            # (an older project, declared before the column was reserved) falls
-            # through to the normal path and collects values exactly as before.
+            # Do not warn about a column with no value in these rows (``count``
+            # excludes NULLs): a grouped scan sees every column of the query, even
+            # those this event type never uses. Do not warn about a ``reserved``
+            # column: it is kept out of the catalog on purpose. A reserved column
+            # that has a FieldDefinition is processed normally below.
             if card_result.count > 0 and col_name not in reserved:
                 details.append(f"Skipped column {col_name!r}: no matching field definition")
             continue
@@ -500,25 +354,9 @@ def plan_column_meta(
                     OBJECT_PROPERTY_SCHEMA if is_object else None,
                 ):
                     continue
-                # ``observed_count`` is "distinct values this SAMPLE showed", not
-                # a warehouse-wide count — the sampler stops at its own limit, so
-                # the kind it implies is a floor. An honest floor still beats the
-                # ``high``/0/``[]`` this used to hardcode, which was the single
-                # reason a scheduled scan could never show a JSON path's values.
-                # Nothing regresses on a thin sample either:
-                # ``ContextFacts.fold`` max()es the count
-                # and keeps an existing ``high`` row high.
-                # Sampled values are ALWAYS ``high``, however few come back, and
-                # this is the one place the JSON branch must NOT borrow the
-                # regular column's rule. ``low`` is a claim of exhaustive
-                # enumeration — the popover renders it as "All values" — and a
-                # regular column earns it from ``var.distinct_count``, a real
-                # COUNT(DISTINCT) over the window. The sampler has no such
-                # number: it reports the distinct values seen in a capped handful
-                # of rows, capped again at the sample limit, so three values back
-                # means "at least three", never "exactly three". Calling that
-                # ``low`` would make the badge promise a complete list nothing
-                # ever counted. "Examples" is what these are.
+                # Sampled JSON values are always ``high``: the sampler returns
+                # capped examples rather than a true COUNT(DISTINCT), so ``low``
+                # ("All values") would falsely claim an exhaustive enumeration.
                 sampled = list(path_samples.get(path) or ())
                 value_kind = VariableValueKind.high.value
                 variable_observations.append(
@@ -613,12 +451,10 @@ class NamedRow:
 def name_row(
     row: Sequence[object], col_meta: Mapping[str, Mapping[str, Any]], naming: RowNaming
 ) -> NamedRow | None:
-    """The event identity of one warehouse row; ``None`` when no column resolves.
+    """Derive one warehouse row's event identity, or ``None`` if no column resolves.
 
-    The planner mints ``Event.source_name`` with this and the metric collector
-    looks rows up by it, so a row always gets the name its event was stored
-    under. The collector runs it per row: anything only the planner needs (the
-    folded JSON template) is left to the planner.
+    Shared by ``plan_events`` and the metric collector so stored ``source_name``
+    values match lookup keys. Leaves folded JSON templates to ``plan_events``.
     """
     values: dict[str, str] = {}
     json_cells: dict[str, JsonCell] = {}
@@ -729,20 +565,11 @@ def plan_events(
     json_path_samples: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
     documented_json_paths: Collection[str] = (),
 ) -> EventPlan:
-    """Resolve breakdown rows into event identities. Writes nothing.
+    """Resolve breakdown rows into planned event identities without DB writes.
 
-    ``max_events`` defaults to *no cap* on purpose. ``generate_events`` counts
-    the events it actually CREATES, which is a different population from the
-    distinct names in the plan (a re-scan creates none of them), so capping here
-    on the caller's behalf would silently drop rows that would have refreshed an
-    existing event's field values. The dry-run, which has no such distinction,
-    passes :data:`DEFAULT_MAX_EVENTS` and reads :attr:`EventPlan.truncated`.
-
-    A JSON column's stored template folds nested objects into one token each,
-    but the event NAME is still built from the unfolded leaf template: without
-    a name format the name embeds the column's template, and it is the scan
-    identity (``source_name``) the metric collector rebuilds from leaf paths.
-    Folding it too would re-mint every such event under a new identity.
+    ``max_events`` defaults to uncapped (``generate_events`` caps created rows;
+    dry runs pass :data:`DEFAULT_MAX_EVENTS`). Names use unfolded leaf templates
+    (matching collector ``source_name``), while stored JSON values fold objects.
     """
     col_meta, variables_needed, details, columns_analyzed = plan_column_meta(
         analysis,
@@ -820,28 +647,10 @@ def plan_events(
                 value = group_match.field_value_overrides.get(col_name, value)
             field_values.append((meta["fd_id"], col_name, value))
 
-        # A derived name of exactly "" is not an event, it is a row the rest of
-        # the pipeline already ignores. The metric collector gates
-        # on ``if event_name:`` in ``worker.tasks.metrics.chunk_processing`` and
-        # twice in ``metric_rows``, so a catalog row minted under an empty name
-        # can never take a metric point, never be matched and never be
-        # reconciled — it is dead the moment it is written, and it renders as a
-        # zero-width unlabelled link. Skipping here makes the planner and the
-        # collector agree.
-        #
-        # The test is FALSINESS: not ``.strip()``, not "any empty segment", and
-        # widening it in either direction is the bug this comment exists to
-        # prevent. The collector's gate is falsiness too, so a whitespace-only or
-        # ``"::"``-shaped name skipped HERE would still be derived THERE, miss
-        # ``events_by_name``, miss ``archived_identities``, and file real traffic
-        # as an unplanned shadow candidate. ``"::"`` and ``"onboarding:start:"``
-        # are real identities with a purpose-built rendering (the frontend's
-        # ``EventName`` paints each empty piece as ∅) — ugly, not broken.
-        #
-        # Placed AFTER the group rules because a rule may legitimately rescue an
-        # empty derived name into a real one (``_event_generator_merge`` skips
-        # any rule whose own name is blank), and BEFORE ``distinct_names`` so a
-        # skipped row does not consume the dry-run's ``max_events`` budget.
+        # Skip only ``""`` (strict falsiness, not ``.strip()`` or empty segments
+        # like ``"::"``) to match the collector's ``if event_name:`` gate in
+        # ``chunk_processing`` and ``metric_rows``. Must run after group rules
+        # (which can rescue empty names) and before ``distinct_names``.
         if not event_name:
             unnamed_rows += 1
             continue
@@ -872,13 +681,10 @@ def plan_events(
 
 
 def breakdown_row_count(analysis: BreakdownAnalysis, row: tuple[object, ...]) -> int | None:
-    """The ``_cnt`` every adapter appends last to a GROUP BY ALL row.
+    """Extract the trailing ``_cnt`` column appended by ``BaseAdapter.get_full_breakdown``.
 
-    ``None`` when the row carries no count column at all — hand-built analyses in
-    tests do that, and guessing ``row[-1]`` there would report a column VALUE as
-    a row count. The contract is ``BaseAdapter.get_full_breakdown``: the count is
-    appended after the regular, JSON-path and kept-JSON-value columns, and every
-    adapter orders by it descending.
+    Returns ``None`` when ``row`` carries no trailing count column (such as
+    hand-built test rows) or the final cell is non-numeric.
     """
     row_width = len(analysis.reg_names) + len(analysis.json_names) + len(analysis.json_value_names)
     if len(row) <= row_width:
@@ -899,30 +705,11 @@ def raw_values_from_row(
     event_type_column: str | None,
     time_column: str | None,
 ) -> dict[str, str]:
-    """What an event group rule may match on, for one breakdown row.
+    """Extract all row values for group-rule matching, including reserved columns.
 
-    EVERY column of the row, not only the ones that earned a FieldDefinition:
-    the columns rules are usually keyed on — the event type column, and the rule
-    columns themselves — are exactly the ones ``reserved_catalog_columns`` denies
-    one.
-
-    Keyed off index maps rather than a :class:`BreakdownAnalysis` so the sync
-    worker, which never has one, calls the same code.
-
-    EVERY declared path is written, including the ones this row does not carry —
-    those come back from ``toJSONString`` as the literal string ``"null"`` and
-    are kept as ``"null"``. Skipping them would make the collector's dict differ
-    from the planner's, which is a known divergence, so the
-    absent paths are cheap here rather than absent.
-
-    Cost matters: the metric collector calls this once per row, three times per
-    chunk, with ``metrics_row_limit`` (100k) rows per chunk and a replay-widened
-    path map that reaches hundreds of entries. So the declared paths are walked
-    ONCE per row — not once per JSON column over all of them — and the ``"null"``
-    of an uncarried path short-circuits ``json.loads``. Splitting the path on its
-    FIRST dot to find the column is the convention everywhere else
-    (``group_json_value_paths``, ``name_format_base_columns``): a warehouse
-    column whose own name contains a dot is not addressable by this pipeline.
+    Takes index maps so the sync metric collector runs the same code without a
+    :class:`BreakdownAnalysis`. Keeps absent declared JSON paths as ``"null"``
+    (short-circuiting ``json.loads``) so planner and collector dicts match.
     """
     values: dict[str, str] = {}
 
@@ -959,14 +746,10 @@ def raw_values_from_row(
 
 
 def _summarize_keys(kwargs: dict[str, str], budget: int) -> str:
-    """The available keys, capped so the missing key AND the tail survive truncation.
+    """Format available keys within ``_AVAILABLE_KEYS_IN_ERROR`` and ``budget`` chars.
 
-    Two caps, both load-bearing. ``_AVAILABLE_KEYS_IN_ERROR`` keeps the list
-    readable; ``budget`` keeps it inside what ``user_facing_error`` will persist.
-    A count alone is not enough — ten long column names still overrun 500 chars,
-    and because that truncation cuts from the RIGHT it lands mid-name and takes
-    the "… and N more" tail with it, so the operator cannot tell the list was
-    summarised.
+    The character budget keeps long column names from being right-truncated by
+    ``user_facing_error`` before the "… and N more" tail.
     """
     names = sorted(kwargs)
     if not names:
@@ -1006,16 +789,9 @@ def _apply_name_format(fmt: str, kwargs: dict[str, str]) -> str:
 
     result = _FMT_PATTERN.sub(_replacer, fmt)
     if missing:
-        # The message MUST start with "Scan failed" — frontend/src/lib/scanError.ts
-        # only passes a backend message through verbatim when it does, and without
-        # the prefix this self-diagnosing line degrades to a bare "Scan failed."
-        # in the UI, which is the outage this fixes. Missing keys come
-        # first and the available list is capped because ``user_facing_error``
-        # truncates from the right at 500 chars, and a wide warehouse table can
-        # supply hundreds of column names.
-        #
-        # De-duplicated in first-seen order: "{action} / {action}" is one broken
-        # column, and naming it twice reads as two separate problems.
+        # Prefix ``"Scan failed"`` is required by ``frontend/src/lib/scanError.ts``
+        # to surface the message verbatim. Missing keys come first (deduped) because
+        # ``user_facing_error`` truncates at 500 characters from the right.
         unique_missing = list(dict.fromkeys(missing))
         head = (
             f"Scan failed: the event name format references unknown keys: "

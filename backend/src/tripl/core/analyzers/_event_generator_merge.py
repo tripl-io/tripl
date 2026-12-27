@@ -49,29 +49,15 @@ from tripl.models.variable_value_drift import VariableValueDrift
 # caller holding a ``ScanConfig`` should pass ``config.cardinality_threshold``.
 DEFAULT_CARDINALITY_THRESHOLD = 100
 
-# A group merge only ever advances the PROGRESSION axis —
-# draft -> in_review -> ready_for_dev -> implemented -> live. It never puts the
-# surviving event INTO a retired state, and never takes one OUT of one: folding
-# a retired member in is not a statement about the group's own retirement, the
-# way ``_move_superseded_pointers`` argues for the successor pointer.
-#
-# ``event_status_rank`` cannot express that by itself, and must not be made to:
-# it deliberately orders retirement ABOVE ``live`` (live: 4, deprecated: 5,
-# archived: 6) so that a closing implementation ticket cannot drag an already
-# retired event back to ``implemented`` (``worker/tasks/implementation_tickets``).
-# Ranking is right there and wrong here, so this side excludes the retired band
-# rather than reorder the shared table.
+# Retired statuses are excluded from merge progression: merging never moves a
+# survivor into or out of ``deprecated``/``archived``. ``event_status_rank``
+# ranks retired states above ``live`` for ticket sync, so keep them partitioned here.
 _RETIRED_STATUSES = frozenset({_ES.deprecated.value, _ES.archived.value})
 
-# The other half of that partition, derived from the model instead of listed so
-# a status added to ``EventStatus`` cannot land outside both bands: every status
-# the model defines is either retired or somewhere on the progression axis, and
-# ``event_status_rank`` totally orders THAT half — draft 0 < in_review 1 <
-# ready_for_dev 2 < implemented 3 < live 4. "Furthest along" means the maximum
-# over that total order, and a maximum is commutative: a family merges to the
-# same survivor status whichever member the loop reaches first, because a
-# retired member folds in as a no-op and every other one folds in as a max.
-# ``test_group_merge_status_progression`` pins the partition, the order, and the commutativity.
+# Non-retired progression statuses, totally ordered by ``event_status_rank``
+# (draft 0 < in_review 1 < ready_for_dev 2 < implemented 3 < live 4). Taking the
+# max over this band while treating retired members as no-ops makes merging
+# commutative regardless of loop order.
 _PROGRESSION_STATUSES = frozenset(status.value for status in _ES) - _RETIRED_STATUSES
 
 # Where an auto-generated group row starts: the same place ``generate_events``
@@ -169,34 +155,11 @@ def apply_event_group_rules(
         if not rule_matched:
             continue
 
-        # The override keeps the condition's OWN key, dotted or not, because both
-        # sinks apply it by exact lookup into their own key space —
-        # ``plan_events`` by ``col_meta`` key, ``_create_group_event_from_source``
-        # by FieldDefinition name — and that makes a dotted key self-limiting. It
-        # lands only where a column or a field is named exactly that, which is
-        # where it belongs: a ClickHouse ``Nested`` member arrives as
-        # ``params.key``, gets a FieldDefinition under that name, and is offered to
-        # the conditions above under the same name by
-        # ``_event_values_for_group_matching``. That field must show the pattern it
-        # was grouped by, like every other matched field. Against a JSON PATH the
-        # same key is simply inert: nothing is named ``payload.action``, so no
-        # lookup ever finds it.
-        #
-        # What must never happen is the reduction ``name_format_base_columns``
-        # performs next door. ``payload`` IS a key, and its value is the JSON
-        # template ``build_json_value`` produced, so writing the regex literal
-        # there strips every ``${payload.path}`` token at once and
-        # ``_move_variable_contexts`` below then deletes each context whose target
-        # value no longer names its variable — a column's whole observed-value
-        # surface for one grouped scan. ``reserved_catalog_columns`` refuses the
-        # same reduction on its own side: the two key spaces are one rule, and
-        # matching a dotted key is not a licence to shorten it.
-        # Both spellings of the identity pseudo-column are excluded, not just
-        # the underscored one: ``_event_values_for_group_matching`` sets
-        # ``event_name`` alongside ``__event_name``, and the rule editor offers
-        # ``event_name`` FIRST — so the obvious choice used to write an override
-        # under a key that names no field. Harmless only because the lookup is
-        # exact and nothing is usually called ``event_name``.
+        # Keep each condition's exact key without shortening dotted names:
+        # ClickHouse Nested fields (``params.key``) match directly, while JSON
+        # path keys (``payload.action``) stay inert instead of overwriting the
+        # ``payload`` JSON template and stripping its ``${...}`` tokens. Exclude
+        # both identity pseudo-columns (``__event_name`` and ``event_name``).
         overrides = {
             field_name: f"/{pattern}/"
             for field_name, pattern, matched in condition_results
@@ -248,10 +211,9 @@ def merge_existing_events_for_group_rules(
         if not field_definitions:
             continue
 
-        # Same load and same adoption rule as ``generate_events``: this used to
-        # adopt EVERY NULL row and file it last-wins, which under
-        # ``uq_event_scan_identity`` is an UPDATE the flush refuses whenever
-        # two NULL rows share a name, killing the apply-groups job.
+        # Winner order decides which NULL-identity row adopts a shared name, and
+        # must match ``generate_events``. ``index_events_by_identity`` adopts only
+        # one row per name, which keeps ``uq_event_scan_identity`` satisfied.
         existing_events = (
             session.execute(
                 select(Event)
@@ -347,18 +309,9 @@ def _merge_existing_grouped_events(
                 next_event_order += 1
             existing_by_identity[match.event_name] = target
         if _is_archived(target):
-            # The group event itself is archived. Merging into it would rewrite
-            # this source and then DELETE it, destroying a live row so that its
-            # volume could land on one the user has retired.
-            #
-            # Skipping does NOT leave the source's volume reported under the
-            # source: ``event_plan.name_row`` applies the same group rules
-            # at collection time, so incoming rows carry the GROUP name either
-            # way. What skipping buys is that the catalog row survives and the
-            # volume is accounted as archived-and-still-arriving
-            # rather than vanishing with a deleted row. Creating a second, live
-            # group event under that name is not an option either — it is the
-            # same identity as the archived one.
+            # Never merge a live event into an archived group target: deleting
+            # the source would destroy live catalog history. Incoming traffic
+            # still resolves to the group name via ``event_plan.name_row``.
             continue
 
         if target.id == source.id:
@@ -405,13 +358,10 @@ def _create_group_event_from_source(
     field_value_overrides: dict[str, str],
     order: int,
 ) -> tuple[Event, bool]:
-    """Mint the group event ``source`` is folded into; ``(row, created)``.
+    """Mint the group event ``source`` is folded into; return ``(row, created)``.
 
-    ``created`` is False when another writer claimed ``group_name`` under this
-    type between the caller's load and the INSERT (see
-    ``insert_event_claiming_identity``): the holder comes back untouched, with
-    none of the source's field values copied onto it — those belong to the row
-    that created the group, and the merge that follows carries everything else.
+    When another writer claims ``group_name`` concurrently, returns
+    ``(holder, False)`` without copying ``source``'s field values onto it.
     """
     target, created = insert_event_claiming_identity(
         session,
@@ -424,27 +374,10 @@ def _create_group_event_from_source(
             source_name=group_name,
             description="Auto-generated event group from data source scan",
             order=order,
-            # The group row is auto-generated under a name the user never
-            # retired, so minting it retired asserts a retirement nobody made.
-            # It starts where every other scan-minted event starts instead
-            # (``generate_events`` mints ``in_review`` too), and it starts there
-            # UNCONDITIONALLY rather than at the status of whichever member
-            # happened to mint it.
-            #
-            # That member is merged into this row moments later like any other,
-            # so a non-retired member's status reaches the survivor through the
-            # fold in ``_merge_event_into_group`` regardless. Copying it here
-            # only ever mattered when every non-retired member of the family sat
-            # BELOW this floor — all of them ``draft`` — where the fold cannot
-            # lift the row back up: the group was then born ``draft`` and
-            # silently skipped the review queue the scan's own rows start in,
-            # or, with a retired member in the family, born ``draft`` or
-            # ``in_review`` depending on which row the walk reached first — the
-            # walk being ordered by ``last_seen_at`` and nothing else.
-            # A constant floor over a commutative fold is the
-            # whole of the determinism.
-            # ``sunset_at`` and ``superseded_by_event_id`` are deliberately not
-            # copied over for the same reason ``_RETIRED_STATUSES`` exists.
+            # Always start at ``in_review`` (not ``source.status``) so the fold
+            # in ``_merge_event_into_group`` is deterministic and never mints a
+            # group as ``draft`` or retired. Do not copy ``sunset_at`` or
+            # ``superseded_by_event_id``.
             status=_MINTED_GROUP_STATUS.value,
             last_seen_at=source.last_seen_at,
             metric_breakdown_columns=list(source.metric_breakdown_columns or []),
@@ -518,26 +451,18 @@ def _merge_event_into_group(
     _move_variable_event_overrides(session, source=source, target=target)
     _move_variable_value_drifts(session, source=source, target=target)
     _move_property_drifts(session, source=source, target=target)
-    # Everything above re-points a real foreign key. This carries the references
-    # that are event ids stored as STRINGS or inside JSON lists, which no
-    # database reflection can find and which therefore went unnoticed until the
-    # FK ledger was written out by hand.
+    # Re-point non-FK event references stored as strings or inside JSON lists.
     move_dangling_event_references(session, source=source, target=target)
-    # Only an item whose scope IS the event names it in ``scope_ref``. Other
-    # scopes that carry ``event_id`` keep their own reference — a value-drift
-    # item's ``scope_ref`` is the drift id and its ``scope_name`` names the
-    # variable — so rewriting those would break the Inbox label, search and the
-    # rule-state lookup keyed on the drift. They are re-pointed
-    # by ``event_id`` alone.
+    # Only event-scoped items name the event in ``scope_ref``/``scope_name``;
+    # other scopes (such as value drift) keep their own ``scope_ref`` and update
+    # ``event_id`` alone.
     session.execute(
         update(AlertDeliveryItem)
         .where(
             AlertDeliveryItem.event_id == source.id,
             AlertDeliveryItem.scope_ref == str(source.id),
         )
-        # ``scope_name`` is String(255) and ``Event.name`` is String(500), so
-        # merging into a long-named survivor used to fail this UPDATE on
-        # Postgres.
+        # ``scope_name`` is String(255) while ``Event.name`` is String(500).
         .values(
             event_id=target.id,
             scope_ref=str(target.id),
@@ -578,13 +503,10 @@ def _move_event_meta_values(session: Session, *, source: Event, target: Event) -
 
 
 def _target_value_names_variable(variable: Variable | None, target_value: str | None) -> bool:
-    """Whether a context carried onto the target would still assert a true reference.
+    """Return whether ``target_value`` still references ``variable`` via any token.
 
-    Group rules can replace a field value wholesale (``field_value_overrides``),
-    and a context migrated onto a literal would claim a reference that is not
-    there. Attribution uses the same "any of the variable's tokens" rule as
-    ``record_variable_contexts``, so a display name that was slugged away from
-    its raw path still matches through ``source_name``/``bindings``.
+    Uses ``VariableIndex.tokens_of`` (matching ``record_variable_contexts``) so
+    contexts are dropped when group-rule overrides replace a token with a literal.
     """
     if variable is None or target_value is None:
         return False
@@ -598,31 +520,11 @@ def _move_variable_contexts(
     target: Event,
     cardinality_threshold: int,
 ) -> None:
-    """Carry the source's observed variable contexts onto the surviving event.
+    """Migrate ``source``'s ``VariableValue`` contexts onto ``target`` before delete.
 
-    A ``VariableValue`` says "this event field's value references ``${var}``, and
-    here is what was observed for it". ``VariableValue.event_id`` is
-    ``ondelete="CASCADE"``, so before this existed the contexts died with
-    ``session.delete(source)`` and were never rebuilt — a later scan only records
-    a context when the CURRENT run observes that (event, field) pair, so a
-    variable whose key had stopped arriving lost its values permanently. That is
-    eighteen production variables that a live event's field value
-    still names, with an empty ``/values`` list behind an HTTP 200.
-
-    Three cases, in the order the code takes them:
-
-    * **the target's value no longer names the variable** — drop the context;
-      see ``_target_value_names_variable`` for why a migrated context can stop
-      being true at all;
-    * **the target already has a context for that (variable, field)** — fold
-      through ``ContextFacts.fold``, then delete the source row.
-      ``uq_variable_value_context`` is the bare ``(variable_id, event_id,
-      field_definition_id)``, so a blanket ``UPDATE ... SET event_id`` would
-      raise on the second row instead;
-    * **otherwise** — re-point it.
-
-    Target-wins-then-fold matches ``_move_event_tags`` and
-    ``_move_event_meta_values`` directly above.
+    Drops contexts whose variable is no longer referenced in ``target``'s field
+    value. Folds collisions on ``uq_variable_value_context`` via
+    ``ContextFacts.fold`` and re-points non-colliding rows.
     """
     contexts = list(
         session.execute(select(VariableValue).where(VariableValue.event_id == source.id)).scalars()
@@ -664,14 +566,10 @@ def _move_variable_contexts(
 
 
 def _move_variable_event_overrides(session: Session, *, source: Event, target: Event) -> None:
-    """Carry hand-authored per-event value lists onto the surviving event.
+    """Carry hand-authored per-event overrides onto ``target`` before delete.
 
-    ``VariableEventValueOverride`` is written only through the API — the scan
-    pipeline never touches one — so letting it cascade away meant a scan
-    silently deleting a list a human typed. Target wins on collision
-    (``uq_variable_event_value_override`` is ``(variable_id, event_id)``) and
-    nothing is folded: two authored lists are two opinions, and merging them
-    would invent a third nobody wrote.
+    Target wins on ``uq_variable_event_value_override`` ``(variable_id, event_id)``;
+    two authored value lists are never merged.
     """
     claimed = {
         row.variable_id
@@ -692,13 +590,10 @@ def _move_variable_event_overrides(session: Session, *, source: Event, target: E
 
 
 def _move_variable_value_drifts(session: Session, *, source: Event, target: Event) -> None:
-    """Carry variable value-drift triage onto the surviving event.
+    """Carry variable value-drift triage onto ``target`` before delete.
 
-    A drift row carries ``accepted`` / ``snoozed`` / ``false_positive`` — a
-    decision a person made — and an ``accepted`` row is deliberately frozen
-    against rescan. Dropping it re-opens a question that was already answered.
-    Target wins on ``uq_variable_value_drift_context`` ``(variable_id,
-    event_id)``; the surviving event's own triage is the more recent judgement.
+    Preserves ``accepted``/``snoozed``/``false_positive`` decisions; target wins
+    on ``uq_variable_value_drift_context`` ``(variable_id, event_id)``.
     """
     claimed = {
         row.variable_id
@@ -717,11 +612,9 @@ def _move_variable_value_drifts(session: Session, *, source: Event, target: Even
 
 
 def _move_property_drifts(session: Session, *, source: Event, target: Event) -> None:
-    """Carry property-drift triage onto the surviving event (F23).
+    """Carry property-drift triage onto ``target`` before delete.
 
-    Same reasoning as ``_move_variable_value_drifts``: the row may hold a
-    person's decision. Target wins on ``uq_property_drift`` ``(variable_id,
-    event_id, kind)``.
+    Target wins on ``uq_property_drift`` ``(variable_id, event_id, kind)``.
     """
     claimed = {
         (row.variable_id, row.kind)

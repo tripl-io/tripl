@@ -1,12 +1,11 @@
-"""Near-duplicate matching over a catalog of event names (GH #265, F12).
+"""Near-duplicate matching over a catalog of event names.
 
-Pure, like :mod:`name_similarity` beneath it: the async API service and the
-sync scan dry run both hand it plain rows. Comparing every pair is quadratic,
-so a :class:`NameIndex` BLOCKS first — only names sharing a core token, the
-same token bag, or the same four-letter start are scored at all. A pair that
-shares none of those cannot reach the duplicate threshold on the lexical leg,
-and :func:`name_similarity.combined_score` never lets an embedding lift a pair
-from below :data:`MIN_LEXICAL_FOR_EMBEDDING`.
+Pure module shared by the async API and sync scan dry runs. Scoring every pair is
+quadratic, so :class:`NameIndex` scores only names that share a core token, the
+same token bag or the first four letters. This can miss a real duplicate: a typo
+in the first letters of a long one-word name leaves no shared key, even when the
+score would pass. An embedding never lifts a pair whose lexical score is below
+:data:`MIN_LEXICAL_FOR_EMBEDDING`.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from tripl.core.analyzers.name_similarity import (
     prepared_score,
 )
 
-#: The default duplicate threshold on the combined score (owner decision).
+#: Default duplicate threshold on the combined lexical + embedding score.
 DUPLICATE_THRESHOLD = 0.88
 #: The lowest lexical score an embedding cosine of 1.0 can lift to the threshold.
 MIN_LEXICAL_FOR_EMBEDDING = round(
@@ -86,10 +85,8 @@ def _slot_scored(a: PreparedName, b: PreparedName) -> bool:
 class NameIndex:
     """Catalog names blocked for fast neighbour lookup.
 
-    ``formats_by_type`` holds each event type's naming rule
-    (``event_name_format``) so a pair under one rule is scored slot by slot
-    (:func:`name_similarity.prepared_score`). Every entry is normalised and
-    split ONCE here; scoring reads the cached tokens.
+    ``formats_by_type`` maps event type ids to ``event_name_format`` so same-type
+    pairs score slot by slot. Names are normalized and split once at build time.
     """
 
     entries: list[CatalogName]
@@ -154,12 +151,10 @@ class NameIndex:
         limit: int = TOP_DUPLICATES,
         slot_threshold: float | None = None,
     ) -> list[Match]:
-        """Catalog names at or above ``threshold``: same type first, then by score.
+        """Return catalog matches at or above ``threshold``, same type first then by score.
 
-        A same-type match compared value by value under the type's naming rule
-        must reach ``slot_threshold`` (default ``threshold``) LEXICALLY — see
-        :func:`scored_pairs` — so a lexical-only first pass at a lower
-        ``threshold`` still keeps rule-built names apart.
+        Same-type slot-scored pairs must clear ``slot_threshold`` (default
+        ``threshold``) lexically so embeddings do not merge distinct rule values.
         """
         slot_floor = threshold if slot_threshold is None else slot_threshold
         excluded = set(exclude)
@@ -225,18 +220,11 @@ def scored_pairs(
     threshold: float = DUPLICATE_THRESHOLD,
     max_pairs: int = MAX_SCORED_PAIRS,
 ) -> tuple[list[tuple[tuple[uuid.UUID, uuid.UUID], float]], bool]:
-    """Same-type pairs whose LEXICAL score could still reach the threshold.
+    """Return same-type pairs whose lexical score can reach ``threshold``, plus truncated flag.
 
-    The first of two passes, so a caller can load embeddings for just these
-    events before scoring (:func:`cluster_pairs`). Only names of one event type
-    are compared: the identity lives inside a type. Pairs come back ordered
-    (:func:`ordered_pair`). At most ``max_pairs`` pairs are SCORED; the second
-    value says the budget ran out and the answer is partial.
-
-    A pair compared value by value under a naming rule must reach
-    ``threshold`` on its own: two rule-built names whose values differ are two
-    events, and an embedding of their near-identical documents must not merge
-    them.
+    Pass 1 of two-pass clustering so callers load embeddings only for surviving
+    events. Slot-scored pairs must clear ``threshold`` lexically without
+    embedding lift. Stops at ``max_pairs`` scored pairs and sets truncated=True.
     """
     pairs: list[tuple[tuple[uuid.UUID, uuid.UUID], float]] = []
     budget = max_pairs
@@ -266,8 +254,8 @@ def cluster_pairs(
 ) -> list[Cluster]:
     """Union-find over ``(pair, score)`` links at or above ``threshold``.
 
-    Sorted by the strongest link inside each cluster, then size. ``order``
-    (event id -> position) orders the members; unknown ids sort first.
+    Sorted by strongest link, then cluster size. ``order`` maps event ids to
+    positions for member ordering; unknown ids sort first.
     """
     parent: dict[uuid.UUID, uuid.UUID] = {}
     best: dict[uuid.UUID, float] = {}
@@ -324,17 +312,13 @@ def find_combinatorial_explosions(
     min_names: int = EXPLOSION_MIN_NAMES,
     max_reports: int = 5,
 ) -> list[Explosion]:
-    """Groups of more than ``min_names`` names that differ in exactly one rule slot.
+    """Find rule slots with more than ``min_names`` values while the other slots stay the same.
 
-    Only a naming rule can explode: without placeholders every name is typed
-    by a person or a plan, and many similar names there are a catalog, not a
-    high-cardinality column. A group means one slot carries a high-cardinality
-    value (an id, a price, a free-text label) into the event NAME.
-
-    ``cardinality_threshold`` is the scan's: a column with more distinct values
-    than it becomes a ``${...}`` template and cannot explode. So a group is
-    reported only while its distinct slot values still fit under the threshold
-    — the one case where lowering it is the fix.
+    Returns nothing without a ``rule``: similar names typed by people are a catalog,
+    not a high-cardinality column. Groups with more values than
+    ``cardinality_threshold`` are not reported. They can still be real explosions:
+    ``plan_column_meta`` enumerates a regular column named in the format at any
+    cardinality.
     """
     if rule is None:
         return []

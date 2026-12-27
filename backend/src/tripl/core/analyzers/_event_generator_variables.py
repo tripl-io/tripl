@@ -26,11 +26,9 @@ logger = logging.getLogger(__name__)
 VARIABLE_VALUE_SAMPLE_LIMIT = 20
 
 # The description every scan-created variable carries, and the only provenance
-# marker the model has — ``Variable`` has no ``created_by``, no ``origin`` and no
-# timestamps. Named here, at its single write site in ``ensure_variable``, so
-# ``core.variable_retirement`` can import the exact string it has to match
-# instead of keeping a second copy. A user who edits this description has taken
-# ownership of the row, which is exactly what retirement reads it for.
+# marker the model has: ``Variable`` has no ``created_by`` or ``origin`` column.
+# ``core.variable_retirement`` imports this exact string to match it. A user who
+# edits the description has taken ownership of the row, so it is not retired.
 SCAN_PROVENANCE_DESCRIPTION = "Auto-detected variable from data source scan"
 
 # One ``${token}`` grammar for the whole codebase, declared beside the ``{key}``
@@ -78,17 +76,13 @@ class ContextFacts:
     def fold(
         self, other: ContextFacts, *, cardinality_threshold: int, rescan: bool = False
     ) -> ContextFacts:
-        """This context with ``other``'s observations added.
+        """Return this context with ``other``'s observations added.
 
-        The union is counted before it is trimmed: ``values`` is what can be
-        shown, ``observed_count`` how many distinct values were seen. A ``low``
-        context promises the reader every value, so it is demoted past the
-        cardinality threshold, never at the sample cap.
-
-        ``rescan``: ``other`` is one run's window onto this stored context, not
-        a second context. A sampled JSON path always reads ``high``, so its kind
-        does not demote a stored enumeration; a window that saw no value changes
-        neither the list nor the kind; and a rate it measured replaces the old.
+        The union is counted before it is trimmed; past ``cardinality_threshold``
+        it turns ``high``. With ``rescan``, ``other`` is one run's window onto this
+        stored context. Its ``high`` kind alone does not demote a stored ``low``
+        list, because a sampled JSON path always reads ``high``. An empty window
+        keeps the stored list and kind. A newly measured presence rate wins.
         """
         merged = sample_variable_values(
             [*self.values, *other.values],
@@ -121,12 +115,11 @@ PendingVariableContexts = dict[VariableContextKey, ContextFacts]
 
 
 class VariableIndex:
-    """Token → Variable lookup across ``name``, ``source_name`` and ``bindings``.
+    """Token-to-Variable lookup across ``name``, ``source_name``, and ``bindings``.
 
-    Built once per generation run so scans adopt manually-created variables
-    (matched through user-editable bindings) instead of creating dotted-path
-    duplicates. When two variables claim the same token, the first by ``name``
-    ordering wins — adoption stays deterministic across runs.
+    Built once per run so scans adopt user variables by binding instead of
+    creating duplicates. When two variables claim one token, the first by ``name``
+    wins deterministically.
     """
 
     def __init__(self, variables: Sequence[Variable] = ()) -> None:
@@ -163,17 +156,11 @@ class VariableIndex:
 
     @staticmethod
     def source_tokens_of(variable: Variable) -> list[str]:
-        """Where this variable's value LIVES in the warehouse, most authoritative first.
+        """Return warehouse source tokens for ``variable``, most authoritative first.
 
-        The mirror of :meth:`tokens_of`, and the order is inverted on purpose.
-        ``tokens_of`` answers "which token names this variable", so it leads with
-        the editable display name; this answers "which warehouse column or JSON
-        path holds it", so it leads with ``source_name``, the identity the scan
-        wrote. Since ``derive_display_name`` began shortening scan-created names
-        (``property.Aalter`` -> ``aalter``), the two answers differ for most
-        variables, and code that needs the second must not reach for the first.
-        Same three fields and the same dedup as ``tokens_of`` -- only the
-        precedence changes, which is what keeps the pair consistent.
+        Inverts :meth:`tokens_of`: leads with ``source_name``, then ``bindings``,
+        then ``name``, because display names are shortened (for example,
+        ``property.Aalter`` becomes ``aalter``) and no longer name the warehouse path.
         """
         return VariableIndex._unique(
             [variable.source_name, *(variable.bindings or []), variable.name]
@@ -195,35 +182,17 @@ class VariableIndex:
         return list({id(variable): variable for variable in self._by_token.values()}.values())
 
     def excluded_ids(self) -> set[uuid.UUID]:
-        """Ids of the variables this run must not observe.
+        """Return every excluded variable id in the index, including shadowed ones.
 
-        Every scan-side WRITER already skips these one at a time — creation,
-        normalization, context recording — so the set is what a scan-side
-        DELETER needs: no run can re-record a row it takes from an excluded
-        variable. Read by ``sync_variable_contexts``, which
-        decides per row rather than per token and so cannot ask ``resolve``.
-
-        EVERY excluded variable the index was built from, not the excluded
-        subset of the token winners. Those differ whenever an earlier-sorted
-        sibling already claims every token an excluded variable names — a live
-        variable bound to the excluded one's display name is enough, and the API
-        accepts that binding because ``_check_binding_conflicts`` compares
-        against other variables' ``bindings`` and ``source_name`` and never
-        their ``name``. Reading the winners left such a variable out of the set,
-        and the deleter then took its rows on the next rewrite of their
-        ``(event, field)`` — the permanent, silent loss the set exists to
-        prevent, reappearing for exactly the variables hardest to notice.
-        Being shadowed is a fact about which variable answers a
-        token; it says nothing about whether a stored row can be restated, and
-        it cannot, because ``resolve`` hands ``record_variable_contexts`` the
-        shadowing sibling instead.
+        Scans never record contexts for an excluded variable, so a row deleted by
+        ``sync_variable_contexts`` would be lost for good. Do not derive this set from
+        ``_by_token``: it omits a variable whose tokens are all claimed by another.
         """
         return set(self._excluded_ids)
 
     def __len__(self) -> int:
-        # Callers gate work on ``if index and ...`` meaning "there are variables
-        # to match". A bare object is always truthy, so this has to exist for
-        # that reading to survive the index replacing a plain dict.
+        # Replay callers test the index for truth to mean "there are variables to
+        # match". Without ``__len__`` an empty index would be truthy.
         return len(self._by_token)
 
 
@@ -297,24 +266,14 @@ def sync_variable_contexts(
     excluded_variable_ids: Collection[uuid.UUID],
     cardinality_threshold: int,
 ) -> int:
-    """Bring the stored contexts in line with what this run observed.
+    """Bring stored ``VariableValue`` contexts in line with this run.
 
-    A stored row the run observed again is folded with the observation and
-    updated in place; ``contexts`` then holds the folded facts, which the drift
-    detectors read. A row the run did not restate is deleted only when its
-    ``(event, field)`` value was rewritten: the value may no longer name the
-    variable. Any other row is left alone.
-
-    A row of an excluded variable outlives a rewrite. The run may not observe
-    that variable, so it could never write the row back, and excluding one is
-    itself what rewrites the field (its token stops being normalized).
-
-    A first observation is not held back from the drift detector: a variable
-    with a documented list reports the whole backlog as novel, which is what
-    documenting a list asks for.
-
-    Returns how many rows were left holding a non-empty values list that is new
-    or changed; the scan publishes the sum as ``variable_values_written``.
+    Re-observed rows are folded in place, and ``contexts`` then holds the folded
+    facts for the drift detectors. An unobserved row is deleted only when its field
+    is in ``rewritten_fields``. Rows of excluded variables are always kept: this run
+    cannot record them again, and excluding a variable can itself rewrite the field
+    because its token is no longer normalized. Returns how many rows hold a
+    non-empty values list that is new or changed.
     """
     # Two single-column INs, not one composite: a composite sends a bind
     # parameter per key part, and a large scan's keys would pass PostgreSQL's
@@ -383,9 +342,8 @@ def record_variable_contexts(
 ) -> None:
     """Record one planned row's observations against ``event``.
 
-    ``presence`` (raw token -> rate) is ``fold_json_properties``' measure of
-    how often this row's identity carried each JSON path; a path it could not
-    measure is absent.
+    ``presence`` maps raw JSON-path tokens to their measured presence rate from
+    ``fold_json_properties``; unmeasured paths are omitted.
     """
     presence = presence or {}
     for field_definition_id, col_name, value in field_values:
@@ -433,37 +391,11 @@ def authored_token_observations(
     cardinality_threshold: int,
     field_definitions: Mapping[uuid.UUID, FieldDefinition],
 ) -> PendingVariableContexts:
-    """What the scan saw behind each field an author wrote as ``${variable}``.
+    """Collect raw values for fields authored as a single ``${variable}`` token.
 
-    ``record_variable_contexts`` only hears about a variable through the
-    column's ``variable_observations``, which the planner produces for a
-    high-cardinality column or a JSON path. A low-cardinality column gets its
-    literal value instead, so an event whose author wrote ``${product_id}`` on
-    a column carrying three products was never checked against the variable's
-    documented list: the contract existed and nothing read it. The author's
-    token is the statement that the field carries that variable, so the raw
-    values this run tallied for the (event, column) are its observations.
-
-    The result feeds value-drift detection ONLY. It is not written as
-    ``VariableValue`` contexts: those are the variable detector's record, and a
-    curated context hanging off an authored value must keep exactly the values
-    it was given. The run's field
-    observations already carry the per-field distribution.
-
-    Only a value that is EXACTLY one token counts — ``promo_${product_id}``
-    does not say which part of the observed text is the variable. Above the
-    cardinality threshold the plan carries the planner's template, not the raw
-    values, so there is nothing here to read; that column's evidence stays the
-    planner's variable observations.
-
-    A field marked sensitive (anything but ``none``) is skipped: the drift row
-    stores the novel values themselves and an alert quotes them, and a field
-    someone flagged as PII or a secret must not have its raw values copied out
-    to either. Each context carries ``canonical_kind`` — the field's type when
-    it is ``number`` or ``boolean``, else the variable's — because the scan formats a warehouse
-    value as Python prints it (``True``, ``10.00``) while an author documents
-    ``true`` or ``10``; the drift detector compares both sides in that kind's
-    canonical spelling (``canonical_value``).
+    Feeds value-drift detection only (not persisted as ``VariableValue`` rows)
+    for low-cardinality columns left as literals. Skips sensitive fields and
+    sets ``canonical_kind`` for ``number``/``boolean`` comparison.
     """
     observations: PendingVariableContexts = {}
     for event in events:
@@ -517,13 +449,10 @@ _CANONICAL_KINDS = frozenset({"number", "boolean"})
 def without_sensitive_fields(
     contexts: PendingVariableContexts, field_definitions: Mapping[uuid.UUID, FieldDefinition]
 ) -> PendingVariableContexts:
-    """``contexts`` less those of a field marked sensitive, for the value-drift detector.
+    """Filter out contexts on sensitive fields before value-drift detection.
 
-    The planner's contexts as much as ``authored_token_observations``' own: a
-    drift row stores the novel values themselves and an alert quotes them, and
-    a field someone flagged as PII or a secret must not have its raw values
-    copied out to either. A context whose field is not among
-    ``field_definitions`` is kept, as before.
+    Drift rows and alerts quote raw novel values, so PII and secret fields must
+    be excluded. Contexts whose field id is absent from ``field_definitions`` stay.
     """
     return {
         key: context
@@ -537,16 +466,11 @@ _NAME_CLEAN_PATTERN = re.compile(r"[^a-z0-9_]+")
 
 
 def display_name_candidates(token: str) -> list[str]:
-    """Every display name a scan could give *token*, in the order it tries them.
+    """Return candidate display names for ``token``, from shortest suffix to full path.
 
-    The pure half of :func:`derive_display_name`: candidates grow from the
-    trailing path segments (``variant`` → ``extra_variant`` →
-    ``page_data_extra_variant``), normalized to the strict variable-name grammar
-    (lower-cased, anything outside ``[a-z0-9_]`` collapsed to ``_``, a ``v_``
-    prefix when the result does not start with a letter). A non-dotted token has
-    exactly one candidate, itself, untouched — the scan never normalizes a plain
-    column name. Split out so ``core.variable_retirement`` can answer "did the
-    scan write this name?" without an index and without restating the rules.
+    Dotted paths normalize to lowercase ``[a-z0-9_]`` (prefixed with ``v_`` if
+    non-alpha); non-dotted tokens return ``[token]`` unchanged. Shared with
+    ``core.variable_retirement`` to detect user renames.
     """
     if "." not in token:
         return [token]
@@ -563,13 +487,10 @@ def display_name_candidates(token: str) -> list[str]:
 
 
 def derive_display_name(token: str, index: VariableIndex) -> str:
-    """Short human name for a scan-discovered dotted path.
+    """Derive a short unused display name for a dotted path, or pass plain names through.
 
-    The first :func:`display_name_candidates` entry not already claimed by any
-    token in the index wins. Falls back to the raw path (legacy style) when
-    every candidate is taken. Non-dotted tokens pass through unchanged — their
-    single candidate is the token itself, and it is returned without consulting
-    the index, exactly as before the split.
+    Picks the first unclaimed entry in :func:`display_name_candidates`, falling
+    back to the raw dotted path if all candidates are taken.
     """
     if "." not in token:
         return token
@@ -580,13 +501,10 @@ def derive_display_name(token: str, index: VariableIndex) -> str:
 
 
 def _backfill_source_name(session: Session, variable: Variable, token: str) -> None:
-    """Stamp *token* as the adopted variable's scan identity, unless another holds it.
+    """Stamp ``source_name = token`` on an adopted variable if unclaimed on this branch.
 
-    ``source_name`` is unique per project and branch. A variable renamed through
-    the API keeps its old ``source_name``, so a hand-made variable adopted by that
-    same token must not claim it: the flush would violate
-    ``uq_variable_project_source_name`` and fail every run that plans the column.
-    The adoption itself still stands for this run.
+    Checks for an existing holder and isolates the flush in a SAVEPOINT so
+    ``uq_variable_project_source_name`` collisions leave the outer transaction intact.
     """
     holder = session.scalar(
         select(Variable.id).where(
@@ -620,18 +538,12 @@ def ensure_variable(
     index: VariableIndex | None = None,
     json_schema: Mapping[str, Any] | None = None,
 ) -> int:
-    """Create a Variable if it doesn't exist. Returns 1 if created, 0 if already exists.
+    """Create a ``Variable`` if missing on ``branch_id``; return 1 if created, else 0.
 
-    ``json_schema`` is the schema a CREATED variable starts with (an object
-    property's ``{"type": "object"}``); an adopted variable keeps its own.
-
-    Adoption goes through the ``VariableIndex`` (name, source_name and
-    user-editable bindings), so a manually-created ``variant`` bound to
-    ``page_data.extra.variant`` is adopted instead of duplicated. The index is
-    scoped to ``branch_id`` (the scan's main branch) so a same-named variable on
-    another plan branch is not treated as an existing match. Callers that loop
-    over many columns should build the index once and pass it in; created
-    variables are registered on it so later lookups in the same run see them.
+    Resolves via ``index`` (name, ``source_name``, bindings) so user variables are
+    adopted rather than duplicated. Applies ``json_schema`` only on creation and
+    registers new variables on ``index``. When a concurrent writer inserts the
+    variable first, returns 0 and leaves ``index`` without it.
     """
     if index is None:
         index = build_variable_index(session, project_id=project_id, branch_id=branch_id)
@@ -659,12 +571,8 @@ def ensure_variable(
     )
     if branch_id is not None:
         var.branch_id = branch_id
-    # Race-safe insert: two concurrent scan workers can discover the same
-    # variable in the same bucket and attempt to insert simultaneously.
-    # Keep this operation isolated in a SAVEPOINT so an IntegrityError does not
-    # poison the outer transaction. The caller's pending work is flushed first:
-    # ``begin_nested`` would otherwise flush it inside the ``try`` and a
-    # violation of the caller's would be swallowed as this insert's.
+    # Flush caller work first so ``begin_nested`` does not flush unrelated rows
+    # inside the ``try`` and swallow their IntegrityError as a duplicate variable.
     session.flush()
     try:
         with session.begin_nested():
