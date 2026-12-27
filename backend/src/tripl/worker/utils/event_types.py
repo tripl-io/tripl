@@ -1,16 +1,8 @@
-"""Resolve (and, when absent, create) the EventType a scanned group writes into.
+"""Resolve or auto-create the ``EventType`` a grouped scan writes into.
 
-Lives here rather than in ``worker.tasks.metrics.generation`` because the scan
-task needs it too, and importing a metrics task module for one pure helper would
-drag the whole ``collect_metrics`` task graph into ``worker.tasks.scan``'s import
-path — the same reasoning that put ``reserved_columns`` in this package.
-
-Both grouped paths go through this one function so that a manual **Run** and a
-scheduled collection leave the catalog in the same state. Previously
-only the scheduled path created: a manual grouped run merely *looked up* the
-event type by name and skipped the group when it was missing, so a Catalog-only
-config — which by definition never reaches the scheduler — created zero events
-forever, while the dry run cheerfully promised the type "would be added".
+Lives in ``worker.utils`` so ``worker.tasks.scan`` does not import the metrics
+task graph. Both manual runs and scheduled collections go through this helper
+so both leave the catalog in the same state.
 """
 
 from __future__ import annotations
@@ -38,11 +30,10 @@ logger = logging.getLogger(__name__)
 # auto-creates must not be allowed to write a row a person could not.
 EVENT_TYPE_NAME_MAX_LEN = 100
 
-# How much of an over-long value the refusal quotes back. Deliberately short:
-# ``user_facing_error`` caps a curated message at 500 chars from the RIGHT, and
-# the actionable tail ("pick a different Event name column") is what gets eaten
-# first. 40 chars survives even a value that is all backslashes and newlines,
-# whose ``repr`` is four times its length (the same arithmetic as elsewhere).
+# How much of an over-long value the refusal quotes back. Keep it short:
+# ``user_facing_error`` cuts a message to 500 characters from the right, and the
+# advice at the end ("pick a different Event name column") would be lost first.
+# The value is quoted with ``repr``, which can make it several times longer.
 _NAME_PREVIEW_LEN = 40
 
 
@@ -53,36 +44,14 @@ def _elide(value: str) -> str:
 
 
 def event_type_name_rejection(value: str) -> str | None:
-    """Why a warehouse group value cannot name an event type, or None if it can.
+    """Return why a warehouse group value cannot name an event type, or ``None``.
 
-    The policy is REJECT, and deliberately not truncate. An event type's name is
-    its IDENTITY, not display text:
-
-    * Truncating collides. Two 120-char values that agree on their first 100
-      characters become one event type, which then absorbs both groups' events
-      and dedups the second group's against the first's — silently, permanently,
-      and only on the values long enough to be hard to notice.
-    * Truncating with a disambiguating suffix avoids the collision but breaks a
-      different invariant: the name written here must equal the group value,
-      because other sites look the type up BY that raw value —
-      ``metrics.catalog_sync`` re-selects ``EventType.name == et_name`` for drift
-      and contract detection before calling this, and the dry run does the same
-      to label a type existing rather than new. A name this function reshaped
-      matches none of them, so every tick would rediscover the type as new.
-
-    So the value is validated and then stored VERBATIM — a padded ``" home "``
-    stays padded — and anything that cannot be stored verbatim is refused.
-
-    Returns the bare reason so both surfaces can use it: the run raises it as a
-    ``CollectionError`` (``user_facing_error`` prefixes "Scan failed:"), and the dry
-    run appends it to ``errors`` unprefixed, the way it already reports a
-    ``NameFormatError`` it will not fail the preview over.
+    Never strip, shorten or suffix a value: ``metrics.catalog_sync`` and the dry run look
+    the type up by the raw group value, padding included. Shortening could also merge two
+    values into one type. The reason has no "Scan failed:" prefix.
     """
-    # ``analyze_cardinality_grouped`` maps a NULL group cell to ``""``, so the
-    # blank case is reachable on every warehouse, not hypothetical — and before
-    # this it created ONE nameless event type per project that quietly collected
-    # every NULL row. No screen in the product can render it and no user could
-    # have created it.
+    # ``analyze_cardinality_grouped`` maps NULL group cells to ``""``; reject
+    # blank names so NULL rows do not create an unrenderable nameless event type.
     if not value.strip():
         return (
             "The Event name column produced a blank value, which cannot name an "
@@ -107,15 +76,10 @@ def ensure_event_type_with_fields(
     skip_columns: set[str],
 ) -> EventType:
     """Find or auto-create an EventType with FieldDefinitions for all columns."""
-    # BEFORE the lookup, not after: a blank name would otherwise find the blank
-    # event type an earlier run created and keep feeding it.
-    #
-    # Refusing fails the whole grouped run, which is the honest verdict — on
-    # PostgreSQL an over-long value already killed it, just with "Scan failed due
-    # to an internal error." for a message. What changes is that the reason is
-    # now sayable, that SQLite and PostgreSQL agree, and that the dry run refuses
-    # the same values in advance (``tasks.scan_dry_run._dry_run_targets``) so the
-    # operator reads it there first instead of finding out from a failed job.
+    # Validate before the lookup: a blank name could match an existing blank row
+    # and keep feeding it. Do not rely on the insert to fail, because SQLite does
+    # not enforce the column length. ``tasks.scan_dry_run._dry_run_targets`` applies
+    # the same check but only reports the reason.
     rejection = event_type_name_rejection(et_name)
     if rejection is not None:
         raise CollectionError(rejection)

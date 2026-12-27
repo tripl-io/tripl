@@ -24,10 +24,8 @@ logger = logging.getLogger(__name__)
 def try_acquire_advisory_lock(session: Session, key: int) -> tuple[Connection | None, bool]:
     """Try to take advisory lock ``key`` without waiting.
 
-    Returns ``(lock_conn, acquired)``. ``lock_conn`` holds the lock and goes to
-    :func:`release_advisory_lock`; it is None when the lock was not taken or the
-    backend has no advisory locks. If asking for the lock fails, the connection
-    is closed before the error propagates.
+    Returns ``(lock_conn, acquired)``; pass ``lock_conn`` to
+    :func:`release_advisory_lock`. Closes the connection on error.
     """
     bind = session.bind
     if bind is None or bind.dialect.name != "postgresql":

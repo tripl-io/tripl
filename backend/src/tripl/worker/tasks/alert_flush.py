@@ -1,55 +1,14 @@
-"""Deliver held alerts on their destination's cadence.
+"""Deliver buffered alerts on each destination's cron cadence.
 
-A destination with ``delivery_schedule_cron`` set does not deliver after every
-metrics collection. ``_prepare_alert_deliveries`` buffers its matched signals
-into ``alert_pending_items`` instead, and this task turns the accumulated
-buffer into ordinary ``AlertDelivery`` rows when a cron boundary passes.
-
-The correctness argument, in one place, because it is the whole feature:
-
-**Nothing is lost.** The buffered rows a flush ships are claimed by DELETING
-them in the SAME transaction that mints the deliveries. There is no timestamp
-predicate anywhere. That matters because ``created_at`` is
-``server_default=func.now()`` — the INSERTing transaction's *start* clock — and
-``collect_metrics`` builds buffer rows minutes before it commits. A row can
-carry ``created_at = 09:00:01`` and only become visible at 09:00:20, so a flush
-that selected ``created_at <= 09:00:10`` would neither see it nor ever see it
-again once the next window's lower bound moved past. Claiming by row lifecycle
-instead, a row that commits after the flush's snapshot is simply still
-buffered, and lands in the next digest.
-
-**Nothing is sent twice.** A row leaves the buffer exactly once, because the
-DELETE and the delivery INSERT share a transaction: a rollback restores both,
-a commit removes both. The window itself is claimed by a compare-and-set on
-``last_flushed_at``, so a second tick — or a second worker — computing the same
-fire instant gets ``rowcount == 0`` and does nothing.
-
-That last one is a claim about a ROW. The SCOPE-level version of it needs one
-more thing, because a scope can also be delivered by the IMMEDIATE path: where
-``AlertRuleState.last_notified_at`` is NULL, dispatch's re-send gate fires on
-the NULL regardless of cooldown, so that scope would arrive from both paths at
-once. Clearing a destination's cadence therefore SPLITS its buffer, in the
-transaction that clears the column
-(``services.alerting.alerting_destinations.update_destination``): a row whose scope
-carries that NULL is discarded there and the immediate path delivers it, while a
-row whose scope a digest has already STAMPED is left for the drain arm below —
-for that one the gate needs a strictly newer bucket AND an elapsed cooldown, so
-the immediate path would deliver nothing and discarding it would destroy an
-incident undelivered.
-
-**Everything up to the moment of sending.** The digest carries every INCIDENT
-that had committed at the instant of the flush's snapshot, each with the span
-and peak of every collection that committed by then, because the
-buffer is an upsert keyed on the scope AND its direction — the five components
-``_correlation_group_id`` hashes. A scope that dropped and later spiked inside
-one window is two incidents and ships two lines; a scope that fired once and
-went quiet still ships its line, because nothing prunes a buffered row before
-its digest. "Up to the moment of sending" is a promise about the NUMBERS being
-current, not that the roster is a snapshot of what is broken right now.
-
-The advisory lock is a coarse guard against overlapping runs, deliberately NOT
-the correctness argument: it is a no-op off Postgres, so the compare-and-set
-and the row lifecycle have to hold on their own — and they do.
+Buffered rows in ``alert_pending_items`` are deleted by id in the transaction that
+inserts the ``AlertDelivery`` rows, so none is lost or delivered twice. Do not claim
+rows by a time window: ``created_at`` is the inserting transaction's start, so a row
+that commits late would fall in a window already flushed.
+Each cron window is claimed by compare-and-set on ``last_flushed_at``, because the
+advisory lock does nothing outside PostgreSQL. ``alerting_destinations.update_destination``
+splits the buffer when a cadence is cleared: unnotified scopes are dropped for immediate
+dispatch, and scopes already notified drain here. The buffer keeps one row per destination
+and incident. A scope that went quiet still ships: a digest lists what fired in the window.
 """
 
 from __future__ import annotations
@@ -99,14 +58,10 @@ logger = logging.getLogger(__name__)
 # flusher never contends with them and none of the three can starve another.
 _ALERT_FLUSH_ADVISORY_LOCK_KEY = 4_021_968_019
 
-# A buffered row this old is not going to be delivered by its own cadence any
-# more — the cron may never fire again (``0 0 30 2 *``), or the destination may
-# have been left disabled. Dropping it is safe: a scope that is still firing
-# re-buffers within one collection, so the only thing lost is a measurement
-# nobody can act on. Disabling a destination clears its buffer outright, and
-# switching it back to "Immediately" clears the part of it the immediate path
-# re-delivers (``alerting_service``), so this is the backstop, not the main
-# path.
+# Backstop expiry for buffered rows, whatever the destination's cadence. A reading of
+# the same or a later bucket refreshes ``updated_at``. A scope that goes quiet is dropped
+# undelivered if no digest claims its row within this time, even on a valid sparse cron.
+# ``alerting_destinations.update_destination`` handles disable and cadence clears.
 PENDING_ITEM_MAX_AGE = timedelta(days=14)
 
 
@@ -125,20 +80,11 @@ def _sweep_aged_buffer(session: Session, *, now: datetime) -> int:
 
 
 def _rehydrate(row: AlertPendingItem) -> DriftAlertCandidate:
-    """Rebuild the candidate the buffer snapshotted.
+    """Rebuild a ``DriftAlertCandidate`` from a buffered ``AlertPendingItem``.
 
-    ``DriftAlertCandidate`` declares every field ``AlertMatchCandidate``
-    requires plus the four drift extras dispatch reads via ``getattr``, so one
-    constructor is a faithful round trip. ``id`` carries the source anomaly for
-    provenance only — nothing downstream dereferences it, and the row it names
-    was deleted and rewritten several collections ago.
-
-    The candidate's ``bucket`` and numbers are the row's PEAK, so the line's
-    time, its "actual vs expected", its percent and the headline's "worst" all
-    describe one bucket — the one that moved most. The span carries the rest:
-    the latest run's first bucket and the row's latest bucket (``row.bucket``),
-    with the bucket and episode counts. A row buffered before the peak was
-    tracked has none, and falls back to its latest reading.
+    Headline and delta use the peak bucket when stored, else the latest reading.
+    The span covers only the latest unbroken run, so the peak can lie before
+    ``span_from``. ``id`` is provenance only.
     """
     bucket, actual, expected = row.bucket, row.actual_count, row.expected_count
     if (
@@ -185,13 +131,9 @@ def _build_digest(
         session.execute(
             select(AlertPendingItem)
             .where(AlertPendingItem.destination_id == destination.id)
-            # Plain FOR UPDATE, deliberately not SKIP LOCKED. The window
-            # compare-and-set and row lifecycle provide correctness; on Postgres
-            # the advisory lock also keeps flushers from overlapping. The only transaction
-            # that can hold one of these row locks is a ``collect_metrics``
-            # mid-upsert — and skipping that row would drop the freshest
-            # observation of the very scope that is firing hardest. Waiting for
-            # its commit is bounded and yields the better digest.
+            # Plain FOR UPDATE, not SKIP LOCKED: ``collect_metrics`` may be updating
+            # a locked row, and skipping it would leave a firing scope out of this
+            # digest. The wait ends when that transaction does.
             .with_for_update()
             # Deterministic input order, so the payload_snapshot JSON, the
             # AlertDeliveryItem rows and the rendered message — all three built
@@ -219,7 +161,7 @@ def _build_digest(
         for config in session.execute(
             select(ScanConfig).where(
                 ScanConfig.id.in_(
-                    # A ``metric`` scope stores NULL, and NULL is not an id to
+                    # A project-global scope stores NULL, and NULL is not an id to
                     # resolve — including it would only widen the IN list with a
                     # value that can never match.
                     {row.scan_config_id for row in claimed if row.scan_config_id is not None}
@@ -228,43 +170,11 @@ def _build_digest(
         ).scalars()
     }
 
-    # A ``metric`` scope is project-global and carries no scan config of its own.
-    # The DELIVERY it produces still needs one:
-    # ``AlertDelivery.scan_config_id`` is NOT NULL, the inbox INNER JOINs
-    # ScanConfig on it, and the payload snapshot renders its name. So one is
-    # resolved here, deterministically — oldest, id as tie-break — so that the
-    # digest's scan name does not change under the reader between windows.
-    #
-    # It KEYS nothing, and identity for these rows is the NULL itself: the
-    # handle ``dispatch._correlation_group_id`` hashes goes through
-    # ``_PROJECT_GLOBAL_PARTITION``, and ``alerting_deliveries`` normalises this
-    # attributed config back to NULL before keying a false-positive override.
-    # This is attribution of a message that really was sent, the same
-    # distinction ``AlertPendingItem.scan_config_id`` draws.
-    #
-    # It is NOT inert, though, and a reader must not take "attribution" for
-    # "decoration": the FK is ``ondelete="CASCADE"``, so the pick also decides
-    # WHOSE deletion destroys this delivery and every ``AlertDeliveryItem`` under
-    # it. Every project-global digest resolves to the same config, so where the
-    # incident has no other delivery — no immediate send under the firing config,
-    # no earlier pick — deleting that one scan takes every row carrying its
-    # ``correlation_group_id``, while its ``AlertCorrelationState`` (project FK
-    # only; a demo's prune takes it only once quiet past the horizon) survives.
-    # An indefinite mute then outlives the only UI
-    # that could lift it: the list builds cards from items, the silenced-orphan
-    # rescue needs at least one delivery row to render one, and
-    # every inbox action re-checks the same item join and 404s without it.
-    #
-    # No pick avoids this — any config can be deleted, so there is no safe one to
-    # prefer — which is why the choice stays the deterministic oldest above.
-    # Releasing a state whose rows are gone is the inbox's job, not this
-    # attribution's.
-    #
-    # It is also the one place this change could LOSE DATA. Without it the
-    # project-global group falls through the ``config is None`` guard below and
-    # is skipped by every digest — while still being deleted as claimed at the
-    # end of this function. The alert would be destroyed, undelivered and
-    # unrecoverable, within a minute of the new worker booting.
+    # Project-global scopes (``metric`` and ``lifecycle``) store NULL, but
+    # ``AlertDelivery.scan_config_id`` is NOT NULL and the Inbox joins ``ScanConfig``
+    # on it. Attribute them to the project's oldest config, or their claimed rows
+    # are deleted undelivered. Identity stays keyed on NULL. Deleting that config
+    # also deletes these deliveries (``ondelete="CASCADE"``).
     project_global_config = None
     if any(row.scan_config_id is None for row in claimed):
         project_global_config = (
@@ -278,14 +188,8 @@ def _build_digest(
             .first()
         )
 
-    # One delivery per (rule, scan config), exactly as the immediate path
-    # produces — which is what keeps the per-rule message/items templates
-    # meaningful. What changes is WHEN: they all go out together, on the
-    # cadence, instead of trickling out after each collection.
-    #
-    # A NULL config is a group in its own right: the project-global ``metric``
-    # scopes, which is ONE group per rule however many scans observed them —
-    # the whole point of keying them on NULL.
+    # One delivery per (rule, scan config), matching the immediate path so
+    # per-rule templates stay intact. A rule's project-global scopes share the NULL group.
     grouped: dict[tuple[uuid.UUID, uuid.UUID | None], list[AlertPendingItem]] = defaultdict(list)
     for row in claimed:
         grouped[(row.rule_id, row.scan_config_id)].append(row)
@@ -296,54 +200,29 @@ def _build_digest(
         config = project_global_config if scan_config_id is None else configs.get(scan_config_id)
         if rule is None or config is None:
             # Either the rule or the scan was deleted while these alerts waited,
-            # or this is the project-global metric group in a project with no
+            # or this is the project-global group in a project with no
             # scan config left at all to render it against. The rows are still
             # claimed and deleted below, so this cannot loop.
             continue
-        # Re-checked at flush, not only at buffer time: an operator who
-        # disables or mutes a monitor during the hold window expects the digest
-        # to honour that, and on a daily cadence that window is a whole day.
-        #
-        # Skipping here is a DROP, not a deferral: these rows are already in
-        # ``claimed``, so the delete at the end of this function takes them with
-        # the rest and a mute silences what it caught instead of releasing it in
-        # the first digest after the mute lapses.
-        #
-        # ``dispatch.dispatch_candidates_for_rule`` holds the immediate path's twin
-        # of the mute check; between them they are the worker's only readers of
-        # ``AlertRule.muted_until``.
+        # Re-check enabled and mute at flush time; skipping drops these claimed
+        # rows at the delete below rather than deferring them past the mute.
+        # Mirrors the mute check in ``dispatch.dispatch_candidates_for_rule``.
         if not rule.enabled:
             continue
         muted_until = optional_to_utc(rule.muted_until)
         if muted_until is not None and muted_until > now:
             continue
 
-        # Filtered on the id the buffered ROW carries, never on one recomputed
-        # here. That is also the id the immediate path
-        # computes for the same incident — both hash the partition the row
-        # stores — so a decision taken in the Inbox while a digest is being held
-        # silences it here, and a decision taken on a digest silences the
-        # immediate path too. For a ``metric`` scope on a multi-scan project the
-        # two used to disagree, which made a mute a coin-flip on which scan
-        # collected next.
+        # Filter on the stored ``correlation_group_id`` rather than recomputing
+        # it so Inbox mutes silence both digest and immediate paths identically.
         live = [row for row in rows if row.correlation_group_id not in suppressed]
         if not live:
             continue
 
-        # Re-matched against the rule AS IT IS NOW. The buffer holds what the rule
-        # matched when it was written, and on a daily cadence that is up to a day
-        # old: an operator who then turns Spikes off, raises the minimum change or
-        # narrows a filter expects the digest to honour the saved rule, and without
-        # this it shipped a "+109% spike" from a drops-only rule at 70%. Like the
-        # mute above, a miss is a DROP — the rows are claimed and deleted below.
-        #
-        # Out of scope: ``confirm_hourly_anomalies`` is gated at buffer time only
-        # (the row does not record whether it was awaiting confirmation), so
-        # turning it on after buffering does not hold back lines already queued.
-        #
-        # The check reads each row's LATEST reading (the one the buffer-time match
-        # scored), not the peak the delivered line quotes: the peak is always at
-        # least as large, but a threshold is about the reading that fired.
+        # Re-match against the rule's current thresholds using each row's latest
+        # reading (not peak) so edits made during the hold window take effect;
+        # misses are dropped with the claimed rows. ``confirm_hourly_anomalies``
+        # is evaluated at buffer time only.
         latest = [
             replace(
                 _rehydrate(row),
@@ -413,13 +292,10 @@ def _build_digest(
 def _queue_digest_sends(
     session: Session, destination: AlertDestination, delivery_ids: list[uuid.UUID]
 ) -> None:
-    """Queue this destination's flushed deliveries as one message, or as N.
+    """Queue flushed deliveries as one combined digest or separate sends.
 
-    Combining is decided by the number of DISTINCT RULES, never by the number
-    of deliveries. The flush mints one AlertDelivery per (rule, scan config), so
-    one rule watching two scans has two, and bundling those would stack two
-    "N alerts" banners for the same rule in one message. One rule therefore
-    always keeps the ordinary per-delivery path.
+    Combines only when more than one distinct rule is present: one rule watching
+    multiple scans stays on per-delivery sends to avoid duplicate rule banners.
     """
     minted = session.execute(
         select(AlertDelivery.rule_id, AlertDelivery.created_at).where(
@@ -457,39 +333,12 @@ def flush_due_alert_digests() -> dict[str, int]:
         swept = _sweep_aged_buffer(session, now=now)
         session.commit()
 
-        # DRAIN. A destination with no cadence has no window to wait for, and
-        # the scheduled loop below only looks at destinations that HAVE one, so
-        # anything buffered against this one would sit until the 14-day sweep
-        # quietly dropped it. Ship it on the next tick instead.
-        #
-        # This arm is not the handoff. Switching a destination back to
-        # "Immediately" SPLITS its buffer in the transaction that clears the
-        # column (``services.alerting.alerting_destinations.update_destination``): a row
-        # whose scope has never been notified is discarded there, because the
-        # IMMEDIATE path fires on that NULL ``AlertRuleState.last_notified_at``
-        # regardless of cooldown and would otherwise deliver the same scope this
-        # arm just did.
-        #
-        # What the split leaves is ours to deliver, because nothing else will:
-        #
-        # * the rows it KEEPS — a scope a digest already reported carries a
-        #   stamp, and dispatch's re-send gate then needs a strictly newer
-        #   bucket AND an elapsed cooldown (1440 minutes by default), neither of
-        #   which holds at the moment of the switch. Those incidents arrive
-        #   HERE, once: the gate that blocks the immediate path for them is the
-        #   same column the split reads to leave them behind;
-        # * a ``collect_metrics`` that read the cadence BEFORE the switch and
-        #   committed its buffer rows after it;
-        # * rows left by an older worker or a hand-edit that never went through
-        #   the service.
-        #
-        # It deliberately does NOT filter on ``last_notified_at``. That
-        # predicate reads as "someone has already been told about this scope",
-        # but a state row carries no direction while a buffered row does, so it
-        # would destroy a buffered DROP the moment an unrelated SPIKE on the
-        # same scope was sent — the undeliverable-sibling trap
-        # ``dispatch._buffer_pending_items`` argues in full, and a stamped
-        # scope is now exactly what the split hands this arm.
+        # Drain rows left on destinations whose cadence was cleared.
+        # ``alerting_destinations.update_destination`` already dropped unnotified
+        # scopes (which the immediate path delivers); remaining rows are stamped
+        # scopes blocked by cooldown or late commits from in-flight collections.
+        # Do not filter on ``last_notified_at``: state rows lack direction and
+        # would drop an unrelated direction on the same scope.
         draining = (
             session.execute(
                 select(AlertDestination)
@@ -568,22 +417,10 @@ def flush_due_alert_digests() -> dict[str, int]:
             if fire_at is None or fire_at <= last:
                 continue
 
-            # (A) Claim the WINDOW. The only guard against a second tick or a
-            # second worker shipping this same digest: both recompute the same
-            # ``fire_at`` for the window they are in, so exactly one of them can
-            # move the watermark past it and the loser gets ``rowcount == 0``.
-            # Storing the fire instant rather than ``now`` is what makes that
-            # work — ``now`` is different on every tick, so the predicate would
-            # pass every time and reject nothing.
-            #
-            # What it does NOT do is collapse a repeated DST wall-clock time,
-            # and it is not trying to. On the autumn fold 02:30 happens twice
-            # and resolves to two instants an hour apart (``_utc_instants`` in
-            # ``core/alert_schedule``), so both pass this predicate and that day
-            # gets two windows — one per real hour, which is the cadence
-            # working rather than a double send. Nothing is delivered twice
-            # either way: the buffer is claimed by deletion in (B), so the
-            # second window carries only what arrived after the first.
+            # (A) Claim the window by compare-and-set on ``fire_at`` (not ``now``)
+            # so concurrent workers computing the same window cannot both flush.
+            # On an autumn DST fold ``_utc_instants`` yields two distinct UTC
+            # instants an hour apart; each fires once and claims only new rows.
             claimed_window = int(
                 getattr(
                     session.execute(

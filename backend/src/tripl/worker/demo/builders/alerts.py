@@ -1,28 +1,14 @@
-"""Alerts builder: the alerting a team sets up, with no network involved.
+"""Alerts builder: local demo destinations and rules without network egress.
 
-Authors three destinations — the demo-only local sink (``demo_sink``: renders
-and records a delivery, sends nothing), a FLAKY twin of it whose first attempt
-at every delivery fails with a labelled simulated error (so the failed-delivery
-and Retry story is real), and a visibly-disabled Slack example carrying no
-credentials — and the rules over them:
+Authors ``demo_sink``, a flaky ``demo_sink`` twin that simulates a first-attempt
+failure for Retry demos, and a disabled Slack example without credentials.
+Creates three rules: an all-family watch excluding ``experiment``, a volume
+watch on the flaky sink, and a quiet project-total-drop rule. Deliveries and
+rule states are generated later by the provisioning replay pipeline.
 
-* ``Spike & drift watch (demo)`` on the local sink: every signal family, with
-  one filter (experiment events are someone else's problem);
-* ``Volume watch (flaky sink)`` on the flaky sink, for event and event-type
-  volume signals (a rule has one destination, so the flaky sink needs a rule
-  of its own; unfiltered, so whichever incident the warehouse ran last
-  reaches it);
-* ``Weekly release health (quiet)``: the whole app's volume falling, which a
-  broken release would do, so the demo keeps a healthy monitor beside the
-  firing ones. Not release regressions (the warehouse ships one with every
-  release and its beta, so it would fire for days around each one) nor the
-  total's spikes (most daily incidents are spikes, and a demo opens on two
-  days of history, too short a baseline to absorb them); the firing rule
-  takes both.
-
-No delivery, rule state or inbox group is written here. The provisioning
-pipeline's replay detects the warehouse's incidents and the worker's own
-dispatch files the deliveries, exactly as a scheduled collection does.
+The quiet rule must stay silent as the healthy example. It leaves out release
+regressions, because every warehouse release ships one, and project-total
+spikes, because most daily incidents are spikes. The all-family watch takes both.
 """
 
 from __future__ import annotations
@@ -86,8 +72,7 @@ async def build_alerts(session: AsyncSession, ctx: DemoContext) -> None:
         include_metrics=True,
         include_property_drifts=True,
         include_lifecycle=True,
-        # "Data is late" alerts (#269): the demo warehouse is written every five
-        # minutes, so this fires only when its writer stalls.
+        # Source-freshness alerts fire only when the 5-minute warehouse writer stalls.
         include_source_freshness=True,
         notify_on_spike=True,
         notify_on_drop=True,

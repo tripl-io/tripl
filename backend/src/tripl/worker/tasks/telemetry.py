@@ -12,6 +12,7 @@ from tripl.worker.registry import worker_task
 
 @worker_task(SEND_TELEMETRY)
 def send_telemetry() -> dict[str, Any]:
+    """Send the daily anonymous telemetry ping when telemetry is enabled."""
     reason = telemetry_service.inactive_reason()
     if reason is not None:
         return {"sent": False, "reason": reason}

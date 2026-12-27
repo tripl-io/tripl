@@ -1,15 +1,9 @@
-"""Variables builder: the templating layer of the plan.
+"""Variables builder: authored project variables and per-event overrides.
 
-Authors the project variables the roster documents (``platform``,
-``product_id``, ``user_id``, ``session_id``) with their documented values, one
-per-event override — the products Trial Started is documented to sell — and
-``platform`` listed as required on Home Screen View, the flagship event that
-templates ``${platform}``.
-
-Nothing observed is written here. The value contexts a variable shows, and the
-open value drift on Trial Started's ``product_id`` (the warehouse also sells
-``prod_weekly``, which the plan does not document), come from the catalog scan
-reading the warehouse.
+Creates variables from ``roster.variables()`` with their documented allowed
+values, adds the ``product_id`` override on ``VARIABLE_DRIFT_EVENT``, and marks
+``platform`` required on ``PLATFORM_REQUIRED_EVENT``. Observed value contexts
+and value drift come later from the catalog scan.
 """
 
 from __future__ import annotations

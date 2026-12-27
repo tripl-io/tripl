@@ -1,32 +1,14 @@
-"""One outbound message per destination, for a scheduled digest.
+"""Combine a flushed alert digest into one outbound call per (destination, message format).
 
 ``flush_due_alert_digests`` mints one ``AlertDelivery`` per (rule, scan config)
-— that is what keeps per-rule templates, the Inbox, delivery history, Retry and
-``_stamp_rule_state`` working exactly as they do on the immediate path. But
-dispatching them one by one means a destination with N rules gets N separate
-messages at 09:00, which is the burst the digest exists to remove.
+so templates, Inbox, Retry, and ``_stamp_rule_state`` work identically to the
+immediate path. This task shares only the transport call for Slack and email.
 
-So the combining happens at the TRANSPORT layer and nowhere else: every
-delivery is still prepared individually, through the same guards and the same
-renderer ``send_alert_delivery`` uses, and only the outbound call is shared.
-Nothing about the row model, the templates or the schema changes.
-
-**Only Slack and email combine.** Each of them is exactly one outbound call per
-delivery today, so bundling is a straight concatenation with no new failure
-mode. Deliberately excluded:
-
-* **Telegram** — it already splits ONE delivery across several messages against
-  a 4096-character ceiling and carries a per-delivery resume set plus a
-  MarkdownV2→plain fallback. Bundling would make one rule's bad template
-  silently downgrade every other rule in the digest, and a partially-accepted
-  group has no per-rule resume story. It keeps today's path.
-* **Jira / Linear** — one ticket per delivery is the documented contract, the
-  create is not idempotent, and its dedup guard is a per-delivery external id.
-* **Webhook** — the body is a documented singular-``rule`` consumer contract.
-* **demo_sink** — local, non-sendable; there is no call to share.
-
-Anything not combined is simply dispatched the way it always was, so this task
-is never the only path to a channel.
+Other channels stay on per-delivery dispatch. In a Telegram bundle one rule's rejected
+MarkdownV2 would downgrade every rule to plain text, and a partly accepted bundle could
+not resume per rule. Jira and Linear create one ticket per delivery, and the create is
+not idempotent. A webhook body promises a single ``rule``. PagerDuty events and Teams
+cards are built from one delivery. ``demo_sink`` makes no outbound call.
 """
 
 from __future__ import annotations
@@ -108,9 +90,8 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         pending = [
             delivery for delivery in deliveries if delivery.status != AlertDeliveryStatus.sent.value
         ]
-        # What a re-run still owes the members that DID commit as sent: their
-        # owner follow-up (F07, #260), in case the run that sent them died
-        # before queueing it. Idempotent — the follow-up claims per owner.
+        # Enqueue owner follow-ups for already-sent members in case the prior
+        # attempt died before queueing them; follow-up claims per owner.
         for delivery in deliveries:
             if delivery.status == AlertDeliveryStatus.sent.value:
                 alerts._enqueue_owner_followup(session, delivery)
@@ -161,23 +142,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 if destination is None or rule is None or scan_config is None:
                     raise ValueError(f"AlertDelivery {delivery.id} is missing related objects")
                 assert_egress_allowed(destination, project)
-                # The same hole as the per-delivery task's, and a wider window
-                # than it looks: the flush selects only enabled
-                # destinations, but its members are ordinary `pending` rows that
-                # this task picks up afterwards — a queue hop later, or fifteen
-                # minutes later through the reaper — and the toggle moves in
-                # between. Inside the per-member try, so a destination switched
-                # off between the flush and pickup fails its own members with a
-                # truthful reason while the rest of the batch still ships.
-                #
-                # And, like the per-delivery task's, this one is the CHEAP
-                # half: what it saves is the AI round-trip and the sparkline
-                # queries below, not the message. The send is further from its
-                # check here than anywhere else in the pipeline — EVERY member
-                # of the batch is rendered and committed before the first
-                # outbound call, so a destination with four rules waits out
-                # four renders — which is why the group loop re-reads the
-                # toggle immediately before egress.
+                # Check before rendering to skip AI and sparkline work when a
+                # destination or rule was disabled after flush. The group loop
+                # re-checks immediately before egress after all renders finish.
                 assert_destination_enabled(destination)
                 assert_rule_active(rule)
 
@@ -217,23 +184,10 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 logger.exception("Failed to prepare digest member %s", delivery.id)
                 prepare_failures.append((delivery, exc))
 
-        # Every prepared body is made durable BEFORE the first outbound call.
-        # Nothing above this line is committed, and the send
-        # loop's failure arm below opens with ``session.rollback()`` — which is
-        # not scoped to the group that failed. It threw away the rendered
-        # snapshot of every OTHER group still waiting its turn and expired those
-        # instances, so the next group, whose message went out fine, re-read the
-        # pre-render snapshot from the database and committed `sent` over it:
-        # the Inbox showed no body for a message the reader had received, and
-        # ``_recent_alert_history`` told the model no AI note accompanied a note
-        # it had in fact written.
-        #
-        # A rendered snapshot on a still-`pending` row is the established state
-        # in this codebase rather than a new one — the Telegram path commits one
-        # mid-send after each part it lands, and ``send_alert_delivery`` stamps
-        # one onto a row it is about to mark `failed`. The failure arm's own
-        # members get the same protection for free: a rollback can now only undo
-        # back to here, so they keep the body the Inbox and Retry need.
+        # Commit rendered snapshots before any outbound send. The send loop
+        # rolls back on failure, which would otherwise discard uncommitted
+        # snapshots for later groups and leave sent rows without bodies or AI
+        # notes in the Inbox.
         session.commit()
 
         for (destination_id, message_format), members in groups.items():
@@ -266,19 +220,11 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 render_footer_line(destination.type, message_format),
             )
             try:
-                # The toggle as of NOW, not as of the prepare loop that cleared
-                # this member. Everything between the two is
-                # work: every member of the batch rendered, its AI note built,
-                # and the whole lot committed at the line above. A re-READ,
-                # because ``session.get`` hands back the very instance the
-                # prepare loop already checked — worker sessions are
-                # ``expire_on_commit=False`` (jobs/db.py), so not even that
-                # commit expires it.
-                #
-                # Inside the try, so a destination switched off mid-flush fails
-                # its own group exactly the way a refused POST would: each of
-                # its members `failed` with the toggle named in the row the
-                # Inbox shows, every other group in the batch untouched.
+                # Re-read the destination toggle from the DB right before egress:
+                # worker sessions use ``expire_on_commit=False`` (jobs/db.py), so
+                # the cached instance from the prepare loop does not refresh on
+                # commit. Inside the try so a disabled destination fails only its
+                # own group.
                 assert_destination_still_enabled(destination)
                 if destination.type == AlertDestinationType.slack:
                     channels.send_slack_message(
@@ -296,7 +242,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                         for delivery, _text in members
                     }
                     # Never silently pick one rule's name for a subject that
-                    # covers several. One rule keeps today's exact subject.
+                    # covers several. One rule uses the single-delivery subject.
                     override = None if len(rule_names) == 1 else f"{len(rule_names)} monitors"
                     smtp.send(
                         relay=email_config,
@@ -352,10 +298,8 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             messages += 1
             for delivery, _text in members:
                 alerts._report_finished(session, delivery)
-            # Owner routing (F07, #260): each sent member whose rule notifies
-            # owners gets its own follow-up with that member's items — one owner
-            # email per rule delivery, not one per digest message — after the
-            # commit, and never able to fail the digest (the helper swallows).
+            # Enqueue one owner follow-up per sent rule delivery after commit;
+            # the helper swallows errors so follow-ups never fail the digest.
             for delivery, _text in members:
                 alerts._enqueue_owner_followup(session, delivery)
 

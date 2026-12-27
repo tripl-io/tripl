@@ -44,16 +44,11 @@ def _demo_clock() -> datetime:
 
 
 async def finish_demo_provision(session: AsyncSession, project_id: uuid.UUID) -> str:
-    """Phase 2: seed the shell in stages and promote it to ``ready``.
+    """Seed a ``seeding`` demo shell in stages and promote it to ``ready``.
 
-    Runs on the worker. Returns what became of the shell: ``ready``,
-    ``failed``, ``cancelled``, or ``skipped`` when there is no seeding shell
-    to finish — a re-claimed job, or a shell a cancel already removed.
-
-    The stages (``plan``, ``scan``, ``history``, ``signals``) each commit, as
-    the worker's own scan and collection do, so the UI can show the phase and
-    the replay's progress. A cancel is honoured between stages and a failure at
-    any point purges what was seeded: neither leaves a partial demo behind.
+    ``skipped`` means there is no seeding shell. Each stage commits so the UI can
+    show progress. A cancel, checked between stages and replay jobs, deletes the
+    shell with everything seeded. A failure leaves an empty ``failed`` shell.
     """
     shell = await session.get(Project, project_id)
     if shell is None or shell.generation_status != ProjectGenerationStatus.seeding.value:
@@ -317,12 +312,10 @@ async def _discard_seed(session: AsyncSession, project_id: uuid.UUID) -> None:
 async def _replace_with_failed_shell(
     session: AsyncSession, project_id: uuid.UUID, error: str
 ) -> None:
-    """Purge what a failed seed committed and leave the bare ``failed`` marker.
+    """Purge partial staged data and leave a bare ``failed`` shell for the creator.
 
-    The stages commit as they go, so a failure cannot simply roll back. The
-    replacement keeps the shell's id, slug, name and creator (with their
-    membership, so they can still read the failure) and nothing else; the
-    sweep reclaims it after :data:`tripl.services.demo.demo_service.FAILED_SHELL_RETENTION_DAYS`.
+    Retains id, slug, name, and creator membership until swept after
+    ``demo_service.FAILED_SHELL_RETENTION_DAYS``.
     """
     await _replace_shell(session, project_id, ProjectGenerationStatus.failed, error)
 
@@ -385,13 +378,10 @@ async def _seed_demo_content(
     now: datetime,
     created_by: uuid.UUID | None = None,
 ) -> DemoContext:
-    """Build the scenario context and author the plan the scan will read.
+    """Build ``DemoContext`` and seed the pre-scan authored plan without committing.
 
-    Everything but the branches and the audit trail (``finish_authored_content``),
-    which :func:`_seed_and_promote` authors once the observed stages wrote to
-    main. Kept as a module-level attribute (not inlined) so provisioning tests
-    can monkeypatch it. Does not commit; returns the context the pipeline stages
-    continue from.
+    Kept as a module-level seam for provisioning tests; branches and audit trail
+    run later in ``finish_authored_content`` after observed stages finish.
     """
     ctx = DemoContext(
         project_id=project_id,

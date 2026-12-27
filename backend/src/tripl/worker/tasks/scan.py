@@ -1,9 +1,9 @@
 """Worker tasks for running data source scans.
 
-The dry-run half ("what would this scan create?") lives in the sibling
-``scan_dry_run`` module — split out for size, no behaviour change.
-Its task is still named ``tripl.worker.tasks.scan.dry_run_scan_config_async``
-because queued jobs carry that string.
+The dry run ("what would this scan create?") lives in the sibling
+``scan_dry_run`` module. Its task is still named
+``tripl.worker.tasks.scan.dry_run_scan_config_async`` because queued jobs carry
+that string.
 """
 
 from __future__ import annotations
@@ -65,12 +65,11 @@ __all__ = ["user_facing_error"]
 
 
 def _task_id(task: object) -> str | None:
-    """The job id of the running request, or None outside a worker.
+    """Return the worker job id for ``task``, or ``None`` outside a worker.
 
-    Recorded on the job so ``cancel_scan_job`` can best-effort cancel a job
-    that is still queued — the invariant ``ScanJob.celery_task_id`` documents and
-    which, until recently, only ``collect_metrics`` honoured, leaving the
-    revoke branch unreachable for every catalog run and event-group apply.
+    ``run_scan_job`` records it on ``ScanJob.celery_task_id`` once the job runs.
+    A job still in the queue is cancellable only because ``start_job`` stores the
+    id when it queues the job.
     """
     return getattr(getattr(task, "request", None), "id", None)
 
@@ -122,11 +121,10 @@ def run_scan(self: object, scan_config_id: str, job_id: str) -> dict[str, object
 def execute_scan(
     session: Session, scan_config_id: str, job_id: str, *, task_id: str | None = None
 ) -> dict[str, object]:
-    """The body of :func:`run_scan`, on a session the caller owns (and closes).
+    """Run a catalog scan on a session the caller owns and closes.
 
-    Split out so demo provisioning runs the real catalog scan on the session it
-    seeds with, rather than a copy of it; the task wraps it with the worker's
-    own session. Commits as the task always has.
+    Commits as it goes. ``run_scan`` and demo provisioning both call it, so they
+    run the same scan.
     """
     return run_scan_job(
         session,
@@ -159,8 +157,7 @@ def _scan_catalog(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
         columns = preset_scan_columns(config, columns)
         logger.info(f"Found {len(columns)} columns in base query")
         json_value_paths = group_json_value_paths(config.json_value_paths)
-        # The project's organization's row-limit defaults, clamped to the
-        # operator's ceiling (F20 PR9).
+        # Organization row-limit defaults, clamped to the operator ceiling.
         runtime_config = app_settings_service.get_runtime_config_sync(
             session, org_id=app_settings_service.project_org_id_sync(session, config.project_id)
         )
@@ -249,17 +246,11 @@ def _scan_catalog(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
         # ``merge_existing_events_for_group_rules`` commits internally. A
         # generator that starts committing would turn this into a partial catalog.
         commit_unless_cancelled(session, job)
-        # Scans mint variables and, before this, never retired one, so a project
-        # whose warehouse holds a JSON column keyed by user-typed text grew a
-        # permanent row per key. Sweeping here — after the commit,
-        # before the reindex — keeps the catalog self-healing instead of relying
-        # on somebody remembering the danger-zone button. It does not undo the
-        # run above: a path enters ``all_paths`` only by appearing in a row, and
-        # that row's event stores ``${col.path}``, so the reference check keeps
-        # what was just minted. The one exception is a path carried solely by an
-        # ARCHIVED event, whose field values a scan deliberately does not
-        # rewrite — that variable is minted and swept in the same run, which is
-        # the right outcome for a row nothing live refers to.
+        # Retire variables that nothing refers to any more. Sweep after the
+        # commit, so a later failure cannot roll the deletions back, and before
+        # the reindex, so search sees the retired set. A variable this run minted
+        # is kept because an event value stores its token, unless only events the
+        # scan does not rewrite, such as archived ones, carry its path.
         variables_retired = retire_unused_variables(
             session,
             project_id=config.project_id,
@@ -281,19 +272,10 @@ def _scan_catalog(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
             # unplanned events to the reconciliation inbox (0 when it creates them).
             "events_left_unplanned": result.events_left_unplanned,
             "variables_created": result.variables_created,
-            # Emitted UNCONDITIONALLY, and a literal 0 is honest here: the sweep
-            # above is not gated on anything, so a manual scan always sweeps and
-            # 0 means "swept, found nothing". The scheduled path says the same
-            # thing on every run but a REPLAY, which sweeps nothing and omits the
-            # key precisely so its 0 cannot be read as "found nothing" — the one
-            # difference there is that a run with no declared lookback judges
-            # only the JSON-derived variables, so its 0 speaks for those alone
-            # (``collect_metrics``). Without the key the run
-            # reported the sweep only in ``details``, so the frontend's
-            # "Variables retired" card — guarded on ``!= null`` — was structurally
-            # unreachable for the one run type a user triggers deliberately, and
-            # the docs telling the reader to read it against "Variables created"
-            # silently failed there.
+            # Always emitted, because a manual scan always sweeps. 0 does not prove
+            # that nothing is unused: scalar-derived variables are not judged while
+            # any project config lacks ``scan_lookback_hours``. A replay does not
+            # sweep and omits the key, and the frontend then hides the card.
             "variables_retired": variables_retired,
             "columns_analyzed": result.columns_analyzed,
             "scan_row_limit": scan_row_limit,
@@ -301,11 +283,8 @@ def _scan_catalog(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
             "scan_window_from": scan_window[0].isoformat() if scan_window else None,
             "scan_window_to": scan_window[1].isoformat() if scan_window else None,
             "scan_rows_processed": scan_rows_processed,
-            # The warehouse rows behind those combinations: the sum of the
-            # ``_cnt`` every breakdown row carries, the population the dry run
-            # reports as "sampled rows". ``scan_rows_processed`` alone put a
-            # catalog run ~180x below its own dry run. Omitted when a row
-            # carries no count, rather than guessed.
+            # Total warehouse rows behind the breakdown (sum of ``_cnt``);
+            # omitted when any row lacks a count.
             **(
                 {"catalog_rows_scanned": catalog_rows_scanned}
                 if catalog_rows_scanned is not None
@@ -328,15 +307,11 @@ def _scan_with_grouping(
     scan_window: TimeWindow | None,
     row_limit: int,
 ) -> tuple[GenerationResult, dict[str, GenerationResult], int, int | None]:
-    """Handle scans where event_type_column groups rows into different event types.
+    """Run a grouped scan using ``event_type_column`` and GROUPING SETS.
 
-    Returns ``(combined, per_group, scan_rows_processed, catalog_rows_scanned)``:
-    the distinct combinations the breakdown returned and the warehouse rows
-    behind them (``None`` when a row carries no count).
-
-    Uses GROUPING SETS to compute per-group cardinalities in a single query,
-    so a column that is high-cardinality globally may be low-cardinality
-    inside a specific group (e.g. event.action within a given event.category).
+    Returns ``(combined, per_group, scan_rows_processed, catalog_rows_scanned)``
+    with ``catalog_rows_scanned=None`` if any row lacks a count. Per-group
+    cardinalities let globally high-cardinality columns stay low per group.
     """
     col_name = scan_group_column(config)
     if col_name is None:
@@ -368,22 +343,10 @@ def _scan_with_grouping(
     combined = GenerationResult()
     per_group_results: dict[str, GenerationResult] = {}
 
-    # The SAME resolver the scheduled catalog sync uses (``catalog_sync`` ->
-    # ``ensure_event_type_with_fields``), and it creates rather than skips. A
-    # manual run used to only LOOK UP the event type by name and drop the whole
-    # group when it was missing, which made a Catalog-only config — the mode
-    # whose entire promise is "adds events and fields to your tracking plan when
-    # you run it", and which by definition never reaches the scheduler — create
-    # zero events forever, while the dry run promised the type "would be added".
-    # It also handed ``generate_events`` only the
-    # already-declared fields, so a new warehouse column stayed dropped from
-    # event identities until the next scheduled tick declared it.
-    #
-    # ``skip_cols`` is the same set this function already passes to
-    # ``generate_events`` as ``reserved_columns``, which reproduces the sync's
-    # invariant exactly: a column denied a FieldDefinition is the same column the
-    # generator stays quiet about. The resolver scopes to the main plan itself,
-    # so no branch lookup is needed here.
+    # Share ``ensure_event_type_with_fields`` with ``catalog_sync`` so manual
+    # grouped runs auto-create missing main-branch event types and fields. Pass
+    # the same ``skip_cols`` as ``reserved_columns`` to avoid spurious plan-gap
+    # warnings on reserved columns.
     skip_cols = reserved_catalog_columns(config)
 
     for et_value in group_values:
@@ -459,22 +422,11 @@ def _apply_groups(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
 
     mark_running(session, job)
 
-    # Apply-groups MUTATES the catalog — it rewrites rows and DELETES the
-    # sources it folds — so like every other scan path it stays on the main
-    # plan. A working branch deep-copies every EventType, FieldDefinition and
-    # Event under fresh ids, so a DISTINCT over ``Event.event_type_id`` alone
-    # returned each open branch's private copies too, and the merge then
-    # deleted the branch author's events, analyst edits included, minting a
-    # group event there that only main's reindex would ever have indexed.
-    # ``Event.branch_id`` states the intent;
-    # ``EventType.branch_id`` is the column the downstream load actually keys
-    # on, since the merge re-selects by ``event_type_id``.
-    #
-    # NOT narrowed by this: on main the pass still folds every event type
-    # that has any event, regardless of which scan config produced it.
-    # ``Event`` carries no ``scan_config_id`` and this task has no warehouse
-    # adapter, so there is no honest way to learn which event types are this
-    # config's; that needs a product decision, not a query change.
+    # Scope to main on both ``Event.branch_id`` and ``EventType.branch_id``:
+    # working branches deep-copy rows under new ids, and merging them would
+    # delete analyst edits on open branches. Without ``config.event_type_id``,
+    # all main-branch event types with events are folded because ``Event`` has
+    # no ``scan_config_id``.
     plan_branch = main_branch_id(session, config.project_id)
     if config.event_type_id is not None:
         event_type_ids = [config.event_type_id]
@@ -507,14 +459,8 @@ def _apply_groups(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
     # The fold is still pending here, so a stop discards it whole. After this
     # commit the deletes are durable and a stop cannot bring the sources back.
     commit_unless_cancelled(session, job)
-    # AFTER the commit, exactly as run_scan does and for the same reason:
-    # the reindex opens its own connection and cannot see this session's
-    # uncommitted work, so running it earlier would index the pre-merge
-    # state. Without it the group event a merge had just created carried no
-    # search document until some unrelated later task happened to reindex
-    # the branch — this was the one catalog-mutating task that never did.
-    # The source event's documents go with the FK cascade, so
-    # it is the survivor's missing row this repairs.
+    # Reindex after commit because the reindex opens its own session; source
+    # event documents cascade-delete while the merged survivor needs indexing.
     reindex_main_branch_from_worker(session, config.project_id)
 
     return {

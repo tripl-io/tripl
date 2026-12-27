@@ -1,20 +1,10 @@
-"""Facts the AI note needs before it may call anything "a common failure".
+"""Incident history and parent stream totals for AI alert explanations.
 
-A digest note was once written from the alert lines alone. It read five lines
-about one rarely used event (zero in one hour, a burst of hundreds in another)
-next to a real rise in a few unrelated events, and called the lot "a common
-failure, a restart or a re-send" of the whole stream. Two facts would have
-stopped it: every one of those five incidents had been delivered dozens of
-times since the summer, and the stream itself had no gap at all.
-
-So the prompt gets both, computed here rather than left to the model:
-
-* each item's incident history, from what the item snapshotted when it was
-  minted (``AlertDeliveryItem.group_prior_deliveries``), and
-* the total of each item's parent series at the alerted bucket, with the same
-  bucket a week earlier beside it, read from the stored event counts.
-
-Both are best-effort: a lookup that fails leaves the prompt as it was.
+Adds two best-effort facts to the prompt so the model does not misread
+recurring single-scope noise as a whole-stream outage: each item's
+``AlertDeliveryItem.group_prior_deliveries`` history and each parent series'
+stored event count at the alerted bucket alongside the same bucket one week
+earlier.
 """
 
 from __future__ import annotations

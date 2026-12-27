@@ -93,14 +93,10 @@ _NEVER_RETRIED_CHANNELS = frozenset(
     {AlertDestinationType.jira.value, AlertDestinationType.linear.value}
 )
 
-# Re-exported, and load-bearing rather than tidy. Both digest tasks are DEFINED
-# in alerts_digest.py but registered under ``tripl.worker.tasks.alerts.*``
-# names, and ``worker/app.py`` loads this module and never that one — so the
-# import above is what puts them in the task registry. ``COMMUNITY_SCHEDULES``
-# schedules both by those names (``send-weekly-plan-digest``,
-# ``check-deprecated-sunset-events``); drop the import as unused and the
-# schedule points at tasks no worker knows, which shows up only as
-# "unregistered task" in a worker log.
+# Load-bearing re-exports: ``TASK_MODULES`` in ``worker/app.py`` lists this module
+# but not ``alerts_digest``, whose tasks register under
+# ``tripl.worker.tasks.alerts.*`` names. Without the import above,
+# ``COMMUNITY_SCHEDULES`` points at tasks no worker knows.
 __all__ = [
     "check_deprecated_sunset_events",
     "resolve_pagerduty_incidents",
@@ -123,23 +119,11 @@ TELEGRAM_PARTS_DELIVERED_KEY = "telegram_parts_delivered"
 
 
 def _read_delivered_item_ids(payload_snapshot: object) -> set[uuid.UUID]:
-    """Item ids a previous attempt recorded as delivered, from the snapshot.
+    """Return item ids already delivered to Telegram by earlier attempts.
 
-    Item ids are the resume point rather than a "skip the first N parts"
-    counter because item ids are stable across a retry and part boundaries are
-    not: the AI note and each item's sparkline/top-mover context are re-resolved
-    on the retry, so the same items can pack into different messages and a part
-    counter would either duplicate or drop items.
-
-    A part counter is nonetheless kept beside them
-    (:func:`_read_delivered_part_count`), and it does not weaken that argument:
-    it never decides what is SENT, only where the "2/3" marker resumes
-    counting, and a marker off by one costs a reader a moment's confusion where
-    a resume point off by one costs them an item.
-
-    Anything unreadable is treated as "nothing delivered": re-sending a message
-    is bad, but silently dropping items because a hand-edited snapshot did not
-    parse is worse.
+    Resumes by item id rather than part count because re-rendered items can pack
+    into different message boundaries on retry. Unreadable values default to
+    empty so items are never silently dropped.
     """
     if not isinstance(payload_snapshot, dict):
         return set()
@@ -156,19 +140,11 @@ def _read_delivered_item_ids(payload_snapshot: object) -> set[uuid.UUID]:
 
 
 def _read_delivered_part_count(payload_snapshot: object) -> int:
-    """Telegram messages of this delivery already in the chat, from the snapshot.
+    """Return how many Telegram messages were actually accepted across attempts.
 
-    Deliberately NOT ``payload_snapshot['telegram_message_parts']``, which is
-    the nearest-looking key and the wrong one: that is the PLAN an attempt made
-    (and only written when the plan ran to more than one message), overwritten
-    by every later attempt, while this is what previous attempts actually got
-    accepted. The two disagree exactly when an attempt fails part-way through,
-    which is the only situation either is read in.
-
-    Absent or unreadable means zero — the reverse of
-    :func:`_read_delivered_item_ids`'s caution, and for the same reason: a
-    wrong offset mislabels a message the reader still receives in full, so
-    guessing low here costs less than refusing to send.
+    Reads ``TELEGRAM_PARTS_DELIVERED_KEY`` rather than ``telegram_message_parts``
+    (which is only the planned count). Defaults to 0 when absent or invalid so
+    delivery proceeds even if the part marker is off.
     """
     if not isinstance(payload_snapshot, dict):
         return 0
@@ -202,31 +178,11 @@ def _record_delivered_items(
     delivered_ids: set[uuid.UUID],
     items: list[AlertDeliveryItem],
 ) -> dict[str, object]:
-    """Commit the items Telegram just accepted, before the next message is posted.
+    """Commit accepted Telegram item ids and part count before the next send.
 
-    Committed per message rather than once at the end because the whole point is
-    to survive the exception that ends the attempt: a value assigned to
-    ``payload_snapshot`` but rolled back with the failure records nothing. The
-    ``status=sent`` commit at the end of the task is a separate, later write.
-
-    ``delivered_ids`` accumulates in place, and it is the DELIVERY's running
-    set rather than this attempt's: the caller seeds it from the snapshot with
-    what earlier attempts landed (:func:`_read_delivered_item_ids`) and each
-    call here adds the part that just went out. Its size is therefore the whole
-    answer to "how many items does the reader already have", which is what the
-    too-long failure in :func:`send_alert_delivery` quotes — adding this
-    attempt's own tally to it double-counts.
-
-    The part COUNT written beside them answers a different question — how many
-    MESSAGES the reader holds, not how many items — and only the "2/3" marker
-    asks it (``alerts_messages.split_telegram_messages``'s ``part_offset``).
-    Both are written here because both are facts about the one message that was
-    just accepted, and a commit recording either without the other would resume
-    with a marker that disagreed with the items printed under it.
-
-    The new snapshot is returned rather than edited in place, because the dict
-    handed in has already been committed and mutating that same object would
-    leave SQLAlchemy comparing it against itself and skipping the UPDATE.
+    Commits per message so progress survives a later send error. Mutates
+    ``delivered_ids`` in place to hold the cumulative delivery set, and returns
+    a new snapshot dict so SQLAlchemy detects the column change and emits UPDATE.
     """
     delivered_ids.update(item.id for item in items)
     updated = {
@@ -243,17 +199,10 @@ def _record_delivered_items(
 
 
 def _claim_delivery(session: Session, delivery: AlertDelivery, *, now: datetime) -> bool:
-    """Take the single-flight claim on a pending delivery; False means someone else has it.
+    """Take a single-flight lease on a pending delivery; return ``False`` if held.
 
-    One delivery can have two live jobs: the lease reaper re-queues a job whose
-    supervisor lost the database while its child was still posting, and the
-    Inbox Retry queues beside a job that is still closing. The send tasks write
-    nothing to the row until the message is out, so both would read `pending`
-    and both would send.
-
-    A compare-and-set in its own committed transaction, because an uncommitted
-    claim is invisible to the other process. It is a LEASE: a worker killed
-    mid-send leaves ``claimed_at`` set, and the row becomes claimable again after
+    Uses a committed compare-and-set on ``claimed_at`` so concurrent retries or
+    lease re-claims cannot double-send. Abandoned leases expire after
     ``STRANDED_DELIVERY_MINUTES``.
     """
     abandoned_before = now - timedelta(minutes=STRANDED_DELIVERY_MINUTES)
@@ -318,9 +267,9 @@ def _resolve_email_context(
     session: Session,
     destination: AlertDestination,
 ) -> tuple[EmailConfig, list[str], str]:
-    """SMTP config, recipients and From: for one email destination, or raise.
+    """Return SMTP config, recipients, and From address for an email destination.
 
-    The relay is the destination's project's ORGANIZATION's (F20 PR9).
+    Uses the destination's project's organization SMTP relay.
     """
     email_config = app_settings_service.get_email_config_for_project_sync(
         session, destination.project_id
@@ -337,29 +286,14 @@ def _resolve_email_context(
             "Email destination configuration is invalid. Update the recipients list."
         ) from exc
     recipients = smtp.parse_email_recipients(recipients_csv)
-    # The override only on the organization's own relay (critique #16): through
-    # the operator's relay the organization's mail goes out under its sender.
+    # Per-destination From override applies only on the organization's own relay.
     from_address = email_sender_for(destination.email_from_address, email_config)
     if not from_address:
         raise ValueError("Email destination has no From: address and SMTP_FROM_ADDRESS is unset.")
     try:
-        # ``validate_sender_address``, not the strict ``validate_email_address``:
-        # the global Default From is free text an operator types, and
-        # ``Tripl Alerts <no-reply@example.com>`` is what they naturally type
-        # there. The strict helper refuses a display name outright, while both
-        # diagnostics — Settings → Send test email and the destination's own
-        # Test — accept one, so a Default From that passed every check the UI
-        # offers then failed EVERY real alert here, with the message below.
-        # A diagnostic that is more permissive than delivery is
-        # worse than no diagnostic: it certifies a configuration that does not
-        # deliver. The ORIGINAL string comes back, display name intact, and goes
-        # straight into ``msg["From"]``, which takes it; what is still refused
-        # is a value with no @-sign, which serialises happily and comes back
-        # from the relay naming nothing.
-        #
-        # The address also stops being normalised here (lower-cased domain,
-        # IDNA-encoded) — nothing reads it back. It is written to one header and
-        # never compared or stored, so the normal form had no consumer.
+        # Use ``validate_sender_address`` rather than strict email validation so
+        # display names like ``Tripl Alerts <no-reply@example.com>`` work here
+        # just as they do in test-email diagnostics.
         from_address = validate_sender_address(from_address)
     except ValueError as exc:
         raise ValueError(
@@ -376,45 +310,17 @@ def _stamp_rule_state(session: Session, delivery: AlertDelivery) -> None:
             AlertRuleState.scope_type == item.scope_type,
             AlertRuleState.scope_ref == item.scope_ref,
         ]
-        # Every scope but the project-global ones keys its state on the scan
-        # config that produced the delivery. A ``metric`` scope
-        # and a ``lifecycle`` one (GH #258) store NULL there, so they match on
-        # the NULL — filter for what the row actually holds, rather than
-        # dropping the column.
-        #
-        # Dropping it is what this used to do, and it stamped EVERY metric state
-        # of this rule and scope in the project. While metric states were
-        # anchored on the project's lowest config id, a created or deleted scan
-        # config moved that anchor and stranded the old row: dropping the filter
-        # then kept stamping the stranded row's ``last_notified_at``, so it read
-        # as freshly notified forever while nothing could ever load it again.
+        # Project-global scopes (``metric``, ``lifecycle``) store
+        # ``scan_config_id=NULL``; filter explicitly for NULL so only the
+        # project-global state row matches.
         if not is_project_global_scope(item.scope_type):
             filters.append(AlertRuleState.scan_config_id == delivery.scan_config_id)
         else:
             filters.append(AlertRuleState.scan_config_id.is_(None))
-        # Not scalar_one_or_none — and NOT because a second row is expected.
-        # Both arms are single-row by key: the config arm's four equalities are
-        # exactly ``uq_alert_rule_state_scope``, and the NULL arm is covered by
-        # the partial ``uq_alert_rule_state_metric_scope``, so against this
-        # tree's schema the body below runs at most once and the two forms
-        # cannot be told apart. What differs is the behaviour when that second
-        # key is absent, and it is the fragile one of the pair: SQL treats NULLs
-        # as DISTINCT, so the composite constraint stops deduping the moment the
-        # column is NULL, and every dialect has to be told about the partial
-        # index separately (``sqlite_where`` on the model is the only reason the
-        # test database has one at all). Without it, two collections of the same
-        # project that both run dispatch's ``scan_config_id IS NULL`` load before
-        # either inserts leave two project-global rows, and this query returns
-        # them together.
-        #
-        # The loop stamps both and moves on; scalar_one_or_none would raise
-        # MultipleResultsFound — inside the ``try`` whose message is ALREADY in
-        # front of the reader, and whose handler rolls the ``sent`` status back
-        # and records ``failed`` instead. Retry in the Inbox re-dispatches a
-        # failed row (``alerting_deliveries.retry_delivery``), and the Slack,
-        # webhook and email paths keep no delivered-marker to skip on the way
-        # Telegram and the ticket channels do: the alert would ship twice
-        # because a bookkeeping write raised after the send.
+        # Iterate rather than ``scalar_one_or_none``: without
+        # ``uq_alert_rule_state_metric_scope`` two rows with a NULL config can
+        # exist. The message is already out, so raising here would mark the
+        # delivery ``failed``, and Retry in the Inbox could send it twice.
         for state in session.execute(select(AlertRuleState).where(*filters)).scalars():
             state.last_notified_at = delivery.sent_at
             state.last_notified_delivery_id = delivery.id
@@ -492,14 +398,11 @@ def _report_finished(session: Session, delivery: AlertDelivery) -> None:
 
 
 def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
-    """Queue the owner follow-up (F07, #260) for a delivery committed as sent; never raises.
+    """Queue owner notifications for a committed sent delivery; never raises.
 
-    Called from the success path AND the ``already_sent`` early return of both
-    send tasks: a worker killed after the delivery's commit but before this
-    enqueue would otherwise leave its owners untold, and the follow-up's own
-    claim makes a repeat harmless. Nothing for a rule without ``notify_owners``
-    or a demo project (zero egress). Every caller sits inside a ``try`` whose
-    handler marks the delivery failed, so nothing may escape from here.
+    Called after committing ``sent`` and on ``already_sent`` re-runs so a crash
+    before queueing still notifies owners. Skips demo projects and rules with
+    ``notify_owners`` disabled; must never raise into the send error handler.
     """
     try:
         rule = session.get(AlertRule, delivery.rule_id)
@@ -515,6 +418,7 @@ def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
 
 @worker_task(SEND_ALERT_DELIVERY, bind=True)
 def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  # noqa: C901, PLR0915
+    """Render and send a single alert delivery to its configured destination."""
     session = _get_sync_session()
     message_format: str | None = None
     rendered_message: str | None = None
@@ -532,8 +436,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         # committed as sent, treat the re-run as a no-op so we don't re-send the
         # message or create a duplicate ticket.
         if delivery.status == AlertDeliveryStatus.sent.value:
-            # The one thing a re-run still owes: the owner follow-up, in case
-            # the run that sent died before queueing it (F07, #260).
+            # Enqueue owner follow-up in case the prior run died before queueing it.
             _enqueue_owner_followup(session, delivery)
             return {"status": "already_sent", "delivery_id": delivery_id}
 
@@ -556,15 +459,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
 
         is_demo_project = project is not None and project.is_demo
         assert_egress_allowed(destination, project)
-        # Read here, not at dispatch: this row may have been minted before the
-        # operator flipped the toggle. Like the guard above it
-        # runs BEFORE the render, so a destination that is off costs no AI
-        # round-trip and no sparkline queries either.
-        #
-        # That saving is ALL this call buys. It is not what makes "a disabled
-        # destination is not sent to" true, because the send is still an AI
-        # round-trip and a set of warehouse reads away; the re-read immediately
-        # before the branch dispatch below is.
+        # Pre-render check to skip AI and sparkline work when disabled; the
+        # pre-egress re-read below catches toggles flipped during rendering.
         assert_destination_enabled(destination)
         assert_rule_active(rule)
 
@@ -576,8 +472,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             )
             alert_delivery_missing_items_total.inc()
 
-        # Every database read behind the text, once: the renders below, the
-        # MarkdownV2→plain fallback included, only re-format it.
+        # Load all DB facts once so renders and Telegram plain fallback do not
+        # re-query the database.
         request = build_render_request(
             session,
             delivery,
@@ -587,21 +483,14 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             project=project,
         )
 
-        # Resume point for a Telegram delivery that a previous attempt got
-        # part-way through. Telegram is the only channel that may need several
-        # messages for one delivery, and each accepted message is with the
-        # reader for good — so this attempt renders and sends ONLY the items
-        # that have not been delivered yet. Every other channel sends the whole
-        # delivery in one call, so there is nothing to resume.
+        # Resume point for multi-message Telegram retries: render and send only
+        # undelivered items, continuing the part marker from earlier attempts.
         already_delivered_ids = _read_delivered_item_ids(delivery.payload_snapshot)
-        # Messages rather than items: what the "2/3" marker has to carry on
-        # from, so the retry does not restart the reader's count at one.
         already_delivered_parts = _read_delivered_part_count(delivery.payload_snapshot)
         is_telegram_resume = destination.type == AlertDestinationType.telegram and bool(
             already_delivered_ids
         )
-        # None means "the whole delivery", which is what every first attempt and
-        # every non-Telegram channel renders.
+        # ``None`` renders the whole delivery.
         pending_items: list[AlertDeliveryItem] | None = None
         telegram_fully_delivered = False
         if is_telegram_resume:
@@ -611,15 +500,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             if remaining_items:
                 pending_items = remaining_items
             else:
-                # Every part landed and only the bookkeeping is missing (the
-                # worker died between the last accepted message and the status
-                # commit, or that commit itself raised). Retry from the Inbox
-                # therefore FINISHES the delivery instead of re-sending it: the
-                # reader already has every item, and a second copy of an alert
-                # costs their trust in the channel, while the operator's actual
-                # complaint — a delivery stuck on "failed" — is fixed either
-                # way. The full message is still re-rendered below so the
-                # snapshot the Inbox shows describes the whole delivery.
+                # All items already landed before a crash; skip sending and mark
+                # sent after re-rendering the full snapshot for the Inbox.
                 telegram_fully_delivered = True
 
         # One LLM round-trip per delivery, reused by every render below. Off for a
@@ -644,18 +526,9 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             payload_snapshot["ai_explanation"] = ai_explanation
         delivery.payload_snapshot = payload_snapshot
 
-        # The toggle again, with the render behind us and the next statement
-        # the outbound call itself. The check at the top of the
-        # task bought the AI round-trip and the sparkline queries; this one
-        # buys the window between them and the egress — the only window long
-        # enough for an operator to reach the switch, and the one the check at
-        # the top cannot see into. It costs a single-column SELECT on a row
-        # already in the session, so it is not a second query per item.
-        #
-        # The render is deliberately NOT thrown away: ``rendered_message`` and
-        # ``message_format`` are already set, so the failure arm stamps the
-        # body this delivery would have carried onto the `failed` row and the
-        # Inbox can show the operator exactly what their toggle stopped.
+        # Re-read toggles immediately before egress to close the window during
+        # rendering and AI calls. Keep ``rendered_message`` set so a refusal
+        # still records the body on the failed row for the Inbox.
         assert_destination_still_enabled(destination)
         assert_rule_still_active(rule)
         assert_retry_still_wanted(delivery)
@@ -675,11 +548,11 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     "Telegram destination configuration is invalid. "
                     "Update the bot token or chat id."
                 ) from exc
-            # Telegram is the one channel with a per-message ceiling, so it is
-            # the one channel whose delivery may need more than one message.
-            # Nothing is dropped to fit it (website/docs/use/alerting.md): the
-            # items are packed into as many messages as they take, each measured
-            # assembled and in Telegram's own UTF-16 units.
+            # Telegram is the one channel whose delivery is split into several
+            # messages. Nothing is dropped to fit its limit
+            # (website/docs/use/alerting.md): the items are packed into as many
+            # messages as they take, each measured assembled and in Telegram's
+            # own UTF-16 units.
             send_items = list(delivery.items) if pending_items is None else pending_items
             parts = (
                 []
@@ -731,13 +604,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                         items=part_items,
                     )
             except ValueError as exc:
-                # HTML belongs here as much as MarkdownV2 does, and only did
-                # not because nothing put runtime-built markup in an HTML body
-                # before the digest link did. Telegram rejects the WHOLE message
-                # on a parse error, and a digest's inputs (a saved template, a
-                # scope name, the app base url) do not change between mornings —
-                # so without this arm one bad character fails at 10:00 every day
-                # forever, silently, and never self-heals.
+                # Fall back to plain text on MarkdownV2 or HTML parse errors so
+                # one malformed character does not fail the delivery repeatedly.
                 if message_format in (
                     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
                     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
@@ -804,25 +672,9 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     rendered_message = fallback_text
                     message_format = fallback_format
                 elif _is_telegram_message_too_long_error(exc):
-                    # The split already measured every message assembled and in
-                    # Telegram's units, so the only body it cannot shrink is one
-                    # carrying a SINGLE item — re-rendering that at any budget
-                    # produces the same message, which is why the retry that
-                    # used to live here is gone rather than merely fixed. Say
-                    # what happened instead: the raw HTTP 400 in the Inbox names
-                    # neither the cause nor how much of the delivery got out.
-                    # The numerator is ``already_delivered_ids`` ALONE. That set
-                    # is seeded from the snapshot with what earlier attempts
-                    # landed and _record_delivered_items adds each part this
-                    # attempt lands to it in place, so it is already the union —
-                    # exactly "how many of its items had already gone out", the
-                    # number website/docs/use/alerting.md promises the Inbox
-                    # reports. Adding ``len(delivered_items)`` counted this
-                    # attempt's parts a second time: a 24-item delivery that
-                    # landed two 8-item parts and lost the third announced
-                    # "32 of 24 items had already been sent".
-                    # ``parts_sent`` below is this attempt's alone on purpose,
-                    # which is why the sentence names the attempt only there.
+                    # ``already_delivered_ids`` is already the cumulative union
+                    # across attempts; do not add ``delivered_items`` again.
+                    # ``parts_sent`` counts messages accepted in this attempt only.
                     raise _telegram_too_long_error(
                         delivery, already_delivered_ids, parts_sent, exc
                     ) from exc
@@ -1051,16 +903,9 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 ),
             )
         elif destination.type == AlertDestinationType.demo_sink:
-            # Local, non-sendable sink for generated demo projects.
-            # The message is already rendered above and stored in
-            # payload_snapshot["rendered_message"]; here we ONLY stamp local
-            # markers and perform NO network call — no httpx/urllib POST, no
-            # SMTP, no SSRF re-check. The delivery then falls through to the
-            # shared status=sent block below, so retry and simulate for a
-            # demo_sink take this same zero-network path. The is_local /
-            # simulated markers (and channel=demo_sink) make the API response
-            # clearly a LOCAL SIMULATED delivery that never claims an external
-            # Slack/Jira/Linear/email success.
+            # Local, zero-network sink for demo projects: stamp simulated markers
+            # and fall through to ``_finish_sent`` so retry and simulate use the
+            # same local path without outbound HTTP or SMTP.
             payload_snapshot["delivery_mode"] = "local_sink"
             payload_snapshot["is_local"] = True
             payload_snapshot["simulated"] = True
@@ -1080,9 +925,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         _finish_sent(session, delivery, now=datetime.now(UTC))
         session.commit()
         _report_finished(session, delivery)
-        # Owner routing (F07, #260): only once the send is committed, so a
-        # retried main delivery that fails never emails an owner. The helper
-        # skips demo projects and swallows its own errors.
+        # Queue owner follow-up only after committing ``sent`` so failed
+        # deliveries never email owners; helper skips demos and never raises.
         _enqueue_owner_followup(session, delivery)
         return {"status": "sent", "delivery_id": delivery_id}
     except Exception as exc:
@@ -1126,12 +970,10 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
 def resolve_pagerduty_incidents(
     project_id: str, correlation_group_ids: list[str]
 ) -> dict[str, object]:
-    """Resolve the PagerDuty incidents tripl just closed; best effort, never raises.
+    """Resolve PagerDuty incidents tripl just closed; best effort, never raises.
 
-    Published after the commit that closed them, by
-    ``services.alerting.send_queue.queue_pagerduty_resolves`` (automatic close in
-    dispatch) and its async twin (Inbox Resolve). See
-    ``worker.tasks.alerts_pagerduty`` for the whole design.
+    Queued after close commits by ``send_queue.queue_pagerduty_resolves`` and
+    its async twin (Inbox Resolve). See ``worker.tasks.alerts_pagerduty``.
     """
     session = _get_sync_session()
     try:

@@ -1,10 +1,8 @@
-"""Shared determinism and detector constants for the demo builders.
+"""Determinism helpers and anomaly detector settings for demo projects.
 
-Recipe 5 seeds no traffic of its own: every observed number comes from tripl's
-pipeline reading the demo warehouse (:mod:`tripl.core.demo_warehouse`). What is
-left here is what the AUTHORED half of the recipe still needs — a stable seed
-derivation for the few authored timestamps (first-seen stagger, back-dated
-history) and the detector thresholds a demo project carries.
+Observed traffic comes from the demo warehouse (:mod:`tripl.core.demo_warehouse`);
+this module provides stable seed derivation for authored timestamps and the
+detector thresholds configured on demo projects.
 """
 
 from __future__ import annotations
@@ -25,15 +23,10 @@ DEMO_ANOMALY_SETTINGS = AnomalyDetectionSettings(
     min_expected_count=10,
 )
 DEMO_INGESTION_SETTLING_MINUTES = 0
-#: How long a demo's signal stays open. A build scores up to the earliest
-#: incident hour at most 22 hours old, or a 23-hour-old one when there is none
-#: (``pipeline._alert_split``), and later hours wait for the next scheduled
-#: collection, up to
-#: ``schedule.DEMO_COLLECTION_COOLDOWN_HOURS`` away. Under the 24-hour default,
-#: that signal closes at 13:00, 14:00 or 15:00 UTC the next day, before today's
-#: incident is scored. Two days keep it open until well after. A demo paused
-#: for two days, or one with ``DEMO_RUNTIME_ENABLED=false``, can still run out
-#: of open signals until its next collection.
+#: Open-signal window for demo projects. Needs two days instead of the 24-hour
+#: default because a build scores up to 22-23h-old incidents (``pipeline._alert_split``)
+#: and scheduled collections wait up to ``schedule.DEMO_COLLECTION_COOLDOWN_HOURS``,
+#: which would otherwise close yesterday's signal before today's incident scores.
 DEMO_RECENT_SIGNAL_WINDOW_HOURS = 48
 
 

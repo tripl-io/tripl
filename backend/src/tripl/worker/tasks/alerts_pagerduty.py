@@ -1,28 +1,11 @@
-"""PagerDuty: resolve the incidents a delivery triggered once tripl closes them.
+"""Resolve PagerDuty incidents once tripl closes them.
 
-Every other channel is fire-and-forget: a message goes out and the incident's
-later life — acknowledged, resolved, closed because the scope stopped firing —
-stays inside tripl. PagerDuty is different in kind. What it holds is an open
-INCIDENT that pages someone until it is resolved, so a channel that only ever
-triggers would leave every page open forever and push the operator into
-resolving each one twice. That is why this module exists: a small
-task that sends ``event_action: "resolve"`` when tripl itself considers the
-incident over.
-
-The join with the trigger side (``outbound.pagerduty``) is the ``dedup_key``.
-It is derived from the incident handle tripl already has —
-``AlertDeliveryItem.correlation_group_id``,
-one rule x scope x direction (``dispatch._correlation_group_id``) — so every
-delivery for the same ongoing incident updates ONE PagerDuty incident rather
-than opening a new one per collection, and the resolve can name it without any
-state of its own beyond what the delivery recorded.
-
-Recorded where: ``payload_snapshot["pagerduty_dedup_keys"]`` on the delivery
-that triggered, committed after each accepted event, exactly as the Jira and
-Linear branches commit their external issue id before ``status=sent`` — so a
-worker killed mid-send does not re-trigger on the re-run. The resolve half
-writes ``payload_snapshot["pagerduty_resolved_keys"]`` the same way, which is
-what makes an Inbox Resolve followed by the automatic close send ONE resolve.
+Each trigger uses a ``dedup_key`` derived from
+``AlertDeliveryItem.correlation_group_id`` so updates and resolves target the
+same PagerDuty incident. The trigger side commits accepted keys into
+``payload_snapshot["pagerduty_dedup_keys"]`` per event; this module commits
+resolved keys into ``payload_snapshot["pagerduty_resolved_keys"]`` per key so
+Inbox resolve plus automatic close sends one resolve.
 """
 
 from __future__ import annotations
@@ -60,12 +43,10 @@ def resolve_incidents(
     project_id: uuid.UUID,
     group_ids: Sequence[uuid.UUID],
 ) -> dict[str, int]:
-    """Send one ``resolve`` per (destination, incident) that was triggered and is open.
+    """Send one ``resolve`` per open (destination, incident) pair.
 
-    Best effort throughout: every failure is logged and the next key is tried,
-    because the incident is already closed in tripl and nothing here can or
-    should undo that. A destination that is disabled, or on a demo project, is
-    skipped — the same two rules every outbound send obeys.
+    Best effort: logs failures and continues to the next key so tripl's close
+    stands. Skips disabled destinations and demo projects.
     """
     project = session.get(Project, project_id)
     wanted = {pagerduty_dedup_key(group_id) for group_id in group_ids}
@@ -88,7 +69,7 @@ def resolve_incidents(
         .scalars()
         .all()
     )
-    # destination -> dedup key -> the deliveries that triggered it and are open.
+    # Map destination id to dedup key to open deliveries that triggered it.
     open_keys: dict[uuid.UUID, dict[str, list[AlertDelivery]]] = defaultdict(
         lambda: defaultdict(list)
     )

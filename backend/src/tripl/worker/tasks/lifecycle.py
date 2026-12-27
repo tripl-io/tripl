@@ -1,25 +1,13 @@
-"""The daily sunset watch (#258): lifecycle findings on deprecated events.
+"""Daily sunset watch producing lifecycle findings on deprecated main-branch events.
 
-Two conditions, both on MAIN-branch events with ``status = deprecated`` (scans
-only ever see main, so a branch copy has no volume of its own to judge):
-
-* ``sunset_overdue`` — ``sunset_at`` has passed and the event still received
-  volume in the last 24 hours (buckets after the sunset only);
-* ``successor_silent`` — the event names a successor
-  (``superseded_by_event_id``) and the successor received no volume in the
-  last 7 days.
-
-Findings live in ``lifecycle_findings``, one row per (event, kind), and this
-task is their only writer: it upserts what holds today, resolves what no longer
-does, and reopens a resolved row whose condition came back. The event payload,
-the catalog chip, ``GET /projects/{slug}/lifecycle-findings``, the Lifecycle
-alert family (``load_open_findings`` below is its seam), the daily sunset alert
-and the weekly digest's overdue counter (``alerts_messages._sunset_overdue_scope``)
-all read those rows, so every surface agrees with the last run.
-
-"Window" follows ``services.events.lifecycle_rules``: a bucket counts when it OVERLAPS
-the window, so a daily scan's midnight bucket does not fall out of "the last 24
-hours" at 06:00 and flap the finding.
+``sunset_overdue``: ``sunset_at`` has passed and the event still received volume
+in the 24 hours before now. Buckets that ended by the sunset do not count.
+``successor_silent``: the event in ``superseded_by_event_id`` received no volume
+in the last 7 days.
+A bucket counts when it overlaps the window (``services.events.lifecycle_rules``).
+Otherwise a daily scan's midnight bucket drops out during the day and the finding
+flaps. This module is the sole writer to ``lifecycle_findings``, which keeps catalog
+chips, API routes, Lifecycle alerts, sunset alerts and weekly digests in sync.
 """
 
 from __future__ import annotations
@@ -72,9 +60,8 @@ class LifecycleSweepStats:
     reopened: int = 0
     resolved: int = 0
     open_by_kind: dict[str, int] = field(default_factory=dict)
-    # ``(project_id, event_id, kind)`` of every finding this run OPENED or
-    # REOPENED — what the "lifecycle finding opened" notification (#259) is
-    # about. Not part of ``as_dict``: the task result stays a count summary.
+    # ``(project_id, event_id, kind)`` opened or reopened in this run for
+    # notification producers; omitted from ``as_dict`` to keep summary counts clean.
     opened_findings: list[tuple[uuid.UUID, uuid.UUID, str]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, int]:
@@ -191,21 +178,18 @@ def _desired_findings(
 def compute_lifecycle_findings(
     session: Session, *, now: datetime, project_id: uuid.UUID | None = None
 ) -> LifecycleSweepStats:
-    """Reconcile ``lifecycle_findings`` with what holds at ``now``. Does not commit.
+    """Reconcile ``lifecycle_findings`` at ``now`` without committing.
 
-    ``project_id`` confines the pass to one project: a demo build reconciles
-    its own findings and nobody else's. An instance-wide pass opens findings
-    that only the daily scheduled task turns into notifications, so one run from a
-    demo build would open a customer's finding silently and the scheduled run would
-    then read it as already open.
+    Callers other than the daily task must pass ``project_id``. Only that task sends
+    notifications, and only for findings its own run opened or reopened, so a finding
+    opened elsewhere is never notified.
     """
     now = to_utc(now)
     desired = _desired_findings(session, now=now, project_id=project_id)
     stats = LifecycleSweepStats()
 
-    # Only active organizations' findings are reconciled: a suspended one's
-    # stay exactly as they were, rather than resolving because its events were
-    # left out of ``desired`` (F20 PR14).
+    # Reconcile active organizations only so suspended organizations keep their
+    # existing findings rather than resolving them while excluded from ``desired``.
     existing = (
         session.execute(
             select(LifecycleFinding).where(

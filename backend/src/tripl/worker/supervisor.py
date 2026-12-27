@@ -1,24 +1,14 @@
 """PostgreSQL-backed worker supervisor, child-process pool, and DB-leased scheduler.
 
-Design guarantees:
-- **Process isolation & enforceable deadlines.** Each long-lived forked child
-  executes at most one job at a time. The supervisor owns ``SIGUSR1`` (soft
-  time limit -> ``SoftTimeLimitExceeded``) and ``SIGKILL`` (hard time limit),
-  plus ``SIGKILL`` when a lease is lost or fenced.
-- **Fenced leases.** Claiming increments ``lease_generation``. Every heartbeat
-  renewal, completion, retry, deferral, and graceful release checks
-  ``status = 'running' AND lease_generation = :gen``.
-- **Dedicated control pool & LISTEN connection.** Heartbeats never share the
-  task SQLAlchemy pool, so a busy warehouse task cannot expire its own lease.
-  ``LISTEN tripl_worker_jobs`` wakes the supervisor immediately with a bounded
-  polling fallback if notifications drop.
-- **Lane reservation & per-org fairness.** ``fast`` jobs are always claimed
-  first and retain reserved slots under ``--lanes all``. On PostgreSQL,
-  ``warehouse`` claims serialize per organization via ``pg_try_advisory_xact_lock``
-  so multiple worker replicas cannot exceed ``max_warehouse_per_org``.
-- **DB-leased scheduler.** Any number of supervisors may run with scheduling
-  enabled; ``FOR UPDATE SKIP LOCKED`` on ``worker_schedules`` ensures each tick
-  fires once, and ``dedup_key`` prevents piling up duplicate active ticks.
+Each forked child runs one job at a time. The supervisor sends ``SIGUSR1`` at
+the soft limit and ``SIGKILL`` at the hard limit or on a lost lease. Claiming
+increments ``lease_generation``; every renewal, completion, retry, deferral, or
+release checks ``status = 'running' AND lease_generation = :gen``.
+Heartbeats use a dedicated control pool so busy tasks cannot expire their own
+leases, and ``LISTEN tripl_worker_jobs`` wakes claims with polling fallback.
+``fast`` jobs claim first with reserved slots under ``--lanes all``.
+On PostgreSQL any number of supervisors may run, with scheduling on: see
+:func:`claim_next_job` and :func:`fire_due_schedules` for the locks.
 """
 
 from __future__ import annotations
@@ -370,7 +360,11 @@ def fire_due_schedules(
     *,
     now: datetime,
 ) -> int:
-    """Claim due schedule rows via ``SKIP LOCKED`` and enqueue their jobs atomically."""
+    """Claim due schedule rows and enqueue their jobs in one transaction.
+
+    On PostgreSQL ``FOR UPDATE SKIP LOCKED`` makes each tick fire once however many
+    supervisors run. ``dedup_key`` stops a tick from piling up behind an active one.
+    """
     dialect = session.get_bind().dialect.name
     stmt = select(WorkerScheduleRow).where(WorkerScheduleRow.next_run_at <= now)
     if dialect == "postgresql":
@@ -541,7 +535,12 @@ def claim_next_job(
     lease_seconds: int,
     max_warehouse_per_org: int,
 ) -> WorkerJob | None:
-    """Atomically claim one ready job for ``lane`` enforcing expiry and per-org cap."""
+    """Atomically claim one ready job for ``lane`` enforcing expiry and per-org cap.
+
+    On PostgreSQL an advisory lock per organization covers the count and the claim
+    of a ``warehouse`` job. Without it, several replicas together could exceed
+    ``max_warehouse_per_org``.
+    """
     if not registered_tasks:
         return None
     dialect = session.get_bind().dialect.name

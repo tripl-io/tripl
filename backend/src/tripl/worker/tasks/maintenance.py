@@ -1,24 +1,10 @@
-"""Periodic housekeeping for storage-bound tables.
+"""Periodic retention, stranded-delivery recovery, and orphan-blob sweeps.
 
-- prune SchemaDrift rows past their retention horizon. The drift table only
-  re-upserts rows that still represent live drift, so anything older than
-  ``core.drift_activity.DRIFT_RETENTION_DAYS`` no longer corresponds to anything
-  the catalog should surface.
-- redispatch AlertDelivery rows left `pending` with no job to send them. The send
-  job is queued in the transaction that mints the row and retries itself, so
-  only a job that ended without recording an outcome, or a suspended
-  organization's rows, leave one behind.
-- prune scan previews and dry runs (``scan_preview_jobs``,
-  ``scan_dry_run_jobs``) after ``SCAN_PREVIEW_RETENTION_DAYS``: each is an
-  answer the scan form polls for once, and nothing deleted them before.
-- prune uploaded ``tripl check`` runs (``check_runs``) after
-  ``CHECK_RUN_RETENTION_DAYS``, except the latest default-branch run of each
-  repository, which "used in code" on an event shows until a newer one
-  replaces it.
-- delete photo blobs no ``event_photos`` row references. Inline deletion alone
-  leaks them: an event, project or branch delete removes photo rows by FK
-  cascade without a storage call, and two concurrent ``delete_photo`` calls can
-  each see the other's row and both keep the blob.
+Prunes ``schema_drifts``, ``scan_jobs``, scan previews, scan and anomaly dry runs,
+``check_runs`` and ``distribution_drifts`` past their retention. The latest
+default-branch check run of each repository is kept.
+Queues stranded ``pending`` alert deliveries again. Deletes unreferenced photo
+blobs left by foreign-key cascades or concurrent deletes.
 """
 
 from __future__ import annotations
@@ -81,6 +67,7 @@ logger = logging.getLogger(__name__)
 
 @worker_task(CLEANUP_SCHEMA_DRIFTS)
 def cleanup_schema_drifts() -> dict[str, object]:
+    """Delete schema drift rows older than ``DRIFT_RETENTION_DAYS``."""
     cutoff = retention_cutoff()
     session = _get_sync_session()
     try:
@@ -154,22 +141,11 @@ def cleanup_check_runs() -> dict[str, object]:
 
 
 def _prune_scan_previews(session: Session) -> tuple[int, int]:
-    """Delete scan previews and dry runs past ``SCAN_PREVIEW_RETENTION_DAYS``.
+    """Delete scan previews, scan dry runs, and anomaly dry runs past retention.
 
-    The detector settings dry runs (``AnomalySettingsDryRunJob``) go on the same
-    horizon; they are not counted in the returned pair, which names the two scan
-    kinds.
-
-    Both are one answer the scan form (or an API caller) polls for once: the
-    result lives in the row's ``result_summary`` and nothing reads it after the
-    poll that found it finished. Nothing deleted them before, so every Preview
-    click a visitor made stayed in the database for the life of the project.
-
-    Unlike the ``ScanJob`` cleanup above, an UNFINISHED row is pruned too once it has
-    not moved for the whole window. A preview runs one warehouse query bounded
-    by its timeout, so one still ``pending`` or ``running`` days later is a row
-    whose worker died, not a job in flight. Age is measured the same way as a
-    scan's: completion first, then the last update, then creation.
+    Unfinished rows are pruned too, unlike ``ScanJob`` rows: a run is killed after
+    an hour at most, so a row that has not moved for days has no live job. The
+    returned counts cover only ``ScanPreviewJob`` and ``ScanDryRunJob``.
     """
     cutoff = datetime.now(UTC) - timedelta(days=settings.scan_preview_retention_days)
     counts: list[int] = []
@@ -229,13 +205,10 @@ def cleanup_distribution_drifts() -> dict[str, object]:
 
 @worker_task(REQUEUE_STRANDED_ALERT_DELIVERIES)
 def requeue_stranded_alert_deliveries() -> dict[str, object]:
-    """Redispatch `pending` deliveries no job is going to send.
+    """Redispatch stranded ``pending`` deliveries that have no live job.
 
-    A job can end without recording an outcome: its final commit failed, it hit
-    the hard time limit, or the supervisor gave up on its lost leases. Each
-    redispatch spends one of ``MAX_DISPATCH_ATTEMPTS``; a row that has none left
-    is marked failed so it stops cycling. A suspended organization's rows wait,
-    spending nothing, until it is active again.
+    Spends one of ``MAX_DISPATCH_ATTEMPTS`` per redispatch and fails exhausted
+    rows. Skips suspended organizations without consuming attempts.
     """
     cutoff = datetime.now(UTC) - timedelta(minutes=STRANDED_DELIVERY_MINUTES)
     session = _get_sync_session()
@@ -299,14 +272,11 @@ def requeue_stranded_alert_deliveries() -> dict[str, object]:
 
 @dataclass
 class _SweptStore:
-    """One physical store the sweep lists, and only under the prefixes tripl wrote.
+    """One physical photo store and the tripl-owned prefixes to list under it.
 
-    ``owner`` ``None`` is the operator's store: its legacy ``events/`` prefix
-    plus every organization's ``orgs/{id}/events/`` (an organization without
-    storage of its own writes there). An organization's own store is listed
-    only under its own prefix, with its own credentials (F20 PR11): ``builds``
-    holds one driver per version of that store, newest first, and the first
-    that can list is used (an older version's key is often revoked).
+    ``owner=None`` is the operator store (``events/`` and each org's
+    ``orgs/{id}/events/``). An organization store lists only its own prefix
+    using newest-first credential versions in ``builds``.
     """
 
     label: str
@@ -365,35 +335,12 @@ def _store_has_rows(session: Session, store: _SweptStore) -> bool:
 
 @worker_task(SWEEP_ORPHAN_PHOTO_BLOBS)
 def sweep_orphan_photo_blobs() -> dict[str, object]:
-    """Delete photo blobs no ``event_photos`` row references, once they are old.
+    """Delete unreferenced photo blobs older than ``photo_orphan_sweep_grace_hours``.
 
-    Inline deletion cannot be the whole story: deleting an
-    event, a project or a branch removes photo rows by FK cascade and never
-    calls storage, and two concurrent ``delete_photo`` calls on the last two
-    rows holding one key each see the other and both keep the blob. This sweep
-    is the backstop that makes every such leak temporary.
-
-    The grace period covers uploads in flight: ``upload_photo`` writes the
-    blob BEFORE it commits the row, and a blob younger than
-    ``photo_orphan_sweep_grace_hours`` is never touched. Each candidate is also
-    re-checked against the table right before it is deleted, so a row
-    committed while the listing ran still keeps its blob.
-
-    Known limit: the grace is measured from the blob's write time, not from its
-    last reference. A branch creation copies ``storage_key`` onto new rows
-    inside a transaction this session cannot see; if the last committed row
-    holding an OLD key is deleted while that transaction is still open, the
-    sweep sees no reference and may delete the blob the copy is about to
-    commit. The window is the length of one ``create_branch`` transaction.
-
-    Per store and prefix (F20 PR11): the operator's store under ``events/`` and
-    every organization's ``orgs/{id}/events/``; each organization's own
-    storage, with its own credentials, under its own prefix only — never a
-    prefix tripl did not write, because a bucket or directory may hold objects
-    that are not tripl's. A key any row holds keeps its blob, in any project,
-    on any branch and in any store — the same rule as
-    ``event_photo_service._blob_is_referenced``, only broader. A store without
-    a listing API is skipped and logged, and so is one no row points at.
+    Foreign-key cascades and concurrent ``delete_photo`` calls leave such blobs.
+    Lists only the prefixes tripl writes, because a bucket may hold other objects.
+    Known limit: a blob can be lost if its last committed row is deleted while an
+    open ``create_branch`` transaction, invisible to the sweep, is copying the key.
     """
     cutoff = datetime.now(UTC) - timedelta(hours=settings.photo_orphan_sweep_grace_hours)
     session = _get_sync_session()

@@ -1,16 +1,9 @@
-"""Plan-schema builder: the design canvas of the demo.
+"""Plan-schema builder: authored event types, fields, meta fields, events, and owners.
 
-Authors the tracking plan a team would have written before any traffic was
-read: event types and their fields, meta fields, every event of the catalog
-(descriptions, statuses, tags, field values, meta values, successors), one
-event-type relation and — when a real creator is known — the event-type owners.
-
-Everything comes from :mod:`tripl.core.demo_warehouse.roster`, the one place
-the demo catalog is written down; the warehouse emits its rows from the same
-records, so a plan event and the rows that should match it cannot drift apart.
-Nothing observed is written here (no volumes, no first/last seen), with one
-stated exception: the dead event's ``last_seen_at``, which lies before the
-history any warehouse keeps (see :data:`DEAD_EVENT_LAST_SEEN`).
+Reads definitions from :mod:`tripl.core.demo_warehouse.roster` so plan events
+and warehouse rows stay in sync. Writes no observed timestamps except
+``last_seen_at`` on the dead event (:data:`DEAD_EVENT_LAST_SEEN`), which falls
+before the warehouse retention window.
 """
 
 from __future__ import annotations

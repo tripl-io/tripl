@@ -1,17 +1,10 @@
-"""Warehouse builder: the demo's ``demo`` data source and its catalog scan config.
+"""Warehouse builder: demo ``DataSource`` and catalog ``ScanConfig``.
 
-Authors what a team does when it connects a warehouse: one data source and one
-scan config. Nothing is observed here — the source points at the shared demo
-warehouse (:mod:`tripl.core.demo_warehouse`), and the provisioning pipeline
-(:mod:`tripl.worker.demo.pipeline`) runs tripl's real scan and metrics replay
-over it. The config is the one the warehouse contract asks for: the scan's base
-query, event types grouped by ``event_type``, events named by ``event_name``,
-and day-sized replay chunks (the in-memory engine reads at most eight days of
-events per query).
-
-The source's host and credential columns are placeholders: the ``demo`` adapter
-takes its connection only from settings (``core.demo_warehouse.engine``), so
-nothing a user could edit here reaches a connection.
+Points at the shared demo warehouse (:mod:`tripl.core.demo_warehouse`) and
+replays in one-day chunks. A chunk must not exceed eight days: the in-memory
+engine refuses to read a longer window of events in one query.
+Host and credential fields are placeholders because ``core.demo_warehouse.engine``
+reads connection settings exclusively from app configuration.
 """
 
 from __future__ import annotations

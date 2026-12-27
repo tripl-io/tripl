@@ -1,9 +1,8 @@
-"""The demo recipe's seed and the context its builders share.
+"""The demo recipe's seed and shared seeding context.
 
-``DemoContext`` carries the identity (``project_id``/``branch_id``/``slug``),
-the clock (``now``), the determinism ``seed`` and the stable semantic references
-(name -> id maps) later builders and pipeline steps read instead of threading
-ORM objects between modules.
+``DemoContext`` carries identity (``project_id``, ``branch_id``, ``slug``),
+clock (``now``), determinism ``seed``, and name-to-id maps shared across
+builders and pipeline steps.
 """
 
 from __future__ import annotations
@@ -41,10 +40,10 @@ class DemoContext:
     # Field key is "<event_type_name>.<field_name>", e.g. "screen_view.platform".
     field_ids: dict[str, uuid.UUID] = field(default_factory=dict)
     meta_field_ids: dict[str, uuid.UUID] = field(default_factory=dict)
-    event_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # event name -> id
-    variable_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # var name -> id
-    metric_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # metric name -> id
-    rule_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # alert rule name -> id
+    event_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # event name to id
+    variable_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # variable name to id
+    metric_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # metric name to id
+    rule_ids: dict[str, uuid.UUID] = field(default_factory=dict)  # alert rule name to id
 
     data_source_id: uuid.UUID | None = None
     scan_config_id: uuid.UUID | None = None

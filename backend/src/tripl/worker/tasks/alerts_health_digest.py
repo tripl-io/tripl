@@ -1,8 +1,7 @@
-"""The weekly digest's plan health lines (F15, #268).
+"""Weekly digest plan-health lines.
 
-Read from ``project_health_snapshots`` only — the digest never scores inline.
-A project without a snapshot from the last ``SNAPSHOT_FRESH_DAYS`` days gets no
-health lines at all, rather than a stale number.
+Reads ``project_health_snapshots`` only and never scores inline. Projects
+without a snapshot from the last ``SNAPSHOT_FRESH_DAYS`` days omit health lines.
 """
 
 from __future__ import annotations

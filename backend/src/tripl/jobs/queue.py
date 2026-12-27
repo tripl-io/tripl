@@ -1,21 +1,11 @@
-"""Explicit enqueue and cancellation APIs for the PostgreSQL worker queue.
+"""Enqueue and cancellation helpers for the PostgreSQL worker queue.
 
-Three transaction modes, chosen deliberately at every call site:
-
-* ``enqueue_in_tx(session, ...)`` / ``enqueue_in_tx_sync(session, ...)``:
-  insert ``WorkerJob`` into the caller's open transaction WITHOUT committing.
-  The job becomes visible atomically with the domain row and disappears on
-  rollback. Never call this after the caller's final ``commit()``.
-* ``enqueue_now(...)``:
-  open a short standalone async session, insert ``WorkerJob``, and commit.
-  For post-commit triggers and sessionless callers.
-* ``enqueue_sync(...)``:
-  open a short standalone sync session, insert ``WorkerJob``, and commit.
-  Backs ``TaskHandle.delay(...)`` and ``TaskHandle.apply_async(...)``.
-
-A task is named by its ``TaskSpec`` (``tripl.jobs.catalog``), never by a string
-or a task function: the caller needs no worker module, and the job cannot land
-in a lane the task does not declare.
+``enqueue_in_tx`` and ``enqueue_in_tx_sync`` insert ``WorkerJob`` into the
+caller's transaction without committing, so the job commits or rolls back with
+the domain row. Never call them after the caller's final ``commit()``.
+``enqueue_now`` and ``enqueue_sync`` open and commit their own short sessions.
+Tasks are passed as ``TaskSpec`` values from ``tripl.jobs.catalog`` so callers
+need no worker imports and jobs always land in the declared lane.
 """
 
 from __future__ import annotations

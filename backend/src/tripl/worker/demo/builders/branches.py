@@ -1,24 +1,10 @@
-"""Branches builder: one branch already merged, one open and under review.
+"""Branches builder: one merged branch and one open branch under review.
 
-The merged one is history: ``feature/meal-planner-tracking`` was opened, merged
-into main by the creator a week and a half ago, and left its two revisions (the
-branch base and the post-merge snapshot) in Plan history.
-
-The open one is the journey the coached chapters follow: a base
-``PlanRevision`` snapshot, one working ``PlanBranch`` (the kind enum is
-main/working, so a working branch with a feature-style name), a top-level
-``PlanBranchComment``, and a REAL pending change — the main plan is deep-copied
-onto the branch and exactly one branch-side edit is applied, so
-``/branches/{id}/diff`` shows one modified event and the merge preview is
-non-empty. It is submitted for review, with the creator as reviewer and their
-approval pinned to the branch's content hash (the creator is the only real user
-in a demo). Reachable via ``/branches``, ``/branches/{id}/comments``,
-``/branches/{id}/diff``, and ``/revisions``.
-
-The ORM writes mirror ``plan_branch_service.create_branch`` inline because that
-service commits internally, which would break the seeder's single end-of-function
-commit; the plan copy itself reuses the service's non-committing
-``deep_copy_plan_to_branch`` helper so the two paths cannot drift.
+Seeds a historical merged branch with base and merge ``PlanRevision`` rows, plus
+an open working branch deep-copied via ``deep_copy_plan_to_branch`` with one
+edited event, a comment, a reviewer, and a content-hash-pinned approval.
+Mirrors ``plan_branch_service.create_branch`` without committing so the caller
+owns the transaction.
 """
 
 from __future__ import annotations

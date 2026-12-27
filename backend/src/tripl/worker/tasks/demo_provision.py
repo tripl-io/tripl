@@ -1,21 +1,14 @@
-"""Seed a demo project on the worker (phase 2 of demo provisioning).
+"""Seed a demo project on the worker and fill its older history.
 
-``POST /projects/demo`` commits a hidden ``seeding`` shell and returns at once;
-this task seeds it and promotes it to ``ready`` (or marks it ``failed``) through
-:func:`tripl.worker.demo.provision.finish_demo_provision`: the authored plan,
-then tripl's own catalog scan and a 23-day metrics replay over the demo
-warehouse, run here, synchronously, in stages the shell reports as it goes. The
-seed is written on the async services, so the task bridges into them with a
-throwaway async engine per run; the scan and the replay run on that session's
-sync facade.
+``POST /projects/demo`` commits a hidden ``seeding`` shell and enqueues
+:func:`seed_demo_project`, which seeds the authored plan, runs the catalog scan,
+and replays the latest two days of history before promoting the demo to
+``ready``. :func:`fill_demo_history` then replays the remaining history in
+bounded slices (:mod:`tripl.worker.demo.history`).
 
-Idempotent: a re-claimed job, or one whose shell a cancel already removed,
-finds no seeding shell and does nothing; one whose worker died mid-build finds
-the shell part-built and starts it over.
-
-The seed replays the last two days of history; :func:`fill_demo_history`,
-queued once the demo is ready, replays the rest
-(:mod:`tripl.worker.demo.history`).
+Both tasks are safe to claim again. The seed skips a project that is not
+``seeding`` and restarts an interrupted build. The fill skips a demo that is not
+``filling`` and resumes after the windows already replayed.
 """
 
 from __future__ import annotations
@@ -50,12 +43,10 @@ def seed_demo_project(project_id: str, request_id: str | None = None) -> str:
 
 @worker_task(FILL_DEMO_HISTORY)
 def fill_demo_history(project_id: str, request_id: str | None = None) -> str:
-    """Fill a ready demo's history.
+    """Replay remaining history for a ready demo in bounded slices.
 
-    Returns ``complete``, ``continued``, ``failed``, ``busy`` or ``skipped``.
-    ``continued``: this task's slice is spent and the rest is queued behind
-    whatever waits for the worker (:data:`history.FILL_SLICE`).
-    ``busy``: another task of the same fill holds its lock and goes on.
+    Returns ``complete``, ``continued`` (slice spent and next slice queued),
+    ``failed``, ``busy`` (another fill holds the lock), or ``skipped``.
     """
     with bound_request_id(request_id) if request_id else contextlib.nullcontext():
         outcome = run_in_worker_session(

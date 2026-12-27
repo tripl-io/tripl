@@ -45,45 +45,11 @@ def _send_digest_to_destination(
     email_config: EmailConfig,
     subject_title: str,
 ) -> None:
-    """Send one digest message, refusing a demo project and a disabled destination first.
+    """Send one digest message after checking demo egress and destination state.
 
-    ``subject_title`` forms the email subject, after the ``[project]`` prefix.
-
-    Both tasks below already leave demo projects out of their SELECT, so this
-    guard is not what stops the send in practice — it is what stops a THIRD
-    digest-shaped task added to this module from egressing by forgetting a
-    WHERE clause. These two are the only WORKER sends that resolve a
-    destination themselves instead of minting an ``AlertDelivery`` and handing
-    it to a send task, so they were once the only alert sends
-    :func:`assert_egress_allowed` never saw — which is why that guard's
-    docstring no longer claims every dispatch path funnels through a send task,
-    and names these two instead. The one other
-    destination send that bypasses the send tasks is the **Test** button
-    (``services/alerting/alerting_test_send.send_destination_test``), and it stays
-    outside this guard on purpose: it answers a question ABOUT a destination
-    rather than delivering an alert, so it refuses a demo with an ``ok=False``
-    explanation the operator can read instead of raising.
-
-    The ENABLED toggle is re-read here too, and until a later fix
-    it was not checked at all: both tasks filter on ``AlertDestination.enabled``
-    in their SELECT and that was taken for the guard. It is not one. Each task
-    SELECTs every destination in the database up front and then loops, and each
-    turn of that loop builds a message out of a dozen plan, drift and anomaly
-    queries before reaching this call — so the row a send acts on was last read
-    from the database as many message builds ago as there are projects ahead of
-    it in the loop. An operator who switches a channel off at 09:00:02, while
-    the 09:00 digest is still walking the estate, is not asking to be posted to
-    at 09:00:40. :func:`assert_destination_still_enabled` is what makes
-    that a re-read of the toggle rather than a re-check of the instance the
-    SELECT loaded, which is a distinction with a difference here: the worker's
-    sessions are ``expire_on_commit=False`` and this loop commits nothing.
-
-    Unlike the send tasks BOTH guards run AFTER the message is built rather
-    than before, and neither wants moving. These two messages are plain DB
-    reads over the project's own rows, so there is no AI round-trip to be saved
-    by refusing any earlier — and for the toggle, late is not a compromise but
-    the point: what it is looking for is a switch thrown while the message was
-    being built.
+    The egress check covers a caller that misses the demo filter in SQL. Run the
+    enabled check after the message is built: a destination can be switched off
+    meanwhile, and ``expire_on_commit=False`` leaves the loaded row stale.
     """
     assert_egress_allowed(destination, project)
     assert_destination_still_enabled(destination)
@@ -105,7 +71,7 @@ def _send_digest_to_destination(
 
 
 class _OrgEmailConfigs:
-    """Each project's ORGANIZATION's relay (F20 PR9), read once per organization per run."""
+    """Cache each project's organization SMTP relay for one task run."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -172,22 +138,16 @@ def _send_per_project(
 
 @worker_task(SEND_WEEKLY_PLAN_DIGEST)
 def send_weekly_plan_digest() -> dict[str, int]:
+    """Send the weekly plan summary to enabled Slack and email destinations."""
     session = _get_sync_session()
     try:
         rows = session.execute(
             select(Project, AlertDestination)
             .join(AlertDestination, AlertDestination.project_id == Project.id)
             .where(
-                # A demo project is zero-egress by construction
-                # (website/docs/use/demo-workspace.md): the API refuses to
-                # create or enable an external destination on one. This task
-                # inherits none of that — it sends to whatever enabled rows
-                # exist, including any written before that API guard or by hand
-                # against the database. Excluding demos here rather than
-                # refusing them row by row also keeps them out of
-                # ``destinations_checked`` and off the weekly ``failed`` tally,
-                # which is the honest tally: nothing was attempted, and nothing
-                # is wrong.
+                # Demo projects are zero-egress (website/docs/use/demo-workspace.md).
+                # Exclude them in SQL so stray DB rows are never sent and never
+                # inflate ``destinations_checked`` or ``failed``.
                 Project.is_demo.is_(False),
                 project_in_active_org(),
                 AlertDestination.enabled.is_(True),
@@ -215,27 +175,11 @@ def send_weekly_plan_digest() -> dict[str, int]:
 
 @worker_task(CHECK_DEPRECATED_SUNSET_EVENTS)
 def check_deprecated_sunset_events() -> dict[str, int]:
-    """Alert on deprecated events that keep receiving data past their sunset_at.
+    """Alert daily on deprecated events still receiving data past ``sunset_at``.
 
-    Runs daily (``check-deprecated-sunset-events`` in ``worker/app.py``).
-    It keeps no per-event state, so a project whose overdue list has not changed
-    receives the same message every day —
-    intended, not an oversight: the list IS the work item.
-
-    The list is the sunset watch's open ``sunset_overdue`` findings
-    (``tasks.lifecycle``, swept daily just before this runs), so an event leaves
-    it the way it leaves the catalog chip and the Lifecycle alerts: when its data
-    stops for 24 hours, or when the plan retires it or moves its sunset out.
-
-    Its "Count:" agrees with the ``sunset_overdue`` line of the weekly digest
-    above, because both read the same findings
-    (:func:`_build_sunset_alert_message`). This message is that line expanded:
-    the count, then the first ``_SUNSET_ALERT_MAX_EVENTS`` events by name, then
-    a tail saying how many it is not showing.
-
-    Its email carries its own subject (``subject_title`` above). Sharing the
-    send helper with the weekly digest used to mean sharing its subject too, so
-    a daily alert arrived titled "Weekly tripl digest".
+    Schedule it after ``check_lifecycle_findings``, or it reports the previous day's
+    findings. An unchanged list is sent again every day on purpose. The count matches
+    the weekly digest, but at most ``_SUNSET_ALERT_MAX_EVENTS`` events are named.
     """
     session = _get_sync_session()
     try:

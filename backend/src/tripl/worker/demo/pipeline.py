@@ -1,44 +1,14 @@
-"""The observed half of a demo: tripl's own pipeline over the demo warehouse.
+"""Observed half of demo provisioning: scan, replay, and signals over the demo warehouse.
 
-After the authored builders (:mod:`.scenario`) have written the plan, the
-seed task runs, synchronously and on its own session, exactly what a team's
-first week with tripl would:
+Runs synchronously in stages after authored builders (:mod:`.scenario`):
+catalog scan (``tasks.scan.execute_scan``), initial replay over
+``FIRST_BUILD_HISTORY`` ending at :func:`scoring_window` so an incident sits at
+the series head for alerting, and signals (catalog metrics, lifecycle, expected
+verdicts, planned promo, incident note, search reindex).
 
-* **scan** — the real catalog scan (``tasks.scan.execute_scan``) over the
-  demo source: it matches the authored events by name, records field observed
-  values and variable contexts, and finds the open value drift the warehouse
-  carries;
-* **history** — a real metrics replay (``tasks.metrics.execute_collect_metrics``)
-  over the last :data:`tripl.services.demo.demo_status.FIRST_BUILD_HISTORY` in
-  one-day chunks, so the demo opens in seconds rather than minutes. One job ends
-  just after the newest incident's first complete hour; that job alone also runs
-  detection, attribution and dispatch, once, over what the build holds
-  (:func:`scoring_window`). The window after it is the scheduler's first live
-  collection, up to the seed hour: it runs the field-contract check a replay
-  skips (the warehouse breaks the ``currency`` enum with GBP and the
-  ``amount`` minimum with 0.00 rows), files the unplanned names in the
-  reconciliation inbox and starts the source's freshness watermarks. When
-  there is older history to fill, the fill runs it, after its own scoring pass:
-  the dispatcher alerts on an incident only at the head of its series.
-  Everything these jobs observe — anomalies, attributions, distribution drift, schema drift, release
-  regressions and markers, shadow candidates, coverage — is the pipeline's;
-* **signals** — the catalog metrics through the worker's collectors, the
-  lifecycle pass, then the human reactions to what was observed (the stated
-  exceptions to "observations are scanned"): the weekly promo's anomalies
-  marked expected, the planned promo over a catalog metric, a note on the
-  newest incident. The search index is rebuilt last.
-
-Each stage commits as the worker does. :mod:`tripl.worker.demo.provision` owns
-the stages, the cancel checks between them and the cleanup on failure.
-
-The rest of the history (back to :func:`tripl.services.demo.demo_status.history_days`)
-is filled once the demo is open, by a task of its own (:func:`fill_history`):
-one-day replay jobs that only store, newest first — a visitor looks at the last
-days first, so the history grows back from the first build a day at a time —
-then one detection, attribution and dispatch pass over the whole history, then
-the steps that read the whole history — the composition metrics derived from it,
-the weekly promo verdicts, the planned-window tags, the lifecycle pass, the
-note on the newest incident.
+:mod:`tripl.worker.demo.provision` owns the stage order, cancel checks, and failure
+cleanup. :func:`fill_history` replays older days newest-first after the demo
+opens, then runs one full-history scoring pass and the deferred live window.
 """
 
 from __future__ import annotations
@@ -99,8 +69,7 @@ logger = logging.getLogger(__name__)
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 
-#: The planned promo over the revenue metric (F18): a promotion the team ran,
-#: drawn around the best recent revenue day, so its lift is expected.
+#: Planned promo over the revenue metric, anchored on the best recent day.
 DEMO_PLANNED_EVENT_LABEL = "Spring promo (planned)"
 _PLANNED_EVENT_LOOKBACK_DAYS = 7
 _PLANNED_EVENT_LEAD = timedelta(days=1)
@@ -124,28 +93,16 @@ class DemoPipelineError(RuntimeError):
 # -- scan -------------------------------------------------------------------------
 
 
-#: How long a build waits for a writer run already in progress (a cold
-#: warehouse's first backfill writes ~30 days; measured well under a minute).
+#: Wait limit for an in-progress cold-warehouse writer backfill.
 WAREHOUSE_CATCH_UP_WAIT_SECONDS = 240
 
 
 def bring_warehouse_current(now: datetime) -> None:
-    """Make the PostgreSQL warehouse hold every row up to ``now`` before a build reads it.
+    """Catch up the PostgreSQL demo warehouse to the wall clock before a build reads it.
 
-    The writer task runs every five minutes, so a build that starts between two runs
-    — or on a fresh install whose first backfill is still running — would replay
-    days the warehouse does not hold yet and score them as silence. This runs
-    the writer inline (waiting for a run in progress), then refreshes the status
-    cache so the engine choice that follows sees the result. A no-op on the
-    in-memory engine, and where the warehouse is not reachable.
-
-    The writer writes through the current slice of the WALL clock, which covers
-    ``now`` (the build's hour-floored clock) and stamps a true ``last_run_at``.
-    In ``auto`` mode a writer failure is logged and the build carries on: the
-    refreshed status then reports the warehouse unhealthy and the build runs on
-    the in-memory engine, as a demo does wherever the warehouse is not ready.
-    ``DEMO_WAREHOUSE_MODE=postgres`` asked for the warehouse, so there the
-    failure fails the build.
+    Otherwise hours not written yet are scored as silence. The wait limit covers
+    only a writer run already in progress, not the inline write. On a writer failure
+    ``auto`` builds on the in-memory engine and ``postgres`` re-raises.
     """
     if settings.demo_warehouse_mode == "memory":
         return
@@ -202,26 +159,20 @@ def _stamp_connection(session: Session, data_source_id: uuid.UUID, now: datetime
 #: at most eight days of events per query.
 REPLAY_JOB_SPAN = timedelta(days=7)
 
-#: The window one history fill job covers: one replay chunk (the demo scan's
-#: ``replay_chunk_interval``). A job walks its chunks oldest first, so a
-#: week-long fill job filled each week from its old edge while the weeks went
-#: newest first: an open demo showed its last two days, a gap, and a week
-#: growing towards them. One chunk per job, the fill reaches back day by day.
+#: The window one history fill job covers. Keep it equal to the demo scan's
+#: ``replay_chunk_interval``: a job walks its chunks oldest first, so a longer
+#: job would leave a gap next to the newer history while the demo is open.
 FILL_JOB_SPAN = timedelta(days=1)
 
 
 def history_windows(
     now: datetime, start: datetime | None = None
 ) -> list[tuple[datetime, datetime]]:
-    """The replay's walk-forward windows ``[start, end)``, oldest first.
+    """Return replay windows ``[start, end)`` oldest first, split at :func:`_alert_split`.
 
-    ``now`` is the seed hour; ``start`` defaults to the whole history's. One
-    window ends right after the earliest complete incident bucket that is still
-    recent enough to alert on, :func:`_alert_split` (the dispatcher alerts only
-    on a scope's newest bucket, and only within a day of the wall clock), so
-    that job ends with an
-    incident at the head of its series; the rest is cut into
-    :data:`REPLAY_JOB_SPAN` jobs.
+    Aligns one window boundary right after the earliest complete alertable
+    incident bucket so that job ends with an incident at the head of its series;
+    remaining spans are chunked by :data:`REPLAY_JOB_SPAN`.
     """
     start = demo_status.history_start(now) if start is None else start
     end = now.replace(minute=0, second=0, microsecond=0)
@@ -234,32 +185,21 @@ def history_windows(
     if split is not None and cuts[-1] < split < end:
         cuts.append(split)
     elif split == end and cuts[-1] < end - _HOUR:
-        # An incident is still running at the build hour: its newest complete
-        # hour is the one before it, so the scoring window is the last one,
-        # the live collection. That collection resumes where a replay stopped,
-        # so a replay must stop somewhere: it gets the incident's head hour
-        # alone. Without this cut the first build's only window was live, and
-        # resumed from no replay: it stored next to nothing.
+        # The hour to alert on is the last one before the build hour, so the
+        # scoring window is the live collection, which resumes where a replay
+        # stopped. Cut one hour before the end so a replay always runs first:
+        # without one, the live collection stores next to nothing.
         cuts.append(end - _HOUR)
     cuts.append(end)
     return list(zip(cuts, cuts[1:], strict=False))
 
 
 def scoring_window(now: datetime, start: datetime | None = None) -> tuple[datetime, datetime]:
-    """The ``[start, end)`` a build's one detection pass scores.
+    """Return the ``[start, end)`` range scored by the build's detection pass.
 
-    It ends where the alerting job ends (:func:`history_windows`), so the
-    incident there is the newest bucket the pass sees and the dispatcher files
-    its alert; the hours after it are stored, and the scheduler's next
-    collection scores them. It starts at ``start`` (default: the whole
-    history's): the fit behind each scope reads the whole stored history either
-    way, so scoring all of it costs next to nothing.
-
-    All of it, because the weekly promo's verdicts need it. A send is flagged
-    only before the hour-of-week baseline has three weeks of sends to expect it
-    from, that is in the history's first 21 days, and the planned-window
-    suggestion needs three verdicts: every send of those 21 days (exactly three,
-    :func:`tripl.services.demo.demo_status.history_start`), the first one included.
+    Ends at :func:`_alert_split` so the incident is the newest bucket seen by
+    dispatch. Starts at ``start`` (default full history) so all three weekly
+    promo sends in the first 21 days are scored for expected-verdict suggestions.
     """
     end = now.replace(minute=0, second=0, microsecond=0)
     split = _alert_split(end)
@@ -268,18 +208,11 @@ def scoring_window(now: datetime, start: datetime | None = None) -> tuple[dateti
 
 
 def _alert_split(end: datetime) -> datetime | None:
-    # A bucket at or after ``end - 23h`` is within 24h of any instant inside
-    # the seed hour, and ``bucket + 1h <= end`` keeps it complete. Freshness is
-    # judged on the wall clock when the alert is dispatched (demos widen dispatch
-    # too, to noise.DEMO_RECENT_SIGNAL_WINDOW_HOURS), which
-    # can be past the seed hour (a build that runs into the next hour), and a
-    # 23-hour-old head closes as that hour ends. So the earliest
-    # bucket at most 22 hours old, and a 23-hour-old one only when there is
-    # none: on the hour a two-hour incident's successor starts (six hours in a
-    # rotation). The EARLIEST, not the newest: the scoring pass ends there,
-    # and so does the history the release-regression check is anchored on;
-    # ending later hands it more of the next release's beta, enough for the
-    # beta's own regression to fire the quiet release rule.
+    # Pick the earliest complete incident bucket at most 22h old, so its alert is
+    # still fresh when the build runs into the next hour. Fall back to a 23h old
+    # bucket when there is no younger one. Do not pick the newest: the release
+    # check ends here too, and a later end gives it more of the next release's
+    # beta, which can then be reported as a regression.
     earliest = end - timedelta(hours=23)
     candidates = [
         bucket
@@ -308,18 +241,11 @@ async def run_history_stage(
     deliveries: list[str],
     between_jobs: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
-    """Collect the first build's history; collect the alert deliveries it files.
+    """Replay ``FIRST_BUILD_HISTORY`` and append filed alert delivery ids to ``deliveries``.
 
-    The last :data:`tripl.services.demo.demo_status.FIRST_BUILD_HISTORY` only
-    (:func:`fill_history` replays the rest once the demo is open, and then runs
-    the live window this leaves out when there is a rest to fill; of that window
-    this runs only the field-contract check). Every job stores its window, and
-    one of them — the job ending at the alerting split — also scores
-    :func:`scoring_window`: a single detection, attribution and dispatch pass,
-    where a job each would re-fit every scope's seasonal model once per job.
-
-    ``between_jobs`` is awaited after each committed job (the caller's cancel
-    check); the deliveries are enqueued by the caller once the demo is ready.
+    Scores once at the alerting split instead of per job; defers the post-split
+    live window to :func:`fill_history` when older history remains (running only
+    ``check_field_contracts`` now). Awaits ``between_jobs`` after each commit.
     """
     config_id = _require(ctx.scan_config_id, "scan config")
     start = demo_status.first_build_start(ctx.now)
@@ -393,15 +319,11 @@ async def _collect(
 
 @contextmanager
 def _collector_paused() -> Iterator[None]:
-    """The cyclic garbage collector off for one collection job, then one full pass.
+    """Pause cyclic GC for one collection job, then run a single full collection.
 
-    A job allocates millions of short-lived rows and keys beside long-lived
-    ones (the warehouse model's cached hours, the session's identity map), and
-    the collector's repeated passes over the long-lived ones were about 40 % of
-    a replay's time. Paused for the job, its garbage is reclaimed in one pass at
-    the end; a job holds what it allocates for its own duration anyway. The
-    seed runs alone in its worker process (or inline in a test), so the pause
-    meets no other work.
+    Avoids repeated GC scans over cached warehouse hours and the session identity
+    map. The pause is process-wide. It is safe because a worker process runs one
+    task at a time.
     """
     if not gc.isenabled():
         yield
@@ -418,14 +340,10 @@ def _collector_paused() -> Iterator[None]:
 
 
 def fill_windows(now: datetime) -> list[tuple[datetime, datetime]]:
-    """The history the first build left out, in :data:`FILL_JOB_SPAN` jobs, oldest first.
+    """Return pre-first-build history in :data:`FILL_JOB_SPAN` windows, oldest first.
 
-    Cut BACKWARDS from :func:`tripl.services.demo.demo_status.first_build_start`:
-    :func:`fill_history` runs the windows newest first, so each one is a whole
-    day ending where the newer history begins, and the short remainder — the
-    history starts at midnight, the first build at the build hour — is the
-    oldest window, the last one replayed. Listed oldest first all the same, so
-    the list reads as the history's tiling.
+    Sliced backwards from ``first_build_start`` so newest-first replay runs whole
+    days adjacent to the first build and leaves any short remainder for last.
     """
     start, end = demo_status.history_start(now), demo_status.first_build_start(now)
     cuts = [end]
@@ -442,32 +360,16 @@ async def fill_history(
     deliveries: list[str],
     between_jobs: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
-    """Replay the history the first build left out, then score it all once.
+    """Replay pre-first-build history newest-first, then score and finish tail steps.
 
-    Runs after the demo is open, on the build's clock (``ctx.now``). The
-    :func:`fill_windows` jobs only store, newest first: the demo is open while
-    they run, and a visitor reads the last days before the weeks behind them,
-    so the history grows back from the first build one day per job (an
-    oldest-first walk left the last week empty until the end). A window a
-    completed replay already covers (a re-claimed
-    job) is not replayed again, and one the warehouse has dropped by then is
-    skipped. Then one short replay
-    ending where the first build's scoring ended re-scores
-    :func:`scoring_window` over the whole history and dispatches what it
-    finds: two days are too short a baseline for the volume incidents, so
-    their alerts are filed here, while the dispatcher's per-scope state keeps
-    the ones the first build filed from repeating. Then the live collection
-    the first build left out (it would have put hours after the incident at
-    the head of its series), and last the steps that read the whole history.
-    The deliveries are enqueued by the caller.
+    The second scoring pass covers the whole history, because two days are too
+    short a baseline to flag volume incidents. The dispatcher's per-scope state
+    keeps the first build's alerts from repeating. The caller queues the deliveries.
     """
     config_id = _require(ctx.scan_config_id, "scan config")
 
-    # Keyed on the window's END only: a job whose start the warehouse horizon
-    # clamped (``demo_window.clamp_demo_window_start``) records a later
-    # ``time_from`` than the window it ran, and would never match it again.
-    # Ends cannot collide: the fill windows' ends are distinct and all at or
-    # before ``first_build_start``, while every first-build job ends after it.
+    # Key by ``time_to`` only: ``clamp_demo_window_start`` can advance
+    # ``time_from``, while fill-window ends are distinct and <= ``first_build_start``.
     done = {
         str(summary.get("time_to"))
         for summary in await demo_status.replay_summaries(
@@ -477,13 +379,8 @@ async def fill_history(
     for time_from, time_to in reversed(fill_windows(ctx.now)):
         if time_to.isoformat() in done:
             continue
-        # Newest first, the oldest window runs last, by when the warehouse may
-        # have dropped it (the writer's size-cap backstop drops the oldest day
-        # partition after UTC midnight). A window wholly past the horizon would
-        # fail its job — the clamp raises when nothing of it is left — and with
-        # it the whole fill; skipped, its hours stay uncovered, which the
-        # detector reads as missing data. The horizon reads the warehouse's
-        # status over a sync connection, so it runs off the event loop.
+        # Skip windows already dropped past the warehouse horizon so clamping
+        # does not fail the whole fill. Read horizon off the event loop.
         horizon = await asyncio.to_thread(demo_window.demo_warehouse_horizon, datetime.now(UTC))
         if time_to <= horizon:
             # Worth a warning: the oldest window holds the history's first
@@ -530,11 +427,10 @@ async def fill_history(
     await mark_weekly_promo_expected(session, ctx)
     await session.run_sync(retag_planned_anomalies, ctx.project_id)
     await session.commit()
-    # Again, now that the live collection has stored the hours up to the build
-    # hour: the first build left them to this fill, and its lifecycle pass read
-    # "volume in the last 24 hours" off the one or two stored hours after the
-    # alerting split. A deprecated event at about one row an hour (Promo
-    # Applied) had none there some days, and the sunset finding was missing.
+    # Run the lifecycle pass again now that the hours up to the build hour are
+    # stored. The first build's pass sees only the hours before the alerting
+    # split, so a low-volume deprecated event can show no traffic in the last 24
+    # hours and get no sunset finding.
     await session.run_sync(
         lifecycle_tasks.compute_lifecycle_findings,
         now=datetime.now(UTC),
@@ -572,12 +468,11 @@ async def run_signals_stage(session: AsyncSession, ctx: DemoContext) -> None:
 async def collect_catalog_metrics(
     session: AsyncSession, ctx: DemoContext, *, kinds: Collection[MetricKind] | None = None
 ) -> None:
-    """The catalog metrics (of ``kinds``, default all) through the worker's collectors.
+    """Collect demo catalog metrics (filtered by ``kinds`` if given) over whole days.
 
-    Daily metrics, so the window is the history's whole days. The fact and sql
-    metrics read the warehouse, which holds the whole history before the first
-    build replays any of it; an ``event_composition`` metric derives from the
-    stored event series, so the history fill collects it again.
+    Fact and SQL metrics read the warehouse directly. ``event_composition`` metrics
+    read stored event counts, so :func:`fill_history` collects them again once the
+    older history is stored.
     """
     day_end = ctx.now.replace(hour=0, minute=0, second=0, microsecond=0)
     window = (day_end - demo_status.history_days() * _DAY, day_end)
@@ -618,16 +513,10 @@ def _collect_metrics(
 
 
 async def mark_weekly_promo_expected(session: AsyncSession, ctx: DemoContext) -> int:
-    """Mark each replay-detected weekly promo spike on the promo event as expected.
+    """Mark the first spike bucket of each weekly promo window as expected.
 
-    One verdict per send — the first spike bucket inside each promo window —
-    which is what the planned-window suggestions look for (#271). A send that
-    already holds its verdict (the first build's, before the history fill
-    re-ran this) keeps it and gets no second one, unless the spike it answered
-    is gone: the first build scores two days, and over the whole history the
-    hour-of-week baseline can expect that send (it has three weeks of sends
-    behind it), so the fill's re-scoring leaves no anomaly there. A verdict on
-    no signal would also cost the suggestion its direction, so it goes.
+    Preserves existing verdicts across re-scoring and removes stale demo-note
+    verdicts whose anomaly disappeared once the full baseline absorbed it.
     """
     event_id = ctx.event_ids.get(PROMO_EVENT)
     if event_id is None or ctx.scan_config_id is None:

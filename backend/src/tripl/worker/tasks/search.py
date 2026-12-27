@@ -62,16 +62,11 @@ def _embed_documents(
     docs: list[SearchDocument],
     ai_config: AiConfig,
 ) -> tuple[int, int]:
-    """Embed a batch of documents; return ``(embedded, failed)`` counts.
+    """Embed a batch of search documents and return ``(embedded, failed)`` counts.
 
-    Raises :class:`_BatchEmbeddingFailedError` when ``embed_texts`` returns an
-    empty list for a non-empty batch: that is a request-level failure
-    (network/429/400) which says nothing about the individual documents, so
-    none of them is touched — they stay ``pending`` for the caller to retry.
-
-    Per-item behavior is unchanged: an embedding that fails sanitization marks
-    that document ``failed``; a short response (fewer embeddings than
-    documents) marks the unmatched tail ``failed``.
+    Raises :class:`_BatchEmbeddingFailedError` when ``embed_texts`` returns empty
+    so request-level failures leave rows ``pending`` for retry. Invalid vectors
+    or unmatched tail rows mark only those documents ``failed``.
     """
     texts = [_embed_text(doc) for doc in docs]
     embeddings = embed_texts(texts, config=ai_config)
@@ -120,10 +115,10 @@ def embed_search_documents(
     branch_id: str,
     limit: int = 100,
 ) -> dict[str, int]:
+    """Embed a batch of pending search documents for one project branch."""
     session = _get_sync_session()
     try:
-        # The owning organization's vector space (F20 PR10), read from the DB:
-        # a queued task carries ids, never an organization it could be told.
+        # Read the owning organization's embedding config from the database.
         ai_config = app_settings_service.get_embedding_config_for_project_sync(
             session, uuid.UUID(project_id)
         )
@@ -156,8 +151,8 @@ def embed_search_documents(
             # rejected payload. Do NOT mark the documents failed: leave them
             # 'pending' and retry the task so a transient failure self-heals.
             if self.request.retries >= embed_search_documents.max_retries:
-                # Retries exhausted: the docs stay 'pending' so a future
-                # reindex or manual embedding run picks them up.
+                # Retries exhausted: the docs stay 'pending' so
+                # ``requeue_stranded_search_embeddings`` queues them again.
                 logger.warning(
                     "Search embedding batch failed after retries; "
                     "leaving %d documents pending (project=%s branch=%s)",
@@ -191,33 +186,21 @@ def embed_search_documents(
         session.close()
 
 
-# How many (project, branch) pairs one sweep pass rebuilds.
-#
-# Deliberately small. A rebuild reads the whole branch — acme-ios carries eight
-# working branches at 3200-4100 documents each — so an unbounded sweep would turn
-# one builder bump into a stampede against the same database the API is serving
-# from. Two per pass against the schedule below drains a 10-branch instance
-# inside an hour, which is the same order as the delay main already has (it waits
-# for the next scan).
+# How many ``(project, branch)`` pairs one sweep rebuilds, across all organizations.
+# Keep it small: each rebuild reads the whole branch from the database the API
+# serves from, and a builder bump makes every branch stale at once.
 STALE_REINDEX_BRANCHES_PER_RUN = 2
 
 
 def _stale_predicate(
     ai_config: AiConfig, *, include_unembedded: bool = False
 ) -> ColumnElement[bool]:
-    """Rows due a rebuild under ``ai_config`` (one organization's config).
+    """Return the SQL predicate for search documents that need a rebuild.
 
-    A builder generation behind is always due. With embeddings on, so is a
-    ``ready`` row stamped with another provenance — another endpoint, provider
-    or model, including an organization's previous one. With embeddings off a
-    ``ready`` row is left alone, which is what keeps the keyless demo's
-    fixture-stamped rows exempt, as they always were.
-
-    ``include_unembedded`` (the per-organization reindex a settings change
-    enqueues) also takes rows that were never embedded (``disabled``, ``failed``)
-    once embeddings are on, and ``pending`` rows once they are off, so switching
-    an organization's embeddings on embeds its corpus and switching them off
-    leaves nothing waiting for a worker that will never embed it.
+    An older ``builder_version`` is always stale. Another provenance on a ``ready`` row
+    is stale only while embeddings are on, so a keyless demo keeps its vectors.
+    After a settings change, ``include_unembedded`` adds the ``disabled`` and ``failed``
+    rows to embed, or with embeddings off the ``pending`` rows no worker would embed.
     """
     stale: ColumnElement[bool] = SearchDocument.builder_version < DOCUMENT_BUILDER_VERSION
     if ai_config.search_embeddings_enabled:
@@ -243,12 +226,10 @@ def _org_project_ids(org_ids: list[uuid.UUID]) -> Any:
 
 
 def _orgs_by_embedding_space(session: Session) -> dict[tuple[bool, str], list[uuid.UUID]]:
-    """Every organization with search documents, grouped by its embedding identity.
+    """Group active organizations with search documents by ``(enabled, provenance)``.
 
-    One staleness query per distinct (enabled, provenance) instead of one per
-    organization: every organization that inherits the operator's endpoint
-    shares one. Each organization's config is resolved on its own (fail closed:
-    an unreadable one is "embeddings off", which never marks a vector stale).
+    Avoids running one staleness query per organization when many inherit the
+    same endpoint. Unreadable configs fail closed as embeddings off.
     """
     # A semi-join driven from projects: the planner stops at the first document
     # of each project instead of aggregating the whole search_documents table.
@@ -271,32 +252,11 @@ def _config_of_group(session: Session, org_ids: list[uuid.UUID]) -> AiConfig:
 
 @worker_task(REINDEX_STALE_SEARCH_DOCUMENTS)
 def reindex_stale_search_documents() -> dict[str, int]:
-    """Rebuild branches with stale builders or embedding provenance.
+    """Rebuild branches with stale builder versions or embedding provenance.
 
-    WHY THIS EXISTS
-    ----------------------------
-    A change to how documents are BUILT reaches a main branch on its own: the
-    worker reindexes main after every scan and every metrics collection. Nothing
-    does that for a working branch — it is rebuilt only when somebody edits its
-    content — so a builder change split the corpus into two generations and left
-    it that way.
-
-    That is not hypothetical. Eight days after the keywords fix shipped, measured
-    on production: all three main branches were correct, and eight acme-ios
-    working branches still held 7117 documents built by the previous generation,
-    ranking them by text the fix had already removed.
-
-    WHAT IT COSTS, AND WHAT IT DOES NOT
-    -----------------------------------
-    Unchanged documents keep their vectors when their provenance matches.
-    Switching the model or endpoint invalidates old vectors and schedules fresh
-    embedding on every branch, including working branches.
-
-    PER ORGANIZATION (F20 PR10)
-    ---------------------------
-    Each organization has its own vector space, so "stale" is decided with the
-    config of the organization owning the project (read from the database),
-    never one config for the whole instance. The per-run budget is shared.
+    Covers working branches that scans do not touch, evaluating staleness per
+    owning organization's embedding config within a shared per-run branch
+    budget. Unchanged documents keep vectors whose provenance still matches.
     """
     session = _get_sync_session()
     try:
@@ -325,18 +285,10 @@ def reindex_stale_search_documents() -> dict[str, int]:
 
 @worker_task(REINDEX_ORG_SEARCH_DOCUMENTS)
 def reindex_org_search_documents(org_id: str) -> dict[str, int]:
-    """Rebuild one organization's stale branches after its embedding settings changed.
+    """Queue branch reindexes for one organization after embedding settings change.
 
-    Enqueued by the organization settings save (F20 PR10) when the
-    organization's embedding identity — on/off, endpoint, provider, model —
-    moved. Only THIS organization's projects are touched: another
-    organization's vectors are in another space and stay as they are. Each
-    stale branch is handed to :func:`reindex_search_branch`, one task per
-    branch, so a large organization is spread over the workers rather than
-    held in one task; the incremental rebuild keeps every row whose content
-    and provenance still match, and the embed task it queues re-embeds the rest
-    with the organization's new config. Demo documents follow the same rules as
-    in the sweep above.
+    Touches only ``org_id``'s projects and fans out one :func:`reindex_search_branch`
+    task per stale branch so large organizations spread across workers.
     """
     org_uuid = uuid.UUID(org_id)
     session = _get_sync_session()
@@ -359,17 +311,11 @@ def reindex_org_search_documents(org_id: str) -> dict[str, int]:
 
 @worker_task(REINDEX_SEARCH_BRANCH)
 def reindex_search_branch(project_id: str, branch_id: str) -> dict[str, int]:
-    """Rebuild ONE named branch's index, off the request path.
+    """Rebuild one branch's search index off the request path.
 
-    This is what the search read path enqueues the first time this process
-    searches a branch that has never been indexed (see
-    ``search_service._ensure_index_exists``); before it existed the read path had
-    nothing to hand the work to and built the index inline, inside a GET.
-
-    The sweep above cannot stand in for it: it selects on ``builder_version``, so
-    it only ever sees branches that already have rows, and a never-indexed branch
-    has none. Nothing here is scheduled — one enqueue per branch, from
-    the reader that noticed.
+    Queued by ``docs_store`` when an organization note changes, by
+    :func:`reindex_org_search_documents`, and by the first search of a never-indexed
+    branch, which the stale sweep cannot find because it only sees existing rows.
     """
     session = _get_sync_session()
     try:
@@ -387,19 +333,10 @@ STRANDED_EMBEDDING_MINUTES = 15
 
 @worker_task(REQUEUE_STRANDED_SEARCH_EMBEDDINGS)
 def requeue_stranded_search_embeddings() -> dict[str, int]:
-    """Periodic safety net for the event-driven embedding pipeline.
+    """Re-queue embedding tasks for branches with ``pending`` rows past the horizon.
 
-    Embeddings normally refresh via the task queued after every reindex (API
-    CRUD, worker post-scan/metrics, post-merge). That message can be lost —
-    failed enqueue, worker killed mid-batch, batch retries
-    exhausted — leaving documents ``pending`` with nothing chasing them. This
-    scheduled task re-queues one embed task per (project, branch) that still has
-    pending documents older than the stranded horizon; fresh pending docs are
-    skipped so in-flight batches are not double-processed.
-
-    Only for organizations whose config can embed (F20 PR10): on, a supported
-    provider and a key. Each project's organization is read from the database
-    and its own config decides; a keyless one would only fail the batch again.
+    Skips fresh pending rows so in-flight batches are not double-processed, and
+    checks each owning organization's embedding config via ``can_embed``.
     """
     session = _get_sync_session()
     try:

@@ -1,53 +1,13 @@
-"""Audit builder: the change trail behind everything the recipe just authored.
+"""Audit builder: backfill ``AuditLog`` rows for objects authored by the demo recipe.
 
-The demo seeder writes plan objects directly rather than through the audited
-service paths, so a fresh demo landed on "No audit entries yet" — a dead end on
-a surface the product calls a headline governance record and the Concepts
-glossary describes as "a chronological record of who changed what in the plan".
+Runs last in ``finish_authored_content`` (after the provisioning pipeline and
+branches builder) and records only objects that already exist, attributed to
+``ctx.created_by``. Every project-scoped action matches the Audit tab filter;
+``data_source.create`` is instance-scoped (no project) to match its API route.
 
-This builder backfills that record from what the recipe REALLY created: it reads
-the ids the earlier builders published on the context (and the rows they
-inserted) and emits one entry per authored object, attributed to the demo's
-creator and back-dated so the log reads as a plausible build-up rather than a
-single timestamp. "Per authored object" was aspirational until a later change —
-the fact table, the four catalog metrics, the relation, the event-type owner
-grant, the variable override, the feature branch and its one branch-side edit
-all existed with nothing in the trail saying who made them. They are covered
-now, and anything a future builder authors belongs here too. Every action string
-a PROJECT-scoped row uses is one the Audit
-tab's filter offers, so the seeded trail is filterable out of the box; the one
-instance-scoped row (``data_source.create``) carries no project, which is how its
-real route records it, and is therefore no more and no less visible than a real
-one.
-
-EVENTS were once missing from that list, and not by choice: when
-this builder was written the events router recorded nothing at all, so there was
-no vocabulary to seed. Events later gained one, which made the Events group
-the FIRST thing the filter offers — and on a demo holding eighteen events it
-matched nothing, implying nobody had ever created an event on a project whose
-whole point is to look lived-in.
-
-THREE RULES THE EVENT ROWS FOLLOW, each of them a way of not lying:
-
-1. Every row is DERIVED from a row some earlier builder really wrote. Creations
-   are dated from each event's own ``created_at`` — the same column the detail
-   page reads "first seen" from — and edits are read back from the ``EventChange``
-   history the activity builder seeded. Nothing here invents a subject.
-2. One audit row per REQUEST, not per changed field. A PATCH writes one audit row
-   and one ``EventChange`` per TRACKED field it changed (six of them since
-   9fbc5811 — ``event_service._TRACKED_FIELDS``; this line said four until
-   an earlier fix), so the edits are grouped by (event, instant) before becoming
-   rows; two fields changed together stay one row, as they would in production.
-   The ``created`` row every event now carries is skipped here: it is the same
-   act ``event.create`` already records, not an edit.
-3. No bulk and no delete rows. The recipe never bulk-edited or deleted anything,
-   so ``event.bulk_*`` and ``event.delete`` match nothing — truthfully. A reader
-   who wants to see one can perform the action in the demo and watch its row
-   appear, which is exactly what the demo docs promise about their own actions.
-
-Runs after every builder that creates an object it records: it is the recipe's
-last authored builder, before the provisioning pipeline reads the warehouse. It
-only records what already exists, and never invents an object.
+Event rows derive from real rows: ``event.create`` uses ``event.created_at``,
+and ``event.update`` groups ``EventChange`` edits (skipping ``created``) by
+``(event, created_at)`` so one multi-field PATCH produces one audit row.
 """
 
 from __future__ import annotations
@@ -104,12 +64,8 @@ class _Entry:
     # ABSENCE, which is why every other entry leaves these unset.
     branch_id: uuid.UUID | None = None
     branch_name: str = ""
-    # False for the one object the recipe authors that is NOT a project resource.
-    # A data source is workspace-level — ``DataSource.project_id`` is non-NULL
-    # only for a demo's synthetic warehouse, so it can be cleaned up with the
-    # project — and ``api/v1/data_sources.py`` records the action with no project
-    # at all. Seeding it WITH one made the demo the only place that shape exists,
-    # and put a row in the Audit tab that its filter deliberately cannot offer.
+    # False for workspace-level ``data_source.create``, matching
+    # ``api/v1/data_sources.py`` which records no project on that action.
     project_scoped: bool = True
 
 
@@ -120,11 +76,8 @@ def _plan_entries(ctx: DemoContext) -> list[_Entry]:
         for name, type_id in ctx.event_type_ids.items()
     ]
     entries += [
-        # ``target_type="field_definition"`` and the BARE field name, which is
-        # the shape ``api/v1/fields.py`` writes. ``ctx.field_ids`` is keyed
-        # "<event type>.<field>" for the builders' own lookups, and seeding that
-        # qualified key as the target name — under a ``target_type`` no route has
-        # ever used — put a row in the Audit tab that the product cannot produce.
+        # Match ``api/v1/fields.py``: ``target_type="field_definition"`` and
+        # the bare field name rather than the ``<event_type>.<field>`` map key.
         _Entry("field.create", "field_definition", field_id, key.split(".", 1)[-1])
         for key, field_id in ctx.field_ids.items()
     ]
@@ -140,15 +93,10 @@ def _plan_entries(ctx: DemoContext) -> list[_Entry]:
 
 
 async def _authored_plan_entries(session: AsyncSession, ctx: DemoContext) -> list[_Entry]:
-    """The plan objects ``_plan_entries`` cannot name from the context alone.
+    """Build entries for authored relations, event-type owners, and variable overrides.
 
-    The relation, the event-type owner grant and the authored variable override
-    are all things the recipe really writes, and all three were missing from the
-    trail while the module docstring above promised "one entry per authored
-    object". Each carries the ``target_type`` and the
-    ``target_name`` its own route records — including the two routes that
-    deliberately record an EMPTY name (a relation has none; an owner grant names
-    the event type in the payload, not the title).
+    Uses each route's exact ``target_type`` and ``target_name`` (empty string
+    for relations and owner grants, variable name for overrides).
     """
     entries: list[_Entry] = []
     relation = (
@@ -229,13 +177,7 @@ async def _authored_plan_entries(session: AsyncSession, ctx: DemoContext) -> lis
 
 
 def _override_upsert_body(override: VariableEventValueOverride) -> dict[str, object]:
-    """The PUT body that writes this entry, as the route files it.
-
-    ``upsert_event_override`` records ``data.model_dump(exclude_unset=True)``,
-    so a row only lists what its request sent: an override's ``values``, a
-    required-only entry's ``required`` — never an empty ``values`` list the
-    route cannot produce for an entry that has no override.
-    """
+    """Build the override payload matching ``upsert_event_override`` (unset keys omitted)."""
     body: dict[str, object] = {}
     if override.values is not None:
         body["values"] = list(override.values)
@@ -273,20 +215,11 @@ async def _catalog_entries(session: AsyncSession, ctx: DemoContext) -> list[_Ent
 
 
 async def _branch_entries(session: AsyncSession, ctx: DemoContext) -> list[tuple[_Entry, datetime]]:
-    """Each branch's own trail: created, then merged or reviewed and edited.
+    """Build dated audit entries for each working branch's lifecycle and edit.
 
-    Dated off the rows themselves, like the event rows: a creation at the
-    branch's ``created_at`` (the instant Plan history reads "Branch opened"
-    from), a merge at ``merged_at``, the open branch's edit at its copy's
-    ``updated_at`` and its reviewer at the reviewer row's ``created_at``.
-
-    The EDIT is the only row in this builder that carries a branch, and the only
-    reason ``_Entry`` grew branch fields. Creating, reviewing and merging a
-    branch are actions ON MAIN: those routes take no ``?branch=``
-    (``api/v1/plan_branches.py``), so ``audit_service.record`` reads nothing off
-    the contextvar and the real rows carry no branch either. Everything else
-    here was authored on main too, which that same function spells as the
-    ABSENCE of a branch.
+    Uses each row's own timestamp. Only the branch-side event edit sets
+    ``branch_id``/``branch_name``; creating, reviewing, and merging are
+    main-plan actions matching ``api/v1/plan_branches.py``.
     """
     working = (
         (
@@ -396,13 +329,8 @@ async def _alerting_entries(session: AsyncSession, ctx: DemoContext) -> list[_En
     destinations = (
         (
             await session.execute(
-                # Ordered by NAME so the spread below assigns the same timestamps
-                # on every seed. It ordered by ``created_at`` first, which reads
-                # like chronology and is not: every row in one seed shares a
-                # single server-side ``now()``, so the whole ordering fell
-                # through to the uuid4 tie-break and the trail came out in a
-                # different order every time. ``id`` still
-                # breaks a name tie, so the sort stays total.
+                # Order by ``(name, id)`` for deterministic timestamps across
+                # seeds: rows inserted in one seed share ``now()``.
                 select(AlertDestination)
                 .where(AlertDestination.project_id == ctx.project_id)
                 .order_by(AlertDestination.name, AlertDestination.id)
@@ -437,13 +365,10 @@ async def _alerting_entries(session: AsyncSession, ctx: DemoContext) -> list[_En
 
 
 async def _authored_events(session: AsyncSession, ctx: DemoContext) -> list[Event]:
-    """The events the recipe authored, oldest first.
+    """Return main-branch authored events oldest first.
 
-    Selected by the ids ``plan`` published on the context, NOT by project: the
-    branches builder runs before this one and deep-copies the whole plan onto a
-    feature branch, so a project-wide select would file a second creation row for
-    every event — naming ids on a branch nobody authored them on, and stamping no
-    branch chip to say so.
+    Filters by ``ctx.event_ids`` rather than ``project_id`` so deep-copied
+    feature-branch events from ``build_branches`` are excluded.
     """
     if not ctx.event_ids:
         return []
@@ -456,13 +381,9 @@ async def _authored_events(session: AsyncSession, ctx: DemoContext) -> list[Even
 
 
 def _event_creation_entries(events: list[Event]) -> list[tuple[_Entry, datetime]]:
-    """One ``event.create`` per authored event, dated from the event itself.
+    """Build ``event.create`` entries dated from each event's ``created_at``.
 
-    The event's own ``created_at`` is what keeps this row from contradicting the
-    product around it: the detail page reads "first seen" off that column, and it
-    is staggered across ~3 weeks, so a row dated from the seed instant would claim
-    an event was created hours ago that the catalog shows as three weeks old — and
-    would land AFTER the edits below, which are dated days back.
+    Matches the detail page's creation timestamp and keeps creations before edits.
     """
     return [
         (_Entry("event.create", "event", event.id, event.name), event.created_at)
@@ -474,20 +395,10 @@ async def _event_edit_entries(
     session: AsyncSession,
     events: list[Event],
 ) -> list[tuple[_Entry, datetime]]:
-    """One ``event.update`` per seeded edit, at the instant the edit happened.
+    """Derive ``event.update`` entries from seeded ``EventChange`` rows.
 
-    Derived rather than restated: the activity builder owns the story of which
-    fields were edited and when, so reading it back means the audit log and the
-    event's own history can never disagree about an edit they both describe —
-    which is precisely the contrast the docs draw between the two surfaces (who
-    and when, versus before and after).
-
-    Grouped by (event, instant) because that is how production writes them: one
-    PATCH files ONE audit row and one ``EventChange`` per field it touched, so a
-    two-field edit must not become two audit rows here.
-
-    The payload carries each new value as the history stores it — as text — so a
-    JSON-valued field shows its stored form rather than a re-parsed list.
+    Groups by ``(event_id, created_at)`` so one multi-field PATCH emits one
+    audit row, skips ``field == "created"``, and keeps text values verbatim.
     """
     names = {event.id: event.name for event in events}
     if not names:
@@ -592,11 +503,7 @@ async def build_audit(session: AsyncSession, ctx: DemoContext) -> None:
                     "data_source.create",
                     "data_source",
                     data_source.id,
-                    # READ off the seeded row, never restated. The real route
-                    # records ``ds.name``, and the literal here said "Demo
-                    # warehouse" while the warehouse builder names the source
-                    # "Demo warehouse <slug>" — one audit row naming an object
-                    # that does not exist under that name.
+                    # Read ``data_source.name`` from the seeded row to match the route.
                     data_source.name,
                     project_scoped=False,
                 )
@@ -637,18 +544,11 @@ async def build_audit(session: AsyncSession, ctx: DemoContext) -> None:
                 # row carries neither, exactly as its real route records it.
                 project_id=project.id if entry.project_scoped else None,
                 project_slug=project.slug if entry.project_scoped else "",
-                # Every row, instance-scoped ones included, belongs to the
-                # demo's organization: left to the column default it would land
-                # in the default organization's feed (F20 PR5).
+                # Always set ``organization_id`` to the demo's organization so
+                # instance-scoped rows do not fall into the default org's feed.
                 organization_id=project.organization_id,
-                # A branch on the ONE row the recipe really authored on the
-                # feature branch — the event edit — and on nothing else. Creating
-                # the branch is itself an action on main
-                # (``POST /projects/{slug}/branches`` takes no ``?branch=``), so
-                # ``plan_branch.create`` carries none either here or in
-                # ``api/v1/plan_branches.py``. Main is spelled as the ABSENCE of
-                # a branch (see ``audit_service.record``) — a chip reading "main"
-                # would be the one thing the audit UI promises never to show.
+                # Only the branch-side event edit carries ``branch_id``/``branch_name``;
+                # main-plan rows leave both unset to match ``audit_service.record``.
                 branch_id=entry.branch_id,
                 branch_name=entry.branch_name,
                 action=entry.action,

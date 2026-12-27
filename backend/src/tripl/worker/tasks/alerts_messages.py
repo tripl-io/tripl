@@ -1,8 +1,8 @@
-"""Message-building helpers for alert deliveries.
+"""Message-building, AI explanation, and digest formatting helpers for alerts.
 
-Pure rendering/formatting logic extracted from alerts.py so that module stays
-under a manageable size.  Nothing here touches the worker queue or outbound HTTP — all
-I/O lives in alerts.py.
+Loads per-item context from the database, optionally calls ``llm_service`` for
+AI notes, and renders channel payloads without touching the job queue or
+destination egress.
 """
 
 from __future__ import annotations
@@ -107,27 +107,11 @@ logger = logging.getLogger(__name__)
 
 DIGEST_WINDOW_DAYS = 7
 
-# How many overdue events the daily sunset alert NAMES. Its "Count:" line is the
-# true total either way, resolved by its own COUNT(*) — the same split
-# _build_plan_digest_message makes between the counters it reports and the
-# ".limit(5)" its "Top anomalies" list is drawn from.
-#
-# Capped because that message is an outbound payload on a timer: the
-# "check-deprecated-sunset-events" entry sends it once a day to every enabled
-# Slack and email destination, one line per open ``sunset_overdue`` finding.
-# Uncapped, the size of that daily payload is bounded by nothing except how many
-# deprecated events the project has left running.
-#
-# 50 and not the digest's 5, because naming the events is the whole reason this
-# message exists beside the count. 50 and not more, because ``events.name`` is
-# String(500): at 50 lines even all-maximum-width names render under 29k
-# characters and stay inside the 40,000 Slack accepts in a "text" field. Past
-# that ceiling the POST is REJECTED rather than truncated, and
-# check_deprecated_sunset_events turns the raise into a logger.warning and a
-# "failed" tally — so the alert would stop arriving and say so nowhere its
-# reader looks. The Slack sender escapes ``&``, ``<`` and ``>`` after this
-# message is built, which can grow it, so it shortens an escaped message that
-# still exceeds the limit (``outbound.channels._fit_slack_text``).
+# Cap on the events the daily sunset alert names; ``Count:`` is always the full
+# ``COUNT(*)``. 50 lines of ``String(500)`` names stay under 29k characters, below
+# Slack's 40,000 limit. With a higher cap ``outbound.channels._fit_slack_text``
+# can cut the list and the tail that says how many events are not shown.
+# Escaping can still grow a message past the limit, and that function shortens it.
 _SUNSET_ALERT_MAX_EVENTS = 50
 
 _AI_EXPLANATION_MAX_ITEMS = 10
@@ -143,38 +127,22 @@ _AI_EXPLANATION_MAX_TOKENS = 250
 # Findings about a source or a catalog entry, neither a volume move nor a drift.
 _STATUS_SCOPES = frozenset({SCOPE_SOURCE_FRESHNESS, SCOPE_LIFECYCLE})
 
-# How much of what this rule already said about these same scopes goes into the
-# prompt. The explanation used to be a pure function of the current bucket, so
-# an event drifting for the third day running produced the same paragraph three
-# times and the reader learned nothing from the repeat.
+# Include recent sent deliveries for the same scopes so recurring alerts report
+# what changed instead of repeating the same explanation.
 _AI_HISTORY_MAX_DELIVERIES = 3
 _AI_HISTORY_WINDOW = timedelta(days=7)
-# Prior explanations are 2-4 sentences; keep a readable head of each so three of
-# them cannot crowd out the current items.
+# Keep a bounded excerpt per prior note so history does not crowd out current items.
 _AI_HISTORY_EXPLANATION_CHARS = 320
 
-# Telegram's sendMessage rejects a body over 4096 characters with HTTP 400
-# "Bad Request: message is too long".
-#
-# The ceiling is on rendered LENGTH, not item count. Across the 29 deliveries
-# this instance has sent (48 rendered items), a single item runs 97-389
-# characters depending on how many of the optional
-# drift/details/monitoring/movers/trend lines it carries — a 4x spread, so any
-# item count safe for a schema-drift rule overshoots for an event rule carrying
-# URLs. At the measured 355-character mean the items alone pass 4096 at 12
-# items, and the whole message passes it at 10.
+# Telegram rejects messages over 4096 UTF-16 code units with HTTP 400. Split by
+# rendered length rather than item count because per-item length varies widely.
 TELEGRAM_MESSAGE_MAX_CHARS = 4096
 
 
 def telegram_message_length(text: str) -> int:
-    """Length of ``text`` the way Telegram counts it.
+    """Return length of ``text`` in UTF-16 code units as Telegram counts it.
 
-    The 4096 ceiling is counted in UTF-16 code units — the same units the API
-    uses for entity offsets — while ``len`` counts code points. Every character
-    outside the BMP (emoji, and the symbols an event name can carry) therefore
-    costs two where ``len`` charges one, so a body of 4000 code points can be
-    refused at 4400 units. Budgeting in ``len`` is how the previous attempt at
-    this ceiling let an oversized message through.
+    Non-BMP characters (such as emoji) count as 2 units rather than 1 code point.
     """
     return len(text.encode("utf-16-le")) // 2
 
@@ -184,12 +152,8 @@ def telegram_message_length(text: str) -> int:
 # rather than anything greedier, so a literal "<" that survived escaping (it
 # cannot, but the length budget must not depend on that) is still counted.
 _HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
-# Both slots step over an escaped pair before testing for their terminator,
-# because MarkdownV2 escaping puts the terminator itself INSIDE them: a scope
-# name holding "]" reaches the label as "\]", and a naive "[^\]]*" cannot cross
-# it — the link then matches nothing and stays in the count, URL and all. The
-# measurement over-counts and splits a message that would have fitted, silently
-# undoing the saving links exist for.
+# Match escaped pairs before the closing delimiter because MarkdownV2 escapes
+# ``]`` and ``)`` inside link labels and URLs.
 _MARKDOWNV2_LINK_RE = re.compile(
     r"\[((?:\\.|[^\]\\])*)\]\((?:\\.|[^)\\])*\)",
     re.DOTALL,
@@ -198,15 +162,10 @@ _MARKDOWNV2_ESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
 
 
 def telegram_visible_length(text: str, message_format: str) -> int:
-    """Length of ``text`` as Telegram counts it AFTER parsing entities.
+    """Return Telegram's post-entity UTF-16 length for ``text``.
 
-    The 4096 ceiling applies to what the reader sees, not to the wire bytes: a
-    200-character URL hidden behind a 20-character link label costs 20. Counting
-    the raw body instead is what made hyperlinks buy nothing — the URL simply
-    moved from a visible line into an ``href`` and kept splitting the message.
-
-    Measured on a real 24-item digest: 5,323 raw units against 1,061 visible.
-    The difference is the whole feature.
+    Telegram enforces the 4096-unit limit on visible text after stripping HTML
+    tags and MarkdownV2 link URLs, not on raw wire characters.
     """
     if message_format == ALERT_MESSAGE_FORMAT_TELEGRAM_HTML:
         # Strip tags FIRST, then unescape: doing it the other way round would
@@ -316,21 +275,18 @@ def load_item_facts(
     return facts
 
 
-# Only the volume scopes get a stored attribution (GH #255): the worker computes
-# it for project_total / event_type / event anomalies and nothing else.
+# Only volume scopes store detection-time attribution rows.
 _ATTRIBUTION_SCOPES = frozenset({SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EVENT})
 
 
 def _resolve_item_owners(
     session: Session, project_id: uuid.UUID, items: list[AlertDeliveryItem]
 ) -> dict[uuid.UUID, tuple[str, ...]]:
-    """Owner names per item id for ``${summary_sentence}``, in a few bulk queries.
+    """Return owner display names per item id for ``${summary_sentence}``.
 
-    The owner set on the event itself (the Owner column of the Events page)
-    when it has one; otherwise the owners an owner notification would email
-    (``alert_owner_routing``): the event's type's owners, an event type's own,
-    a catalog metric's owner. Current project members only. Best-effort like
-    the sparkline: a failed read costs the names, not the alert.
+    Prefers the owner set on the event itself, then the owners
+    ``alert_owner_routing`` resolves. Both name current project members only.
+    Returns ``{}`` on error so the alert still goes out.
     """
     try:
         with session.no_autoflush:
@@ -447,10 +403,9 @@ def _join_window_label(window_label: str, part_label: str) -> str:
 
 
 def _org_slug_of(project: Project | None, session: Session | None = None) -> str:
-    """The ``${org_slug}`` of ``project`` (F20 PR8); empty without a project.
+    """Return ``${org_slug}`` for ``project``, or ``""`` when unavailable.
 
-    Read on the session the project was loaded on when the caller has none to
-    hand (the subject builder): every caller here is a sync worker path.
+    Falls back to ``object_session(project)`` when the caller passes no session.
     """
     if project is None:
         return ""
@@ -468,17 +423,13 @@ def _render_delivery_message(
     ai_explanation: str | None = None,
     part_label: str = "",
 ) -> str:
-    """The delivery's text in ``message_format``.
+    """Render the delivery message in ``message_format`` for all or a subset of items.
 
-    ``items`` renders a subset — one message's share of a delivery split across
-    several, or what a retry still owes. None means the whole delivery.
-
-    ``${matched_count}`` and the list count the message in front of the reader.
-    A digest's ``${headline}`` and ``${window_label}`` describe the whole digest
-    on every message that carries it, with ``part_label`` naming the slice.
-
-    ``ai_explanation`` goes inside a digest's layout, above the list, and after
-    the body of any other message, so a custom template stays untouched.
+    Digest ``${headline}`` and ``${window_label}`` summarize the full delivery
+    across split parts, with ``part_label`` identifying the slice. A digest's AI
+    note renders where its template puts ``${ai_explanation_block}``, by default
+    above the item list. Any other message gets it after the body, above the
+    footer when the text ends with one.
     """
     delivery, destination = request.delivery, request.destination
     rule, project, digest = request.rule, request.project, request.digest
@@ -526,16 +477,8 @@ def _render_delivery_message(
         "headline": escape_alert_value(
             digest_headline(summarised_items, summarised_count), message_format
         ),
-        # An immediate alert arrives AT the anomaly, so "when" is implicit. A
-        # digest is decoupled from its data by up to a whole day, and nothing
-        # else in the compact line carries a timestamp.
-        #
-        # The part marker rides here rather than on the headline because the
-        # headline is what a phone shows in its notification preview, where
-        # "24 alerts, 7 down" is the useful sentence and "(2/3)" is noise. On
-        # the line below it, it is the answer to the question a whole-digest
-        # headline provokes: the reader counts nine items under "24 alerts" and
-        # needs to be told the other fifteen are in the neighbouring messages.
+        # Digest window and optional part marker (``2/3``); placed here instead
+        # of the headline so phone previews stay focused on the summary.
         "window_label": escape_alert_value(
             _join_window_label(
                 clock.window_label(summarised_items) if digest else "",
@@ -579,31 +522,11 @@ def split_telegram_messages(
     part_offset: int = 0,
     max_chars: int = TELEGRAM_MESSAGE_MAX_CHARS,
 ) -> list[tuple[str, list[AlertDeliveryItem]]]:
-    """``message`` as one or more messages that each clear Telegram's ceiling.
+    """Pack ``items`` into Telegram messages fitting within ``max_chars`` UTF-16 units.
 
-    Returns (text, the items that text carries) in send order, so the caller
-    knows exactly what has gone out if a later message fails.
-
-    ``message`` is ``items`` already rendered as one — the caller needs it
-    anyway for the payload snapshot — so a delivery that fits costs one length
-    check and no re-render. Only when it does not fit are the items packed
-    greedily into messages, each one measured as the reader will receive it.
-
-    The AI note rides on the first message only: it summarises the whole
-    delivery. A digest's header is repeated on every part, with a "2/3" marker
-    on the window line saying which slice the body under it is.
-
-    ``part_offset`` is how many messages of this delivery the reader ALREADY
-    has from earlier attempts, and it continues the marker across them: a
-    resumed digest would otherwise restart at "1/2" under the "2/3" on the
-    reader's screen. The denominator is a running total and may exceed what an
-    earlier message named. A resumed digest cannot take the no-re-render
-    shortcut, because ``message`` arrived without a marker.
-
-    Nothing is ever dropped: an item too long to share a message gets one of its
-    own. A SINGLE item that alone exceeds the ceiling is the one thing this
-    cannot fix — it is returned as its own message and Telegram refuses it, so
-    the delivery fails visibly instead of quietly losing the item.
+    AI explanation rides on the first part only; digest headers repeat with
+    ``part_offset`` continuing numbering across retries. Never drops items: a
+    single item exceeding ``max_chars`` is returned alone so Telegram rejects it.
     """
     digest = request.digest
     delivery_items = list(request.delivery.items) if items is None else items
@@ -622,26 +545,15 @@ def split_telegram_messages(
     if len(delivery_items) <= 1 or telegram_visible_length(message, message_format) <= max_chars:
         if not (digest and part_offset):
             return [(message, list(delivery_items))]
-        # One message is still SOME message: a resumed digest has to say which,
-        # and this one is the last, which is the fact the reader most wants
-        # after a failure. ``message`` was rendered without a marker, so it is
-        # re-rendered with one and re-MEASURED — stamping it blind is the
-        # hazard the packing reserve below exists to prevent, and this path
-        # never packed and so has no reserve. If the marker is what pushes it
-        # over, fall through and let the packer split it under a budget that
-        # does reserve room.
+        # A resumed digest needs its final marker even as one message; re-measure
+        # with the marker and fall through to packing if the marker overflows.
         final_label = f"{part_offset + 1}/{part_offset + 1}"
         only_part = render_part(delivery_items, with_ai_note=True, part_label=final_label)
         if telegram_visible_length(only_part, message_format) <= max_chars:
             return [(only_part, list(delivery_items))]
 
-    # The marker names a total that does not exist until packing has finished,
-    # so it cannot be rendered while packing. Instead the packer works to a
-    # budget short by the widest marker this delivery could ever carry — it
-    # cannot split into more parts than it has items, and ``part_offset`` adds
-    # to BOTH sides of the slash — and the finished parts are re-rendered with
-    # the real one. Reserving is what stops that second render pushing a part
-    # back over the ceiling it was just measured against.
+    # Reserve room for the widest possible ``N/N`` marker before packing so
+    # adding the real marker afterward cannot push any part over ``max_chars``.
     widest_part = part_offset + len(delivery_items)
     widest_part_label = f"{widest_part}/{widest_part}"
     budget = max_chars - (len(_WINDOW_LABEL_SEPARATOR) + len(widest_part_label) if digest else 0)
@@ -690,10 +602,9 @@ def _prompt_time(bucket: datetime, zone: tzinfo) -> str:
 _AI_SHARED_SPIKE_MAX_NAMES = 8
 
 # Said once, under the patterns, and only the sentences that fit what was found.
-# A late warehouse load or a backfill produces these shapes, and a note written
-# from the numbers alone reached for a release instead — a cause nothing in the
-# items showed. But a shared spike alone is also what a campaign or a seasonal
-# peak looks like, so only one that follows a drop is offered as late data.
+# Without them the model tends to blame a release that no item shows. A shared
+# spike alone also fits a campaign or a seasonal peak, so only one that follows a
+# drop is offered as likely late data.
 _AI_CATCH_UP_GUIDANCE = (
     "A drop to near zero followed by a spike of about the same size in the same "
     "scope often means the data arrived late (a delivery delay, or a backfill "
@@ -747,12 +658,10 @@ def _shared_spike_line(spike: SharedSpike, zone: tzinfo) -> str:
 
 
 def _ai_window_patterns(items: list[AlertDeliveryItem], zone: tzinfo) -> list[str]:
-    """The prompt's "patterns" block: two shapes of late data, or nothing.
+    """Build the prompt's late-data patterns block from ``alert_timeline``.
 
-    Computed here (``alert_timeline``) rather than left to the model to spot,
-    because the model reads forty lines of numbers and the times it compares are
-    the ones it is worst at; and stated as "possible", because a real outage
-    followed by a real surge has the same shape.
+    Computed deterministically because LLMs struggle with timestamp math across
+    many items; phrased as possible because real outages can look identical.
     """
     catch_ups = find_catch_ups(items)
     shared_spikes = find_shared_spikes(items)
@@ -789,16 +698,10 @@ def _recent_alert_history(
     *,
     now: datetime,
 ) -> list[str]:
-    """What this rule already told the reader about these same scopes.
+    """Return newest-first lines on what this rule recently sent about the same scopes.
 
-    Matching is by ``scope_ref`` rather than the whole rule: a rule covering a
-    hundred events would otherwise drag in unrelated history and the model would
-    "recall" something the reader never saw about this event. Only ``sent``
-    deliveries count — a failed one was never read, so claiming to have reported
-    it would be a lie.
-
-    Returns newest-first prose lines; an empty list simply leaves the prompt as
-    it was, which is the correct behaviour for a genuinely first-time alert.
+    Matches by rule and ``scope_ref`` so unrelated scopes are never cited. Counts
+    only ``sent`` deliveries because nobody read a failed one.
     """
     scope_refs = {item.scope_ref for item in delivery.items if item.scope_ref}
     if not scope_refs:
@@ -858,20 +761,15 @@ def _build_ai_explanation(
     session: Session | None = None,
     now: datetime | None = None,
 ) -> str | None:
-    """LLM summary of the delivery's items, or None when AI is off or fails.
+    """Generate an LLM summary of the delivery's items, or ``None`` if off or failing.
 
-    Quotes the facts the template rendering uses — no extra DB queries for them.
-    Failure here must never block the alert, so any error degrades to None.
-
-    Bucket times are written in the project's zone, the zone the digest's lines
-    and window use: a note saying "at 14:00" about a UTC bucket sat under lines
-    reading 17:00.
+    Formats bucket times in the project's timezone to match rendered lines.
+    Degrades to ``None`` on error so AI failures never block alert delivery.
     """
     delivery = request.delivery
     max_items = DIGEST_AI_EXPLANATION_MAX_ITEMS if request.digest else _AI_EXPLANATION_MAX_ITEMS
-    # The project's organization's AI (F20 PR9), read from the database: the
-    # worker has no request org. Unknown project or unreadable settings -> AI
-    # off, never the operator's key (critique #19).
+    # Use the project's organization AI config; unknown or unreadable settings
+    # disable AI rather than falling back to operator keys.
     ai_config = app_settings_service.get_ai_config_for_project_sync(session, delivery.project_id)
     zone = resolve_timezone(request.project_timezone)
     lines: list[str] = [
@@ -880,25 +778,22 @@ def _build_ai_explanation(
         f"Times are in {zone.key}.",
         "Alert items:",
     ]
-    # The correlation id cannot answer "did this co-fire?". It is the inbox
-    # handle, every item carries one, and it is keyed per SCOPE — so counting
-    # group members finds exactly one member for every item and the tag would
-    # silently never appear again. Peers are counted inside this delivery
-    # instead, on the pair that makes co-firing mean something: one bucket, one
-    # direction.
+    # Count co-firing items by (bucket, direction) inside this delivery. The
+    # correlation id cannot be used: it is keyed per scope, so it never groups
+    # different scopes.
     cofiring_sizes: Counter[tuple[datetime, str]] = Counter(
         (item.bucket, item.direction) for item in delivery.items
     )
     for item in delivery.items[:max_items]:
         facts = request.facts.get(item.id, _NO_FACTS)
         # Whether this incident was delivered before, from the item's own
-        # snapshot. Without it the model read a months-old daily pattern as
-        # something that broke this morning.
+        # snapshot. Without it the model presents a long-running pattern as a
+        # new failure.
         prior = history_clause(item, zone)
         if item.scope_type == SCOPE_RELEASE_REGRESSION:
             # Same basis clause as the rendered message. Without it the model
-            # writes the note from "observed 345 vs expected 715.7" alone and
-            # re-teaches the raw-count reading the message line just removed.
+            # writes the note from the raw observed and expected counts alone
+            # and contradicts the message line.
             lines.append(
                 f"- [release regression] {item.scope_name}: "
                 f"{release_regression_basis(drift_facts(item))}; observed "
@@ -1014,14 +909,10 @@ def _build_email_subject(
     message_format: str,
     rule_name_override: str | None = None,
 ) -> str:
-    """Render the subject template. Falls back to a sensible default.
+    """Render the email subject template, falling back to the default format.
 
-    ``rule_name_override`` exists for the scheduled digest, where one email
-    carries several rules and no single ``rule.name`` is the truth. It is a
-    parameter rather than an assignment to ``rule.name`` on purpose: the
-    AlertRule the sender loaded is a live ORM object in the session's identity
-    map, so writing to it would be flushed by the next commit and would
-    permanently rename the operator's rule — from a subject line.
+    ``rule_name_override`` avoids mutating ``rule.name`` on the live ORM object
+    in session (which a later commit would persist) when a digest spans rules.
     """
     name = rule_name_override or rule.name
     if template is None:
@@ -1061,42 +952,22 @@ def _is_telegram_markdown_parse_error(error: Exception) -> bool:
 
 
 def _is_telegram_message_too_long_error(error: Exception) -> bool:
-    """True for Telegram's over-4096 rejection.
+    """Return ``True`` for Telegram's over-4096 rejection.
 
-    ``http.post_json`` turns the HTTPError into ValueError("HTTP 400 from <url>:
-    Bad Request: message is too long"), which
-    :func:`_is_telegram_markdown_parse_error` correctly does not match — it is
-    not a parse failure, and re-rendering as plain text makes a long message
-    longer, not shorter.
-
-    Since :func:`split_telegram_messages` measures each message as Telegram
-    counts it, this can now only mean one alert item is longer than 4096 units
-    on its own — nothing a smaller budget could fix. It is matched so the
-    sender can say that in the delivery's error, instead of leaving the raw
-    HTTP 400 in the Inbox.
+    Matched separately from parse errors because plain fallback cannot shorten a
+    message and ``split_telegram_messages`` leaves only oversized single items.
     """
     return "message is too long" in str(error).lower()
 
 
 def _webhook_item_payload(item: AlertDeliveryItem) -> dict[str, object]:
-    """One matched item as outbound JSON.
+    """Serialize one matched item as outbound webhook JSON.
 
-    ``percent_delta`` is ``null`` — not ``0.0`` — when there was no baseline to
-    divide by. The stored column is NOT NULL and holds the ``0.0`` placeholder,
-    but shipping that placeholder made the payload say "no change" about the one
-    class of anomaly that moved the most, and a consumer writing the obvious
-    ``percent_delta > threshold`` had no way to tell the two apart.
-    ``expected_count: 0`` still travels beside it as
-    corroboration; it is no longer the only thing standing between a consumer
-    and a wrong number.
-
-    On a digest item ``bucket`` and the numbers are the incident's PEAK
-    (``alert_flush._rehydrate``), so the span travels beside them: without it
-    a consumer reading ``bucket`` as the latest reading got an earlier hour
-    with nothing to say why. ``span_from`` / ``span_to`` are the latest run's
-    first and last bucket, ``anomalous_buckets`` and ``episodes`` count the
-    window's anomalous buckets and separate runs; all ``null`` on an immediate
-    delivery, which is one bucket.
+    ``percent_delta`` is ``null`` when there is no baseline, not the stored
+    ``0.0`` placeholder. On digest items ``bucket`` and the counts are the peak
+    reading. ``span_from``/``span_to`` bound the latest run only, so the peak can
+    fall outside them. The span, ``anomalous_buckets`` and ``episodes`` are
+    ``null`` on an immediate delivery.
     """
     span_from, span_to = item_span(item)
     return {
@@ -1147,12 +1018,9 @@ def _build_webhook_payload(
 
 
 def _plan_digest_link_lines(session: Session, project: Project) -> list[str]:
-    """``["Open the project: <url>"]``, or nothing on an instance without a base URL.
+    """Return ``["Open the project: <url>"]``, or ``[]`` when base URL is unset.
 
-    The weekly summary is plain text to Slack and email, and both turn a bare
-    URL into a link. An unconfigured ``app_base_url`` is ``""``, and a relative
-    path is no use outside the app, so the line is left out rather than printed
-    broken.
+    Omits the line rather than printing a broken relative path in Slack or email.
     """
     base_url = app_settings_service.get_runtime_config_sync(session).app_base_url
     org_slug = _org_slug_of(project, session)
@@ -1184,16 +1052,9 @@ def _build_plan_digest_message(
             *active_drift_clauses(SchemaDrift, now),
         )
     ).scalar_one()
-    # Catalog metric anomalies are project-global: ``metric``-scope rows carry a
-    # NULL ``scan_config_id`` by design (models/metric_anomaly.py) and are keyed
-    # purely by ``scope_ref`` = str(metric_definition_id), so an inner join on
-    # ScanConfig drops every one of them. That is how a week of nothing but
-    # catalog-metric anomalies used to read "Metric anomalies: 0" with no Top
-    # anomalies section at all. Resolve the project's metrics once
-    # here, outside both statements below, and reuse the result for the count, the
-    # top-5 filter and the top-5 labels. ``display_name`` rather than ``name``
-    # because that is what alerting already calls a metric everywhere else
-    # (services/alerting/candidates.build_alert_scope_names).
+    # Project-global ``metric`` anomalies have ``scan_config_id=NULL`` and are
+    # keyed by ``scope_ref`` = ``str(metric_definition_id)``, so load the
+    # project's metric ids here to include them alongside scan-backed rows.
     metric_display_names = {
         str(metric_id): display_name
         for metric_id, display_name in session.execute(
@@ -1202,14 +1063,11 @@ def _build_plan_digest_message(
             )
         ).all()
     }
-    # Project scoping for anomalies, in the shape detection_reset_service already
-    # uses (and the rule simulator reaches with a second query): the scan config
-    # when there is one, the owning MetricDefinition when there is not. A
-    # metric-scope row's ScanConfig columns are all NULL under the outer join, so
-    # the first arm can never match one and the second arm can never admit a
-    # scan-backed row. A project with no catalog metrics keeps the original single
-    # predicate rather than an empty IN, and the left join then admits exactly the
-    # rows the inner join did, because a NULL scan_config_id satisfies neither.
+    # Keep the outer join in both queries that use this: an inner join on
+    # ``ScanConfig`` drops every catalog metric row, whose ``scan_config_id`` is
+    # NULL. Scan-backed rows match by ``ScanConfig.project_id`` and metric rows by
+    # ``scope_ref``. The metric arm is left out when the project has no metrics,
+    # to avoid an empty ``IN``.
     anomaly_project_scope = (
         or_(
             ScanConfig.project_id == project.id,
@@ -1251,8 +1109,7 @@ def _build_plan_digest_message(
             Event.last_seen_at.is_not(None),
         )
     ).scalar_one()
-    # The same events Govern -> Reconciliation -> Missing events lists
-    # (``core.dead_events``), so the number mailed here is the page's count.
+    # Matches Govern / Reconciliation / Missing events (``core.dead_events``).
     dead_events = session.execute(
         select(func.count(Event.id)).where(
             Event.project_id == project.id,
@@ -1303,7 +1160,7 @@ def _build_plan_digest_message(
         f"- Missing events (implemented or live, no data): {dead_events}",
         f"- Deprecated events still receiving data: {sunset_overdue}",
     ]
-    # Plan health (F15): read from the daily snapshot, omitted when none is fresh.
+    # Plan health: read from the daily snapshot, omitted when none is fresh.
     lines.extend(_health_digest_lines(session, project.id, now))
     if top_lines:
         lines.extend(["", "Top anomalies:", *top_lines])
@@ -1311,23 +1168,11 @@ def _build_plan_digest_message(
 
 
 def _sunset_overdue_scope(project_id: uuid.UUID, now: datetime) -> tuple[ColumnElement[bool], ...]:
-    """The project's open ``sunset_overdue`` findings, each joined to its event.
+    """Filter clauses for open ``sunset_overdue`` findings joined to their event.
 
-    The sunset watch (``tasks.lifecycle``) is the one definition of "a deprecated
-    event still receiving data": past its ``sunset_at``, with volume in the last
-    24 hours. The weekly digest's counter and the daily sunset alert both read
-    its open findings through this, so they agree with each other and with the
-    catalog chip, the health score and the Lifecycle alert family, and an event
-    whose data stops leaves all of them when the next sweep resolves its finding.
-    They used to test ``last_seen_at > sunset_at`` themselves, which can never
-    stop holding (``last_seen_at`` only moves forward), so the alert kept naming
-    an event every day after the rest of the product called it fixed.
-
-    No branch predicate: the sweep only judges MAIN-branch events, so a working
-    branch's copy of an event never has a finding. The event-side terms guard a
-    finding the plan has moved past since the sweep ran (the event retired, its
-    sunset cleared or pushed out): neither message names it, and the next sweep
-    resolves it.
+    Shared by the weekly digest and daily sunset alert so both match
+    ``tasks.lifecycle``. No branch filter is needed because lifecycle sweeps
+    only main-branch events; event clauses hide rows retired since the sweep.
     """
     return (
         LifecycleFinding.project_id == project_id,
@@ -1346,22 +1191,11 @@ def _build_sunset_alert_message(
     project: Project,
     now: datetime,
 ) -> str | None:
-    """Return a plaintext alert message when deprecated events are still
-    receiving data past their sunset_at, or None when there are none.
+    """Build the daily plaintext alert for overdue deprecated events, or ``None``.
 
-    This message is the digest's "Deprecated events still receiving data" line
-    expanded into named events, each with its sunset date and the volume the
-    sunset watch measured over the last 24 hours. Both read the same open
-    findings (:func:`_sunset_overdue_scope`), so ``Count:`` always equals the
-    digest's number for the same project.
-
-    The named list is capped and ``Count:`` is not. The count is its own
-    COUNT(*) over the same scope, so it stays the true total however long the
-    list runs; the lines under it are a capped page of what that counted,
-    because this message goes out daily to real destinations and the argument
-    for its cap is with the constant. When the cap bites, the message ends in an
-    "… and N more not shown" tail: a silently shortened list reads exactly like a
-    complete one, and the list IS the work item.
+    ``Count:`` reports the full ``COUNT(*)`` matching ``_sunset_overdue_scope``
+    (matching the weekly digest), while named lines cap at
+    ``_SUNSET_ALERT_MAX_EVENTS`` with a truncation tail when exceeded.
     """
     overdue_scope = _sunset_overdue_scope(project.id, now)
     total = session.execute(
