@@ -23,6 +23,7 @@ from tripl.core.analyzers.version_activation import (
     DEFAULT_ACTIVATION_MIN_BUCKETS,
     DEFAULT_ACTIVE_SHARE_MIN,
     DEFAULT_MIN_RELEASE_VOLUME,
+    activation_gate_run,
     released_versions,
 )
 from tripl.core.bucketing import to_utc
@@ -216,32 +217,6 @@ class ReleaseActivation:
     known_at: datetime
 
 
-def _gate_run(
-    release_by_bucket: Mapping[datetime, float],
-    buckets: list[datetime],
-    all_by_bucket: Mapping[datetime, float],
-    *,
-    share_min: float,
-    min_buckets: int,
-) -> tuple[datetime, datetime] | None:
-    """``(run start, bucket the run completed)`` — ``activation_bucket``'s rule."""
-    run_start: datetime | None = None
-    run_len = 0
-    for bucket in buckets:
-        total = all_by_bucket.get(bucket, 0)
-        share = (release_by_bucket.get(bucket, 0) / total) if total > 0 else 0.0
-        if share >= share_min:
-            if run_len == 0:
-                run_start = bucket
-            run_len += 1
-            if run_len >= min_buckets and run_start is not None:
-                return run_start, bucket
-        else:
-            run_len = 0
-            run_start = None
-    return None
-
-
 def release_activations(
     per_bucket_totals_by_version: Mapping[str, Mapping[datetime, float]],
     all_by_bucket: Mapping[datetime, float],
@@ -269,8 +244,8 @@ def release_activations(
         by_bucket = per_bucket_totals_by_version[version]
         if any(by_bucket.get(bucket, 0) > 0 for bucket in leading):
             continue  # live before the slice began: not shipped inside it
-        run = _gate_run(
-            by_bucket, buckets, all_by_bucket, share_min=share_min, min_buckets=min_buckets
+        run = activation_gate_run(
+            by_bucket, all_by_bucket, share_min=share_min, min_buckets=min_buckets
         )
         if run is None:
             continue

@@ -112,6 +112,35 @@ def released_versions(
     }
 
 
+def activation_gate_run(
+    release_by_bucket: Mapping[datetime, float],
+    all_by_bucket: Mapping[datetime, float],
+    *,
+    share_min: float = DEFAULT_ACTIVE_SHARE_MIN,
+    min_buckets: int = DEFAULT_ACTIVATION_MIN_BUCKETS,
+) -> tuple[datetime, datetime] | None:
+    """Return ``(run_start, completed_at)`` for the first active gate run, or ``None``.
+
+    Finds the first run of ``min_buckets`` consecutive buckets whose share of total
+    traffic is at least ``share_min``, iterating ``all_by_bucket`` in sorted order.
+    """
+    run_start: datetime | None = None
+    run_len = 0
+    for bucket in sorted(all_by_bucket):
+        total = all_by_bucket.get(bucket, 0)
+        share = (release_by_bucket.get(bucket, 0) / total) if total > 0 else 0.0
+        if share >= share_min:
+            if run_len == 0:
+                run_start = bucket
+            run_len += 1
+            if run_len >= min_buckets and run_start is not None:
+                return run_start, bucket
+        else:
+            run_len = 0
+            run_start = None
+    return None
+
+
 def activation_bucket(
     release_by_bucket: Mapping[datetime, float],
     all_by_bucket: Mapping[datetime, float],
@@ -125,21 +154,10 @@ def activation_bucket(
     Buckets are iterated in sorted order. Returns ``None`` when no such run
     exists (the release never took a real share of traffic).
     """
-    run_start: datetime | None = None
-    run_len = 0
-    for bucket in sorted(all_by_bucket):
-        total = all_by_bucket.get(bucket, 0)
-        share = (release_by_bucket.get(bucket, 0) / total) if total > 0 else 0.0
-        if share >= share_min:
-            if run_len == 0:
-                run_start = bucket
-            run_len += 1
-            if run_len >= min_buckets:
-                return run_start
-        else:
-            run_len = 0
-            run_start = None
-    return None
+    run = activation_gate_run(
+        release_by_bucket, all_by_bucket, share_min=share_min, min_buckets=min_buckets
+    )
+    return None if run is None else run[0]
 
 
 def _total_traffic_by_bucket(

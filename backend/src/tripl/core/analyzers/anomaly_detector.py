@@ -4,12 +4,13 @@ from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from functools import cache, lru_cache, partial
+from functools import cache, lru_cache
 from math import ceil, isfinite, log, sqrt
 from statistics import fmean, median
 from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import NDArray
 from statsmodels.tsa.seasonal import MSTL, STL
 
 from tripl.core.analyzers._sparse_series import (
@@ -63,10 +64,6 @@ _TREND_STDDEV_FLOOR_RATIO = 0.05
 # Minimum fractional level change (relative to max of pre-shift and current
 # levels) ANDed with sigma so minor sinusoidal wobble under 15% does not alert.
 _TREND_MIN_RELATIVE_SHIFT = 0.15
-# Max noise-normalized scatter for a raw level shift shape (``_raw_level_shift``).
-# Clean steps sit below 1; misfits (such as a seasonal launch read as a flat
-# addition) scatter much higher and would widen bands past real spikes if used.
-_SHAPE_FIT_MAX_SCATTER = 3.0
 # Days back to read a bucket's own hour for ``PhaseShift``: 3 consecutive days
 # always include a weekday while staying short enough to follow a ramp.
 _PHASE_SHIFT_MAX_DAYS = 3
@@ -144,6 +141,65 @@ class SeriesPoint:
 
     bucket: datetime
     count: float
+
+
+@dataclass(frozen=True)
+class Series:
+    """Prepared grid series and scoring parameters shared across detection steps."""
+
+    points: list[SeriesPoint]
+    counts: list[float]
+    slots: list[int]
+    index_by_slot: dict[int, int]
+    interval: timedelta
+    signed: bool
+    noise_floor: float
+    poisson: bool
+    settings: AnomalyDetectionSettings
+
+    @classmethod
+    def from_points(
+        cls,
+        points: list[SeriesPoint],
+        *,
+        interval: timedelta,
+        settings: AnomalyDetectionSettings,
+        poisson: bool,
+        signed: bool | None = None,
+        noise_floor: float | None = None,
+    ) -> Series:
+        counts = [point.count for point in points]
+        slots = _grid_slots(points, interval)
+        return cls(
+            points=points,
+            counts=counts,
+            slots=slots,
+            index_by_slot={slot: idx for idx, slot in enumerate(slots)},
+            interval=interval,
+            signed=min(counts) < 0.0 if signed is None else signed,
+            noise_floor=(
+                (1.0 if poisson else _fractional_stddev_floor(counts))
+                if noise_floor is None
+                else noise_floor
+            ),
+            poisson=poisson,
+            settings=settings,
+        )
+
+    def phase_period(self, idx: int) -> int | None:
+        return _select_phase_period(self.interval, self.slots[idx])
+
+    def level_window(self, idx: int) -> range:
+        """Indices whose values set the level ``idx`` is judged against."""
+        period = self.phase_period(idx)
+        if period is None:
+            return range(max(0, idx - self.settings.baseline_window_buckets), idx)
+        span = _phase_level_window(self.interval, period)
+        return range(bisect_left(self.slots, self.slots[idx] - span), idx)
+
+    def count_at(self, slot: int) -> float | None:
+        at = self.index_by_slot.get(slot)
+        return None if at is None else self.counts[at]
 
 
 @dataclass(frozen=True)
@@ -330,6 +386,32 @@ _FIT_CACHE_MAX_ENTRIES = 64
 _FitComponents = tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...]]
 
 
+def _decompose(
+    values: Sequence[float],
+    periods: tuple[int, ...],
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
+    """Run robust STL (1 period) or MSTL (multiple periods); return ``None`` on failure.
+
+    Returns ``(trend, seasonal_columns, residuals)`` with 2-D ``seasonal_columns``.
+    """
+    array = np.asarray(values, dtype=float)
+    try:
+        if len(periods) == 1:
+            result = STL(array, period=periods[0], robust=True).fit()
+            seasonal_columns = np.asarray(result.seasonal, dtype=float)[:, np.newaxis]
+        else:
+            result = MSTL(array, periods=periods, stl_kwargs={"robust": True}).fit()
+            seasonal_raw = np.asarray(result.seasonal, dtype=float)
+            seasonal_columns = (
+                seasonal_raw[:, np.newaxis] if seasonal_raw.ndim == 1 else seasonal_raw
+            )
+        trend = np.asarray(result.trend, dtype=float)
+        residuals = np.asarray(result.resid, dtype=float)
+    except Exception:  # noqa: BLE001
+        return None
+    return trend, seasonal_columns, residuals
+
+
 @lru_cache(maxsize=_FIT_CACHE_MAX_ENTRIES)
 def _fit_components_cached(
     counts: tuple[float, ...],
@@ -346,25 +428,11 @@ def _fit_components_cached(
         flat = (0.0,) * len(counts)
         return (level,) * len(counts), flat, flat
 
-    values = np.asarray(counts, dtype=float)
-
-    try:
-        if len(periods) == 1:
-            result = STL(values, period=periods[0], robust=True).fit()
-            seasonal = np.asarray(result.seasonal, dtype=float)
-        else:
-            result = MSTL(values, periods=periods, stl_kwargs={"robust": True}).fit()
-            seasonal_components = np.asarray(result.seasonal, dtype=float)
-            seasonal = (
-                seasonal_components
-                if seasonal_components.ndim == 1
-                else seasonal_components.sum(axis=1)
-            )
-        trend = np.asarray(result.trend, dtype=float)
-        residuals = np.asarray(result.resid, dtype=float)
-    except Exception:  # noqa: BLE001
+    decomposed = _decompose(counts, periods)
+    if decomposed is None:
         return None
-
+    trend, seasonal_columns, residuals = decomposed
+    seasonal = seasonal_columns.sum(axis=1)
     return tuple(trend.tolist()), tuple(seasonal.tolist()), tuple(residuals.tolist())
 
 
@@ -418,11 +486,9 @@ class _Baseline:
 
 class _Judgement(NamedTuple):
     """The per-bucket verdict on one bucket: the baseline it was scored against
-    (``None`` when it cannot be scored), the baseline kind, and the anomaly, if
-    any."""
+    (``None`` when it cannot be scored) and the anomaly, if any."""
 
     baseline: _Baseline | None
-    kind: str
     anomaly: DetectedAnomaly | None
 
 
@@ -577,39 +643,13 @@ def _phase_baseline_at(
     return _Baseline(expected_count=expected_count, scale=scale, effective_stddev=effective_stddev)
 
 
-class LevelShift(NamedTuple):
-    """Size of a trend run's change at one bucket: scaled (``ratio``) or added (``delta``).
-
-    With ``level > 0`` (the prior cycle's mean) only the share the expectation lacks applies.
-    With ``level == 0`` both apply in full, since the trend registers only part of a sharp step.
-    ``scatter`` is in units of counting noise. ``floor`` is the series' absolute noise floor.
-    ``standout`` comes from ``_standout`` and is ``None`` when the history is too short.
-    """
-
-    ratio: float | None
-    delta: float | None
-    level: float = 0.0
-    scatter: float = 0.0
-    floor: float = 0.0
-    standout: float | None = None
-
-
-class Unsized(NamedTuple):
-    """A bucket in a run that no size of the run's change can be trusted for:
-    its partner held a one-off against the run's way (``_held_a_one_off``), or
-    neither the run's raw moves nor the trend's move give a size. Only
-    ``standout`` is known, as on ``LevelShift``, with the bucket's own move
-    measured against ``_standout_partner`` instead of its raw partner."""
-
-    standout: float | None = None
-
-
 class PhaseShift(NamedTuple):
     """Raw-count shift predictions ``(value, noise)`` for one bucket from ``_phase_shift``.
 
     Moves the bucket's one-period-earlier partner by reference pairs' ratios
     (``scaled``) or additions (``added``) with propagated counting noise.
-    ``floor`` and ``standout`` are as on ``LevelShift``.
+    ``floor`` is the series' absolute noise floor; ``standout`` comes from
+    ``_standout`` and is ``None`` when history is too short.
     """
 
     scaled: tuple[tuple[float, float], ...]
@@ -630,84 +670,6 @@ class _RunMember(NamedTuple):
     z_score: float
 
 
-def _trend_level_shifts(
-    side: Sequence[_RunMember],
-    trend: Sequence[float],
-    *,
-    rising: bool,
-    min_level: float,
-) -> dict[int, LevelShift]:
-    """Compute furthest earlier trend shift in ``side`` for each bucket.
-
-    Excludes the bucket itself and later buckets (except at the run's first
-    bucket) so edge spikes do not explain themselves and later growth does not
-    fold earlier rows. Omits ratios when ``pre_shift_level < min_level``.
-    """
-    ratios = sorted(
-        (
-            (trend[member.idx] / member.pre_shift_level, member.idx)
-            for member in side
-            if member.pre_shift_level > 0
-            and member.pre_shift_level >= min_level
-            and trend[member.idx] > 0
-        ),
-        reverse=rising,
-    )
-    deltas = sorted(
-        ((trend[member.idx] - member.pre_shift_level, member.idx) for member in side),
-        reverse=rising,
-    )
-    first = min(member.idx for member in side)
-
-    def furthest(moves: list[tuple[float, int]], idx: int) -> float | None:
-        # Sorted furthest first: the first one before the bucket is the furthest.
-        # The run's first bucket has none before it and takes the rest of the
-        # run, as it is where the run's own trend row is dated, and that row
-        # outranks a per-bucket row there anyway.
-        return next((move for move, at in moves if at < idx or (idx == first and at != idx)), None)
-
-    return {
-        member.idx: LevelShift(
-            ratio=furthest(ratios, member.idx), delta=furthest(deltas, member.idx)
-        )
-        for member in side
-    }
-
-
-def _raw_level_shift(
-    moves: Sequence[tuple[float, float]], *, min_level: float, level: float
-) -> LevelShift:
-    """Fit one shift shape (scaled ratio or flat delta) to a prior cycle's raw moves.
-
-    Picks whichever shape minimizes median noise-normalized residual across both
-    quiet and busy hours. Computes a ratio only when at least half of pairs have
-    ``before >= min_level``.
-    """
-
-    def scatter(
-        residual: Callable[[float, float], float], noise: Callable[[float], float]
-    ) -> float:
-        return median(
-            abs(residual(count, before)) / sqrt(max(noise(before), 1.0)) for count, before in moves
-        )
-
-    delta = median(count - before for count, before in moves)
-    added = scatter(
-        lambda count, before: count - before - delta,
-        lambda before: max(before + delta, 0.0) + before,
-    )
-    scalable = [count / before for count, before in moves if before > 0 and before >= min_level]
-    if len(scalable) * 2 >= len(moves):
-        ratio = median(scalable)
-        scaled = scatter(
-            lambda count, before: count - before * ratio,
-            lambda before: before * ratio * (1 + ratio),
-        )
-        if scaled <= added:
-            return LevelShift(ratio=ratio, delta=None, level=level, scatter=scaled)
-    return LevelShift(ratio=None, delta=delta, level=level, scatter=added)
-
-
 def _log_move(count: float, before: float, floor: float) -> float:
     """How far ``count`` sits from ``before``, as a log ratio kept finite at 0
     by the series' own absolute noise floor (1 on counts, a few percent of the
@@ -716,16 +678,12 @@ def _log_move(count: float, before: float, floor: float) -> float:
 
 
 def _standout(
-    expanded: Sequence[SeriesPoint],
-    slots: Sequence[int],
-    index_by_slot: Mapping[int, int],
+    series: Series,
     idx: int,
     *,
     cycle: int,
     period: int,
     rising: bool,
-    min_level: float,
-    noise_floor: float,
     earliest_slot: int,
     partner: float | None = None,
 ) -> float | None:
@@ -735,19 +693,22 @@ def _standout(
     ``_STANDOUT_HOURS`` moves) by cycle-to-cycle scatter over ``_SPREAD_CYCLES``
     from ``earliest_slot`` onward. Returns ``None`` below ``_SPREAD_MIN_PAIRS``.
     """
-    here = slots[idx]
+    here, noise_floor = series.slots[idx], series.noise_floor
+
+    def pair(slot: int, lag: int) -> tuple[float, float] | None:
+        """The counts at ``slot`` and ``lag`` slots before it, if both are readable."""
+        if slot - lag < earliest_slot:
+            return None
+        count, before = series.count_at(slot), series.count_at(slot - lag)
+        return None if count is None or before is None else (count, before)
 
     def move(slot: int) -> float | None:
-        if slot - period < earliest_slot:
-            return None
-        at, before = index_by_slot.get(slot), index_by_slot.get(slot - period)
-        if at is None or before is None:
-            return None
-        return _log_move(expanded[at].count, expanded[before].count, noise_floor)
+        counts = pair(slot, period)
+        return None if counts is None else _log_move(*counts, noise_floor)
 
     own = move(here)
     if own is not None and partner is not None:
-        own = _log_move(expanded[idx].count, partner, noise_floor)
+        own = _log_move(series.counts[idx], partner, noise_floor)
     recent = [move(here - back) for back in range(1, _STANDOUT_HOURS + 1)]
     if own is None or any(value is None for value in recent):
         return None
@@ -755,16 +716,13 @@ def _standout(
     moves: list[float] = []
     for back in range(1, _SPREAD_CYCLES + 1):
         for offset in range(-reach, reach + 1):
-            slot = here - back * cycle + offset
-            if slot - cycle < earliest_slot:
+            counts = pair(here - back * cycle + offset, cycle)
+            if counts is None:
                 continue
-            at, before = index_by_slot.get(slot), index_by_slot.get(slot - cycle)
-            if at is None or before is None:
+            louder = max(counts)
+            if louder <= 0 or louder < series.settings.min_expected_count:
                 continue
-            louder = max(expanded[at].count, expanded[before].count)
-            if louder <= 0 or louder < min_level:
-                continue
-            moves.append(abs(_log_move(expanded[at].count, expanded[before].count, noise_floor)))
+            moves.append(abs(_log_move(*counts, noise_floor)))
     if len(moves) < _SPREAD_MIN_PAIRS:
         return None
     spread = median(moves)
@@ -774,21 +732,15 @@ def _standout(
     return (lift if rising else -lift) / spread
 
 
-def _partner_weeks(
-    expanded: Sequence[SeriesPoint],
-    slots: Sequence[int],
-    index_by_slot: Mapping[int, int],
-    idx: int,
-    period: int,
-) -> tuple[float, tuple[float, ...]] | None:
+def _partner_weeks(series: Series, idx: int, period: int) -> tuple[float, tuple[float, ...]] | None:
     """A bucket's partner one period earlier, and its own hour in the one or
     two periods before that (as far as the history reaches)."""
-    partner_idx = index_by_slot.get(slots[idx] - period)
-    if partner_idx is None:
+    here = series.slots[idx]
+    partner = series.count_at(here - period)
+    if partner is None:
         return None
-    earlier = (index_by_slot.get(slots[idx] - back * period) for back in (2, 3))
-    return expanded[partner_idx].count, tuple(
-        expanded[at].count for at in earlier if at is not None
+    return partner, tuple(
+        count for back in (2, 3) if (count := series.count_at(here - back * period)) is not None
     )
 
 
@@ -803,7 +755,7 @@ def _typical_partner(partner: float, weeks: Sequence[float], *, rising: bool) ->
 
 
 def _standout_partner(partner: float, weeks: Sequence[float], *, rising: bool) -> float:
-    """Return the partner count used by ``_standout`` for an ``Unsized`` bucket.
+    """Return the partner count used by ``_standout`` when no ``PhaseShift`` applies.
 
     Takes the median of ``partner`` and the two earlier periods, so a single odd week
     drops out. With fewer than two it uses ``_typical_partner``. The result is never below
@@ -814,33 +766,13 @@ def _standout_partner(partner: float, weeks: Sequence[float], *, rising: bool) -
     return (max if rising else min)(partner, median((partner, *weeks)))
 
 
-def _held_a_one_off(
-    partner: float, weeks: Sequence[float], *, rising: bool, noise_floor: float, poisson: bool
-) -> bool:
-    """Return whether ``partner`` held a one-off against the run's direction.
-
-    True when ``_typical_partner`` differs from ``partner`` by more than
-    ``_PHASE_SHIFT_MOVE_SIGMA`` times their joint noise.
-    """
-    typical = _typical_partner(partner, weeks, rising=rising)
-    noise = sqrt(
-        sum((max(value, 0.0) if poisson else 0.0) + noise_floor**2 for value in (partner, typical))
-    )
-    return abs(partner - typical) > _PHASE_SHIFT_MOVE_SIGMA * noise
-
-
 def _phase_shift(
-    expanded: Sequence[SeriesPoint],
-    slots: Sequence[int],
-    index_by_slot: Mapping[int, int],
+    series: Series,
     idx: int,
     *,
     cycle: int,
     period: int,
     rising: bool,
-    min_level: float,
-    noise_floor: float,
-    poisson: bool,
 ) -> PhaseShift | None:
     """Predict one bucket's shifted level from raw counts at or before ``idx``.
 
@@ -849,13 +781,12 @@ def _phase_shift(
     folds, because a second step and an incident look alike in their first hours.
     Falls use added amounts only without a ratio: their noise would hide a second drop.
     """
-    partner_idx = index_by_slot.get(slots[idx] - period)
-    if cycle >= period or partner_idx is None:
+    here = series.slots[idx]
+    partner_info = _partner_weeks(series, idx, period)
+    if cycle >= period or partner_info is None:
         return None
-
-    def count_at(slot: int) -> float | None:
-        at = index_by_slot.get(slot)
-        return None if at is None else expanded[at].count
+    partner, weeks = partner_info
+    min_level, noise_floor = series.settings.min_expected_count, series.noise_floor
 
     def moved(count: float, before: float) -> bool:
         return (
@@ -865,21 +796,20 @@ def _phase_shift(
         )
 
     def variance(value: float) -> float:
-        return (max(value, 0.0) if poisson else 0.0) + noise_floor * noise_floor
+        return (max(value, 0.0) if series.poisson else 0.0) + noise_floor * noise_floor
 
     def partner_move(slot: int) -> float | None:
         """The log move of the pair ending at ``slot``'s partner, if it moved
         the run's way by more than its counting noise."""
-        partner, partners_partner = count_at(slot - period), count_at(slot - 2 * period)
+        prev, prev2 = series.count_at(slot - period), series.count_at(slot - 2 * period)
         if (
-            partner is None
-            or partners_partner is None
-            or not moved(partner, partners_partner)
-            or abs(partner - partners_partner)
-            <= _PHASE_SHIFT_MOVE_SIGMA * sqrt(variance(partner) + variance(partners_partner))
+            prev is None
+            or prev2 is None
+            or not moved(prev, prev2)
+            or abs(prev - prev2) <= _PHASE_SHIFT_MOVE_SIGMA * sqrt(variance(prev) + variance(prev2))
         ):
             return None
-        return _log_move(partner, partners_partner, noise_floor)
+        return _log_move(prev, prev2, noise_floor)
 
     def scaled(base: float, earlier: float, before: float) -> tuple[float, float] | None:
         if base <= 0 or base < min_level or before <= 0 or before < min_level:
@@ -889,12 +819,10 @@ def _phase_shift(
         relative += variance(earlier) / max(earlier, noise_floor) ** 2
         return value, sqrt(value * value * relative + variance(value))
 
-    here = slots[idx]
-    partner = expanded[partner_idx].count
     references: list[tuple[float, float]] = []
     for day in range(1, _PHASE_SHIFT_MAX_DAYS + 1):
         slot = here - day * cycle
-        earlier, before = count_at(slot), count_at(slot - period)
+        earlier, before = series.count_at(slot), series.count_at(slot - period)
         if earlier is None or before is None or not moved(earlier, before):
             break
         references.append((earlier, before))
@@ -913,11 +841,7 @@ def _phase_shift(
         return PhaseShift(())
 
     # Use partner as pre-change base unless it held a one-off against the run.
-    base = _typical_partner(
-        partner,
-        [count for back in (2, 3) if (count := count_at(here - back * period)) is not None],
-        rising=rising,
-    )
+    base = _typical_partner(partner, weeks, rising=rising)
     by_ratio = [p for p in (scaled(base, *pair) for pair in references) if p]
     if not by_ratio and len(references) < _PHASE_SHIFT_MAX_DAYS:
         return None
@@ -934,14 +858,14 @@ class TrendShiftResult:
     """Trend-shift anomalies plus per-bucket claim metadata for suppression.
 
     ``shifted_buckets`` and ``shift_directions`` cover owned runs so only
-    same-direction rows fold. ``shift_sizes`` holds ``PhaseShift``, ``LevelShift``,
-    or ``Unsized`` per bucket (empty on signed series, where all same-direction fold).
+    same-direction rows fold. ``shift_sizes`` holds a ``PhaseShift`` or a raw
+    ``_standout`` score per bucket (empty on signed series, where all same-direction fold).
     """
 
     anomalies: list[DetectedAnomaly]
     shifted_buckets: frozenset[datetime]
     shift_directions: Mapping[datetime, str] = field(default_factory=dict)
-    shift_sizes: Mapping[datetime, LevelShift | PhaseShift | Unsized] = field(default_factory=dict)
+    shift_sizes: Mapping[datetime, PhaseShift | float] = field(default_factory=dict)
 
 
 def _explained_by_phase(
@@ -975,73 +899,23 @@ def _explained_by_phase(
 
 def _explained_by_shift(
     anomaly: DetectedAnomaly,
-    shift: LevelShift | PhaseShift | Unsized | None,
+    shift: PhaseShift | float | None,
     settings: AnomalyDetectionSettings,
 ) -> bool:
     """Return whether a same-direction per-bucket row is explained by its trend run.
 
-    Scores against ``PhaseShift`` or ``LevelShift`` (never narrowing bands; zero
-    actuals need moved expectation below volume/noise floor) and folds unless
-    ``_stands_out`` holds. ``Unsized`` buckets depend solely on ``_stands_out``.
+    Scores against ``PhaseShift`` (if given) and folds unless ``standout`` clears
+    ``_STANDOUT_MIN_SPREAD``. A plain ``float`` is a standout score alone; ``None`` folds.
     """
     if shift is None or anomaly.effective_stddev <= 0:
         return True
-    if isinstance(shift, Unsized):
-        return not _stands_out(shift)
     if isinstance(shift, PhaseShift):
-        fits = _explained_by_phase(anomaly, shift, settings)
+        standout = shift.standout
+        if _explained_by_phase(anomaly, shift, settings):
+            return True
     else:
-        fits = _explained_by_level(anomaly, shift, settings)
-    return fits or not _stands_out(shift)
-
-
-def _stands_out(shift: LevelShift | PhaseShift | Unsized) -> bool:
-    """Return whether ``shift.standout`` clears ``_STANDOUT_MIN_SPREAD``.
-
-    Requires the bucket to stand out from prior hours relative to day-to-day
-    scatter; returns ``False`` when history is too short (``None``).
-    """
-    return shift.standout is not None and shift.standout >= _STANDOUT_MIN_SPREAD
-
-
-def _explained_by_level(
-    anomaly: DetectedAnomaly, shift: LevelShift, settings: AnomalyDetectionSettings
-) -> bool:
-    """Whether a bucket sits where a ``LevelShift`` puts it; see
-    ``_explained_by_shift``."""
-    expected = anomaly.expected_count
-    judged: list[tuple[float, float]] = []
-    if shift.ratio is not None:
-        # Measured on the raw moves, the expectation already carries a scaled
-        # change in full; only the band's floor (``scatter``) is left to apply.
-        ratio = 1.0 if shift.level > 0 else shift.ratio
-        judged.append((expected * ratio, anomaly.effective_stddev * max(ratio, 1.0)))
-    if shift.delta is not None and anomaly.actual_count > 0:
-        # Measured on the raw moves, the expectation already took in the
-        # bucket's own share of the added amount (its seasonal factor,
-        # expected / level), not all of it.
-        carried = expected / shift.level if shift.level > 0 else 0.0
-        moved = expected + shift.delta * (1.0 - carried)
-        if moved > 0:
-            judged.append((moved, anomaly.effective_stddev))
-    if not judged:
-        judged.append((expected, anomaly.effective_stddev))
-    bands = [
-        (moved, max(band, 1.4826 * shift.scatter * sqrt(max(moved, 1.0)))) for moved, band in judged
-    ]
-    if anomaly.actual_count <= 0:
-        # With ``min_expected_count`` 0 (platform parity) the first test never
-        # passes, so an expectation within ``sigma * floor`` of zero also
-        # explains a zero. Do not use the band here: near zero it is wide
-        # enough to hide a night outage.
-        return any(
-            moved < settings.min_expected_count or moved <= settings.sigma_threshold * shift.floor
-            for moved, _ in bands
-        )
-    z_scores = [(anomaly.actual_count - moved) / band for moved, band in bands]
-    if anomaly.direction == "spike":
-        return min(z_scores) < settings.sigma_threshold
-    return max(z_scores) > -settings.sigma_threshold
+        standout = shift
+    return standout is None or standout < _STANDOUT_MIN_SPREAD
 
 
 def _departs_from_pre_shift(actual: float, reconstructed: float) -> bool:
@@ -1076,126 +950,56 @@ def _detect_trend_shift(  # noqa: C901
     seasonal cycle ago, scaled by the robust spread of residuals.
     """
     trend, seasonal, residuals = components
-    slots = _grid_slots(expanded, interval)
-    index_by_slot = {slot: index for index, slot in enumerate(slots)}
-    period = _select_phase_period(interval, slots[-1])
+    series = Series.from_points(
+        expanded,
+        interval=interval,
+        settings=settings,
+        poisson=poisson,
+        signed=signed,
+        noise_floor=stddev_absolute_floor,
+    )
+    period = series.phase_period(-1)
     if period is None:
         return TrendShiftResult(anomalies=[], shifted_buckets=frozenset())
 
     anomalies: list[DetectedAnomaly] = []
     shifted_buckets: set[datetime] = set()
     shift_directions: dict[datetime, str] = {}
-    shift_sizes: dict[datetime, LevelShift | PhaseShift | Unsized] = {}
+    shift_sizes: dict[datetime, PhaseShift | float] = {}
     cycle = _phase_level_window(interval, period)
     # The seasonal part of ``required_history_buckets``: every scan loads at
     # least this much before its window, whatever a scope's baseline override.
     periods = _PHASE_PERIODS_BY_INTERVAL_SECONDS.get(int(interval.total_seconds()), ())
     guaranteed_history = max(periods) * _MIN_PHASE_CYCLES if periods else 0
 
-    min_level = settings.min_expected_count
-
     def claim(run: list[_RunMember]) -> None:
         for member in run:
+            rising = member.z_score > 0
             shifted_buckets.add(member.point.bucket)
-            shift_directions[member.point.bucket] = "spike" if member.z_score > 0 else "drop"
-        if signed:
-            return
-        for rising in {member.z_score > 0 for member in run}:
-            side = [member for member in run if (member.z_score > 0) == rising]
-            by_trend = _trend_level_shifts(side, trend, rising=rising, min_level=min_level)
-            for member in side:
-                if member.point.bucket < evaluation_start:
-                    continue  # no per-bucket row to judge there
-                standout_against = partial(
-                    _standout,
-                    expanded,
-                    slots,
-                    index_by_slot,
-                    member.idx,
-                    cycle=cycle,
-                    period=period,
-                    rising=rising,
-                    min_level=min_level,
-                    noise_floor=stddev_absolute_floor,
-                    earliest_slot=slots[member.idx] - guaranteed_history,
-                )
-                standout = standout_against()
-                # The bucket's own raw counts first: they are the same in
-                # every scan, and they compare a weekday with itself.
-                phase = _phase_shift(
-                    expanded,
-                    slots,
-                    index_by_slot,
-                    member.idx,
-                    cycle=cycle,
-                    period=period,
-                    rising=rising,
-                    min_level=min_level,
-                    noise_floor=stddev_absolute_floor,
-                    poisson=poisson,
-                )
-                if phase is not None:
-                    shift_sizes[member.point.bucket] = phase._replace(standout=standout)
-                    continue
-                # Only the cycle BEFORE the bucket, the same trailing window
-                # ``_seasonal_factors`` re-levels to: it leaves the bucket
-                # itself out.
-                start = bisect_left(slots, slots[member.idx] - cycle)
-                prior = [
-                    (expanded[other].count, expanded[partner].count)
-                    for other in range(start, member.idx)
-                    if (partner := index_by_slot.get(slots[other] - period)) is not None
-                ]
-                # Fit raw moves only once >=75% of the prior cycle departed in
-                # the run's direction (tested on raw counts, not STL run
-                # membership); earlier hours look identical to short spikes.
-                departed = sum(
-                    (count > before) == rising and _departs_from_pre_shift(count, before)
-                    for count, before in prior
-                )
-                whole_day = len(prior) >= cycle and departed * 4 >= len(prior) * 3
-                raw = (
-                    _raw_level_shift(
-                        prior,
-                        min_level=min_level,
-                        level=fmean(point.count for point in expanded[start : member.idx]),
-                    )
-                    if whole_day
-                    else None
-                )
-                # A partner holding a one-off against the run biases both the
-                # baseline and trend, so mark the bucket ``Unsized`` and score
-                # standout against ``_standout_partner``.
-                weeks = _partner_weeks(expanded, slots, index_by_slot, member.idx, period)
-                unsized = Unsized(
-                    standout
-                    if weeks is None
-                    else standout_against(partner=_standout_partner(*weeks, rising=rising))
-                )
-                if weeks is not None and _held_a_one_off(
-                    *weeks, rising=rising, noise_floor=stddev_absolute_floor, poisson=poisson
-                ):
-                    shift_sizes[member.point.bucket] = unsized
-                    continue
-                if raw is not None and raw.scatter <= _SHAPE_FIT_MAX_SCATTER:
-                    shift_sizes[member.point.bucket] = raw._replace(
-                        floor=stddev_absolute_floor, standout=standout
-                    )
-                elif (
-                    by_trend[member.idx].ratio is not None
-                    and weeks is not None
-                    and weeks[0] >= min_level
-                ):
-                    shift_sizes[member.point.bucket] = by_trend[member.idx]._replace(
-                        floor=stddev_absolute_floor, standout=standout
-                    )
-                else:
-                    # No size is trusted: the trend gave no ratio, or the
-                    # bucket's partner is missing or under the volume floor (a
-                    # launch's first day). Do not use the trend's added amount:
-                    # it lags a launch by hours, so normal launch hours would
-                    # look like spikes. The row folds unless it stands out.
-                    shift_sizes[member.point.bucket] = unsized
+            shift_directions[member.point.bucket] = "spike" if rising else "drop"
+            if signed or member.point.bucket < evaluation_start:
+                continue
+            # The bucket's own raw counts first: they are the same in every
+            # scan, and they compare a weekday with itself.
+            phase = _phase_shift(series, member.idx, cycle=cycle, period=period, rising=rising)
+            partner: float | None = None
+            if phase is None:
+                weeks = _partner_weeks(series, member.idx, period)
+                if weeks is not None:
+                    partner = _standout_partner(*weeks, rising=rising)
+            standout = _standout(
+                series,
+                member.idx,
+                cycle=cycle,
+                period=period,
+                rising=rising,
+                earliest_slot=series.slots[member.idx] - guaranteed_history,
+                partner=partner,
+            )
+            if phase is not None:
+                shift_sizes[member.point.bucket] = phase._replace(standout=standout)
+            elif standout is not None:
+                shift_sizes[member.point.bucket] = standout
 
     # Collapse each contiguous shifted run into one row, anchored at the first bucket whose RAW
     # value departs from its pre-shift expectation. The centered STL bend moves on every refit.
@@ -1205,12 +1009,12 @@ def _detect_trend_shift(  # noqa: C901
     # per-bucket rows would fold with no row in their place.
     runs: list[list[_RunMember]] = []
     current_run: list[_RunMember] = []
-    for idx, point in enumerate(expanded):
+    for idx, point in enumerate(series.points):
         # "One period ago" is a position on the GRID, not ``idx - period``: with
         # a bucket missing, the list offset lands on a neighbouring hour and the
         # comparison is no longer like-with-like. A bucket whose partner was
         # never collected has no comparison to make and is skipped.
-        previous_idx = index_by_slot.get(slots[idx] - period)
+        previous_idx = series.index_by_slot.get(series.slots[idx] - period)
         if previous_idx is None:
             continue
 
@@ -1436,10 +1240,8 @@ def _silent_run_baseline(
 
 def _collapse_outage_runs(
     anomalies: list[DetectedAnomaly],
-    expanded: list[SeriesPoint],
+    series: Series,
     *,
-    slots: Sequence[int],
-    interval: timedelta,
     evaluation_start: datetime,
 ) -> tuple[list[DetectedAnomaly], tuple[SuppressedRange, ...]]:
     """Collapse each contiguous zero run (count-shaped only) to one outage row.
@@ -1448,43 +1250,35 @@ def _collapse_outage_runs(
     the first flagged bucket at or after it (gaps do not split runs). Runs
     anchored before ``evaluation_start`` return a :class:`SuppressedRange`.
     """
-    counts = [point.count for point in expanded]
     runs: list[tuple[int, int]] = []
     index = 0
-    while index < len(expanded):
-        if counts[index] > 0:
+    while index < len(series.counts):
+        if series.counts[index] > 0:
             index += 1
             continue
         start = index
-        while index < len(expanded) and counts[index] <= 0:
+        while index < len(series.counts) and series.counts[index] <= 0:
             index += 1
         runs.append((start, index))
     if not runs:
         return anomalies, ()
 
     in_a_run: set[datetime] = set()
-    # Buckets kept out of the runs: at most one per run, and only for a run
-    # whose anchor this pass is responsible for announcing.
     kept: set[datetime] = set()
     suppressed: list[SuppressedRange] = []
     for start, end in runs:
-        run_buckets = {expanded[position].bucket for position in range(start, end)}
+        run_buckets = {series.points[position].bucket for position in range(start, end)}
         in_a_run |= run_buckets
-        anchor = _outage_anchor(expanded, counts, slots, interval, start=start, end=end)
+        anchor = _outage_anchor(series, start=start, end=end)
         if anchor < evaluation_start:
-            # Owned by an earlier pass; protect the run if it overlaps this
-            # window because the earlier announcement may sit after ``anchor``.
-            run_end = expanded[end - 1].bucket + interval
+            # Owned by an earlier pass; protect overlapping runs because the
+            # earlier announcement may sit after ``anchor``.
+            run_end = series.points[end - 1].bucket + series.interval
             if run_end > evaluation_start:
-                # Report only overlapping runs so old quiet gaps do not emit
-                # extra delete-exclusion clauses.
-                suppressed.append(SuppressedRange(start=expanded[start].bucket, end=run_end))
+                suppressed.append(SuppressedRange(start=series.points[start].bucket, end=run_end))
             continue
-        # The anchor is where the scope stopped behaving normally, which is not
-        # necessarily a bucket the detector flagged: the trend detector may have
-        # claimed it, or its own phase may be too quiet to score. Announce at the
-        # first flagged bucket AT OR AFTER it, or the run is silenced by the very
-        # anchor meant to give it a voice.
+        # Announce at the first flagged bucket at or after ``anchor`` so a run
+        # whose anchor was claimed or below floor is not silenced.
         candidates = sorted(
             anomaly.bucket
             for anomaly in anomalies
@@ -1493,43 +1287,30 @@ def _collapse_outage_runs(
         if candidates:
             kept.add(candidates[0])
     collapsed = [
-        anomaly
-        for anomaly in anomalies
-        # Anomalies outside any run of empty buckets are untouched — this
-        # collapses outages, not spikes.
-        if anomaly.bucket not in in_a_run or anomaly.bucket in kept
+        anomaly for anomaly in anomalies if anomaly.bucket not in in_a_run or anomaly.bucket in kept
     ]
     return collapsed, tuple(suppressed)
 
 
-def _outage_anchor(
-    expanded: list[SeriesPoint],
-    counts: Sequence[float],
-    slots: Sequence[int],
-    interval: timedelta,
-    *,
-    start: int,
-    end: int,
-) -> datetime:
+def _outage_anchor(series: Series, *, start: int, end: int) -> datetime:
     """Return the first bucket in ``[start, end)`` whose pre-run same-phase median > 0.
 
     Computed from pre-run raw counts (never from window-dependent anomalies) so
     the anchor stays fixed as the evaluation window slides. Falls back to
-    ``expanded[start].bucket`` when no phase has positive pre-run median.
+    ``series.points[start].bucket`` when no phase has positive pre-run median.
     """
     for position in range(start, end):
-        period = _select_phase_period(interval, slots[position])
+        period = series.phase_period(position)
         if period is None:
-            # Too little history for a seasonal opinion; nothing distinguishes
-            # the buckets of this run, so the first one is the honest anchor.
             break
-        partners = [counts[j] for j in _same_phase_indices(slots, position, period) if j < start]
+        partners = [
+            series.counts[j]
+            for j in _same_phase_indices(series.slots, position, period)
+            if j < start
+        ]
         if partners and median(partners) > 0:
-            return expanded[position].bucket
-    # No bucket in the run was ever normally busy — a scope that only emits at
-    # phases this run does not cover. Announce it at the start rather than not at
-    # all: a missed outage is worse than one reported a few buckets early.
-    return expanded[start].bucket
+            return series.points[position].bucket
+    return series.points[start].bucket
 
 
 def _sparse_reason(
@@ -1682,32 +1463,240 @@ def _emission_end(
 
 
 def _excursion_free_counts(
-    counts: list[float],
+    series: Series,
     direction: str,
     level_indices: range,
-    excursion_at: Callable[[int], DetectedAnomaly | None],
-    expected_at: Callable[[list[float], int], float | None],
+    judgements: Mapping[int, _Judgement],
 ) -> list[float] | None:
-    """Replace opposite-direction excursions in ``level_indices``; ``None`` if there are none.
+    """Replace opposite-direction excursions in ``level_indices``; ``None`` if none.
 
-    Left in, a spike or outage distorts the mean level and its recovery is flagged. Keep
-    same-direction ones so the baseline absorbs a real shift. Replace oldest first: a spike's
-    early hours would inflate the expectation of its late ones. ``excursion_at`` must return the
-    cleaned verdict: raw scores call hours after a spike drops, which hides a second spike.
+    Keeps same-direction excursions so shifts re-level. Replaces oldest first using
+    cleaned verdicts so recovery after a spike does not hide a second spike.
     """
     cleaned: list[float] | None = None
     for position in level_indices:
-        excursion = excursion_at(position)
-        if excursion is None or excursion.direction == direction:
+        judgement = judgements.get(position)
+        if (
+            judgement is None
+            or judgement.anomaly is None
+            or judgement.anomaly.direction == direction
+        ):
             continue
         if cleaned is None:
-            cleaned = list(counts)
-        expected = expected_at(cleaned, position)
-        cleaned[position] = excursion.expected_count if expected is None else expected
+            cleaned = list(series.counts)
+        baseline, _ = _baseline_at(series, cleaned, position)
+        cleaned[position] = (
+            judgement.anomaly.expected_count if baseline is None else baseline.expected_count
+        )
     return cleaned
 
 
-def detect_anomalies(  # noqa: C901, PLR0915
+def _baseline_at(series: Series, counts: list[float], idx: int) -> tuple[_Baseline | None, str]:
+    period = series.phase_period(idx)
+    if period is not None:
+        return (
+            _phase_baseline_at(
+                counts,
+                series.slots,
+                idx,
+                period,
+                series.settings,
+                level_window=_phase_level_window(series.interval, period),
+                stddev_absolute_floor=series.noise_floor,
+                poisson=series.poisson,
+                signed=series.signed,
+            ),
+            "phase" if series.poisson else "fractional",
+        )
+    return (
+        _rolling_baseline_at(
+            counts,
+            idx,
+            series.settings,
+            stddev_absolute_floor=series.noise_floor,
+            poisson=series.poisson,
+            signed=series.signed,
+        ),
+        "rolling" if series.poisson else "fractional",
+    )
+
+
+def _score_bucket(
+    series: Series, counts: list[float], idx: int, *, skip: bool = False
+) -> _Judgement:
+    baseline, kind = _baseline_at(series, counts, idx)
+    if baseline is None or skip:
+        return _Judgement(baseline, None)
+    return _Judgement(
+        baseline,
+        _score_against_baseline(series.points[idx], baseline, series.settings, kind=kind),
+    )
+
+
+def _judged_at(
+    series: Series,
+    target: int,
+    raw_cache: dict[int, _Judgement],
+    cleaned_cache: dict[int, _Judgement],
+) -> _Judgement:
+    """Memoized excursion-cleaned per-bucket verdict using an explicit stack."""
+
+    def raw_at(idx: int) -> _Judgement:
+        if idx not in raw_cache:
+            skip = not series.poisson and _continues_monotonic_trend(series.counts, idx)
+            raw_cache[idx] = _score_bucket(series, series.counts, idx, skip=skip)
+        return raw_cache[idx]
+
+    stack = [target]
+    while stack:
+        idx = stack[-1]
+        if idx in cleaned_cache:
+            stack.pop()
+            continue
+        judgement = raw_at(idx)
+        if judgement.anomaly is None:
+            cleaned_cache[idx] = judgement
+            stack.pop()
+            continue
+        window = series.level_window(idx)
+        pending = [
+            pos for pos in window if pos not in cleaned_cache and raw_at(pos).anomaly is not None
+        ]
+        if pending:
+            stack.extend(pending)
+            continue
+        cleaned = _excursion_free_counts(series, judgement.anomaly.direction, window, cleaned_cache)
+        if cleaned is not None:
+            judgement = _score_bucket(series, cleaned, idx)
+        cleaned_cache[idx] = judgement
+        stack.pop()
+    return cleaned_cache[target]
+
+
+def _judge_per_bucket(
+    series: Series, *, evaluation_start: datetime, emission_end: datetime
+) -> tuple[list[DetectedAnomaly], list[BaselinePoint], list[int], bool]:
+    """Score buckets in ``[evaluation_start, emission_end)`` with excursion cleaning."""
+    raw_cache: dict[int, _Judgement] = {}
+    cleaned_cache: dict[int, _Judgement] = {}
+    hourly_counts = series.poisson and series.interval == timedelta(hours=1)
+    primary: list[DetectedAnomaly] = []
+    baselines: list[BaselinePoint] = []
+    unflagged: list[int] = []
+    has_phase_period = False
+
+    for idx, point in enumerate(series.points):
+        if point.bucket < evaluation_start or point.bucket >= emission_end:
+            continue
+        if series.phase_period(idx) is not None:
+            has_phase_period = True
+        if not series.poisson and _continues_monotonic_trend(series.counts, idx):
+            continue
+        baseline, anomaly = _judged_at(series, idx, raw_cache, cleaned_cache)
+        if hourly_counts and anomaly is None and point.count == 0:
+            run = _silent_run_baseline(series.counts, series.slots, idx, series.settings)
+            if run is not None:
+                candidate = _score_against_baseline(point, run, series.settings, kind="phase")
+                if candidate is not None:
+                    baseline, anomaly = run, candidate
+        if baseline is None:
+            continue
+        if isfinite(baseline.expected_count) and isfinite(baseline.effective_stddev):
+            baselines.append(
+                BaselinePoint(point.bucket, baseline.expected_count, baseline.effective_stddev)
+            )
+        if anomaly is not None:
+            primary.append(anomaly)
+        else:
+            unflagged.append(idx)
+
+    return primary, baselines, unflagged, has_phase_period
+
+
+def _hourly_small_drops(series: Series, indices: Sequence[int]) -> list[DetectedAnomaly]:
+    """Detect sustained low-rate hourly deficits not already announced in the prior window."""
+    if (
+        not series.poisson
+        or series.interval != timedelta(hours=1)
+        or series.settings.min_expected_count >= _SMALL_HOURLY_RATE
+    ):
+        return []
+
+    @cache
+    def small_drop(i: int) -> DetectedAnomaly | None:
+        return _small_count_drop(series.points, series.counts, series.slots, i, series.settings)
+
+    return [
+        drop
+        for idx in indices
+        if (drop := small_drop(idx)) is not None
+        and not any(small_drop(i) for i in range(idx - _DEFICIT_HOURS, idx))
+    ]
+
+
+def _apply_sparse_filter(
+    series: Series, primary: list[DetectedAnomaly], baselines: list[BaselinePoint]
+) -> tuple[list[DetectedAnomaly], list[BaselinePoint]]:
+    if not series.poisson or not primary:
+        return primary, baselines
+    primary, unflagged = _spare_ordinary_sparse_points(
+        primary,
+        series.counts,
+        series.slots,
+        index_by_bucket={point.bucket: idx for idx, point in enumerate(series.points)},
+        interval=series.interval,
+        settings=series.settings,
+    )
+    if not unflagged:
+        return primary, baselines
+    return primary, [
+        replace(b, unflagged_reason=unflagged[b.bucket]) if b.bucket in unflagged else b
+        for b in baselines
+    ]
+
+
+def _merge_trend_shift(
+    series: Series,
+    primary: list[DetectedAnomaly],
+    deficits: list[DetectedAnomaly],
+    *,
+    has_phase_period: bool,
+    evaluation_start: datetime,
+    emission_end: datetime,
+) -> list[DetectedAnomaly]:
+    """Add the trend rows and drop the per-bucket rows and deficits their runs own.
+
+    A same-direction row that its run explains is dropped, so one level change is not
+    announced again for each bucket. Ownership comes from ``shift_directions``, not from
+    ``trend.anomalies``: a run still owns its buckets once its anchor has left the window.
+    """
+    components = (
+        _fit_components(series.counts, interval=series.interval) if has_phase_period else None
+    )
+    if components is None:
+        return _merge_anomalies(primary, deficits)
+    trend = _detect_trend_shift(
+        series.points,
+        components,
+        evaluation_start=evaluation_start,
+        settings=series.settings,
+        interval=series.interval,
+        stddev_absolute_floor=series.noise_floor,
+        signed=series.signed,
+        poisson=series.poisson,
+        emission_end=emission_end,
+    )
+    settled_primary = [
+        anomaly
+        for anomaly in primary
+        if trend.shift_directions.get(anomaly.bucket) != anomaly.direction
+        or not _explained_by_shift(anomaly, trend.shift_sizes.get(anomaly.bucket), series.settings)
+    ]
+    unowned_deficits = [d for d in deficits if trend.shift_directions.get(d.bucket) != "drop"]
+    return _merge_anomalies(settled_primary, trend.anomalies, unowned_deficits)
+
+
+def detect_anomalies(
     points: list[SeriesPoint],
     *,
     interval: timedelta,
@@ -1725,269 +1714,48 @@ def detect_anomalies(  # noqa: C901, PLR0915
     buckets in the series but emits nothing for them: rows still arriving look like a drop.
     Callers must not delete stored rows inside ``suppressed_ranges``.
     """
-    if fill_gaps:
-        expanded = expand_series(
+    expanded = (
+        expand_series(
             points,
             interval=interval,
             end_exclusive=evaluation_end,
             covered_buckets=covered_buckets,
         )
-    else:
-        expanded = _present_series(points, end_exclusive=evaluation_end)
+        if fill_gaps
+        else _present_series(points, end_exclusive=evaluation_end)
+    )
     if not expanded:
         return DetectionResult(anomalies=[])
 
+    # Skip scoring and MSTL fitting when a count series is far under the volume floor.
+    if fill_gaps and is_provably_silent(
+        max(point.count for point in expanded), settings.min_expected_count
+    ):
+        return DetectionResult(anomalies=[])
+
+    series = Series.from_points(expanded, interval=interval, settings=settings, poisson=fill_gaps)
     emission_end = _emission_end(
         expanded, evaluation_end=evaluation_end, settling_buckets=settling_buckets
     )
-    is_count_shaped = fill_gaps
-    counts = [point.count for point in expanded]
-    # Only a fractional series can be negative (a catalog ``fact`` or ``sql``
-    # metric over a signed column). Counts are non-negative and parity ratios
-    # lie in [0, 1], so for them the volume gates compare the plain value.
-    signed = min(counts) < 0.0
-    slots = _grid_slots(expanded, interval)
-
-    # Skip scoring and MSTL fitting when the count series is far under the volume
-    # floor. The bound does not hold for fractional series, which can be negative.
-    if is_count_shaped and is_provably_silent(max(counts), settings.min_expected_count):
-        return DetectionResult(anomalies=[])
-
-    stddev_absolute_floor = 1.0 if is_count_shaped else _fractional_stddev_floor(counts)
-    # Apply the Poisson ``sqrt(N)`` floor to both count-shaped per-bucket paths
-    # so low-count or flat seasonal MADs do not flag normal counting jitter.
-    # Averaged trend uses its relative shift gate; fractional uses magnitude floor.
-    per_bucket_kind = "phase" if is_count_shaped else "fractional"
-    rolling_kind = "rolling" if is_count_shaped else "fractional"
-
-    def per_bucket_baseline(series: list[float], idx: int) -> tuple[_Baseline | None, str]:
-        period = _select_phase_period(interval, slots[idx])
-        if period is not None:
-            phase = _phase_baseline_at(
-                series,
-                slots,
-                idx,
-                period,
-                settings,
-                level_window=_phase_level_window(interval, period),
-                stddev_absolute_floor=stddev_absolute_floor,
-                poisson=is_count_shaped,
-                signed=signed,
-            )
-            return phase, per_bucket_kind
-        rolling = _rolling_baseline_at(
-            series,
-            idx,
-            settings,
-            stddev_absolute_floor=stddev_absolute_floor,
-            poisson=is_count_shaped,
-            signed=signed,
-        )
-        return rolling, rolling_kind
-
-    def per_bucket_level_indices(idx: int) -> range:
-        """The buckets whose values set the level ``idx`` is judged against."""
-        period = _select_phase_period(interval, slots[idx])
-        if period is None:
-            return range(max(0, idx - settings.baseline_window_buckets), idx)
-        level_window = _phase_level_window(interval, period)
-        return range(bisect_left(slots, slots[idx] - level_window), idx)
-
-    def expected_at(series: list[float], idx: int) -> float | None:
-        baseline, _kind = per_bucket_baseline(series, idx)
-        return None if baseline is None else baseline.expected_count
-
-    def raw_judgement(idx: int) -> _Judgement:
-        """How the per-bucket path scores ``idx`` on the series as observed."""
-        baseline, kind = per_bucket_baseline(counts, idx)
-        if baseline is None or (not is_count_shaped and _continues_monotonic_trend(counts, idx)):
-            return _Judgement(baseline, kind, None)
-        point = expanded[idx]
-        return _Judgement(
-            baseline, kind, _score_against_baseline(point, baseline, settings, kind=kind)
-        )
-
-    raw_judgements: dict[int, _Judgement] = {}
-    judgements: dict[int, _Judgement] = {}
-
-    def raw_anomaly_at(idx: int) -> DetectedAnomaly | None:
-        if idx not in raw_judgements:
-            raw_judgements[idx] = raw_judgement(idx)
-        return raw_judgements[idx].anomaly
-
-    def excursion_at(idx: int) -> DetectedAnomaly | None:
-        judgement = judgements.get(idx)
-        return None if judgement is None else judgement.anomaly
-
-    def judged_at(target: int) -> _Judgement:
-        """Memoized excursion-cleaned per-bucket verdict for ``target``.
-
-        Each flagged bucket is rescored on ``_excursion_free_counts`` after the flagged
-        buckets it depends on. Uses an explicit stack, not recursion: a chain of flagged
-        buckets can run back through the whole history.
-        """
-        stack = [target]
-        while stack:
-            idx = stack[-1]
-            if idx in judgements:
-                stack.pop()
-                continue
-            raw_anomaly_at(idx)
-            judgement = raw_judgements[idx]
-            if judgement.anomaly is None:
-                judgements[idx] = judgement
-                stack.pop()
-                continue
-            level_indices = per_bucket_level_indices(idx)
-            pending = [
-                position
-                for position in level_indices
-                if position not in judgements and raw_anomaly_at(position) is not None
-            ]
-            if pending:
-                stack.extend(pending)
-                continue
-            cleaned = _excursion_free_counts(
-                counts,
-                judgement.anomaly.direction,
-                level_indices,
-                excursion_at,
-                expected_at,
-            )
-            if cleaned is not None:
-                rescored, kind = per_bucket_baseline(cleaned, idx)
-                judgement = _Judgement(
-                    rescored,
-                    kind,
-                    None
-                    if rescored is None
-                    else _score_against_baseline(expanded[idx], rescored, settings, kind=kind),
-                )
-            judgements[idx] = judgement
-            stack.pop()
-        return judgements[target]
-
-    @cache
-    def small_drop(i: int) -> DetectedAnomaly | None:
-        return _small_count_drop(expanded, counts, slots, i, settings)
-
-    hourly_counts = is_count_shaped and interval == timedelta(hours=1)
-    deficits: list[DetectedAnomaly] = []
-    primary: list[DetectedAnomaly] = []
-    baselines: list[BaselinePoint] = []
-    has_phase_period = False
-
-    for idx, point in enumerate(expanded):
-        if point.bucket < evaluation_start or point.bucket >= emission_end:
-            continue
-
-        # Fractional series: a bucket riding a smooth sustained ramp is a trend,
-        # not a point anomaly — defer it to the trend-shift path instead of
-        # flagging every rung.
-        if not is_count_shaped and _continues_monotonic_trend(counts, idx):
-            has_phase_period = (
-                has_phase_period or _select_phase_period(interval, slots[idx]) is not None
-            )
-            continue
-
-        if _select_phase_period(interval, slots[idx]) is not None:
-            has_phase_period = True
-        # A bucket judged against a level that a recent excursion the OTHER way
-        # pulled is judged again against the level without it; see
-        # ``_excursion_free_counts``.
-        baseline, kind, anomaly = judged_at(idx)
-        if hourly_counts and anomaly is None and point.count == 0:
-            run = _silent_run_baseline(counts, slots, idx, settings)
-            if run is not None:
-                candidate = _score_against_baseline(point, run, settings, kind="phase")
-                if candidate is not None:
-                    baseline, anomaly = run, candidate
-        if baseline is None:
-            continue
-
-        if hourly_counts and settings.min_expected_count < _SMALL_HOURLY_RATE and anomaly is None:
-            drop = small_drop(idx)
-            # Use history outside the evaluation window too. Otherwise the
-            # same sustained drop is re-announced as the window advances.
-            if drop and not any(small_drop(i) for i in range(idx - _DEFICIT_HOURS, idx)):
-                deficits.append(drop)
-        # Kept for every scored bucket, flagged or not. A NaN
-        # or infinite band cannot be drawn and is not stored.
-        if isfinite(baseline.expected_count) and isfinite(baseline.effective_stddev):
-            baselines.append(
-                BaselinePoint(
-                    bucket=point.bucket,
-                    expected_count=baseline.expected_count,
-                    effective_stddev=baseline.effective_stddev,
-                )
-            )
-        if anomaly is not None:
-            primary.append(anomaly)
-
-    if is_count_shaped and primary:
-        # A sparse, bursty series (empty in many normally-busy buckets, bursts
-        # of hundreds otherwise) makes the phase baseline flag its ordinary
-        # empty buckets and bursts every day. Its own history says which of
-        # those rows are ordinary; they are dropped here, before the trend and
-        # outage passes see them, and their baseline says why.
-        primary, unflagged = _spare_ordinary_sparse_points(
-            primary,
-            counts,
-            slots,
-            index_by_bucket={point.bucket: index for index, point in enumerate(expanded)},
-            interval=interval,
-            settings=settings,
-        )
-        if unflagged:
-            baselines = [
-                replace(baseline, unflagged_reason=unflagged[baseline.bucket])
-                if baseline.bucket in unflagged
-                else baseline
-                for baseline in baselines
-            ]
-
-    components = _fit_components(counts, interval=interval) if has_phase_period else None
-    if components is None:
-        merged = _merge_anomalies(primary)
-    else:
-        trend = _detect_trend_shift(
-            expanded,
-            components,
-            evaluation_start=evaluation_start,
-            settings=settings,
-            interval=interval,
-            stddev_absolute_floor=stddev_absolute_floor,
-            signed=signed,
-            poisson=is_count_shaped,
-            emission_end=emission_end,
-        )
-        # Drop same-direction per-bucket rows explained by an owned trend run so
-        # one level change is not re-announced each bucket; keep opposite-direction
-        # rows and unexplained spikes/drops (``_explained_by_shift``).
-        settled_primary = [
-            anomaly
-            for anomaly in primary
-            if trend.shift_directions.get(anomaly.bucket) != anomaly.direction
-            or not _explained_by_shift(anomaly, trend.shift_sizes.get(anomaly.bucket), settings)
-        ]
-        merged = _merge_anomalies(settled_primary, trend.anomalies)
-
-    if not is_count_shaped:
+    primary, baselines, unflagged, has_phase_period = _judge_per_bucket(
+        series, evaluation_start=evaluation_start, emission_end=emission_end
+    )
+    deficits = _hourly_small_drops(series, unflagged)
+    primary, baselines = _apply_sparse_filter(series, primary, baselines)
+    merged = _merge_trend_shift(
+        series,
+        primary,
+        deficits,
+        has_phase_period=has_phase_period,
+        evaluation_start=evaluation_start,
+        emission_end=emission_end,
+    )
+    if not series.poisson:
         return DetectionResult(
             anomalies=merged, baselines=_drawable_baselines(baselines, primary, merged)
         )
-    if deficits:
-        # A downward trend already owns its run even once its anchor has
-        # left the evaluation window.
-        if components is not None:
-            deficits = [d for d in deficits if trend.shift_directions.get(d.bucket) != "drop"]
-        merged = _merge_anomalies(merged, deficits)
     collapsed, suppressed_ranges = _collapse_outage_runs(
-        merged,
-        expanded,
-        slots=slots,
-        interval=interval,
-        evaluation_start=evaluation_start,
+        merged, series, evaluation_start=evaluation_start
     )
     return DetectionResult(
         anomalies=collapsed,
@@ -2022,7 +1790,7 @@ def forecast_next_buckets(
 ) -> list[ForecastPoint]:
     """Extrapolate ``horizon`` future buckets using a fresh STL/MSTL fit.
 
-    Calls ``STL``/``MSTL`` directly (no ``_fit_components_cached``), projects
+    Calls ``_decompose`` directly (no ``_fit_components_cached``), projects
     slope over the last surviving period plus latest seasonal cycle, and uses
     robust residual scale for ``stddev``. Returns ``[]`` on insufficient history.
     """
@@ -2042,24 +1810,10 @@ def forecast_next_buckets(
     if not periods:
         return []
 
-    values = np.asarray(counts, dtype=float)
-
-    try:
-        if len(periods) == 1:
-            stl_result = STL(values, period=periods[0], robust=True).fit()
-            seasonal_columns = np.asarray(stl_result.seasonal, dtype=float)[:, np.newaxis]
-            trend = np.asarray(stl_result.trend, dtype=float)
-            residuals = np.asarray(stl_result.resid, dtype=float)
-        else:
-            mstl_result = MSTL(values, periods=periods, stl_kwargs={"robust": True}).fit()
-            seasonal_raw = np.asarray(mstl_result.seasonal, dtype=float)
-            seasonal_columns = (
-                seasonal_raw[:, np.newaxis] if seasonal_raw.ndim == 1 else seasonal_raw
-            )
-            trend = np.asarray(mstl_result.trend, dtype=float)
-            residuals = np.asarray(mstl_result.resid, dtype=float)
-    except Exception:  # noqa: BLE001
+    decomposed = _decompose(counts, periods)
+    if decomposed is None:
         return []
+    trend, seasonal_columns, residuals = decomposed
 
     # MSTL silently drops periods whose length exceeds half the series, so the
     # column count can be smaller than `periods`. The remaining columns line
