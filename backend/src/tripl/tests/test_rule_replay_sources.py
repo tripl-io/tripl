@@ -46,6 +46,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 
 # Imported first and for its side effect, exactly as ``test_alert_message_content``
 # documents: the worker task package is import-order sensitive and celery_app's
@@ -61,6 +62,7 @@ from tripl.alert_templates import (
     get_default_items_template,
 )
 from tripl.models.alert_delivery_item import AlertDeliveryItem
+from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricScopeType,
@@ -75,7 +77,7 @@ from tripl.models.release_regression import ReleaseRegression
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services.alerting.alerting_rendering import build_items_text, render_firing_item
 from tripl.tests.conftest import TestSessionLocal
@@ -189,11 +191,19 @@ async def _seed_replay_project(
                 project_id=project_id,
                 variable_id=variable.id,
                 event_id=event.id,
-                scan_config_id=scan.id if drift_scan_bound else None,
                 observed_values=list(_OBSERVED_VALUES),
                 status=SchemaDriftStatus.open.value,
                 detected_at=now - timedelta(days=2),
             )
+            if drift_scan_bound:
+                drift.scans.append(
+                    VariableValueDriftScan(
+                        variable_value_drift_id=drift.id,
+                        scan_config_id=scan.id,
+                        last_seen_at=drift.detected_at,
+                        observed_values=list(_OBSERVED_VALUES),
+                    )
+                )
             session.add(drift)
             ids["value_drift_id"] = drift.id
         if seed_schema_drift:
@@ -380,6 +390,48 @@ async def test_a_value_drift_the_pipeline_delivers_now_reaches_the_replay(
 
 
 @pytest.mark.asyncio
+async def test_a_scan_bound_rule_replays_its_own_scans_values(client: AsyncClient) -> None:
+    """A drift two scans share replays with the bound scan's values and time."""
+    slug = "replay-value-drift-bound"
+    ids = await _seed_replay_project(client, slug, seed_release_regression=False)
+    destination_id, rule_id = await _make_rule(
+        client, slug, value_drifts=True, release_regressions=False
+    )
+    async with TestSessionLocal() as session, session.begin():
+        first = (await session.scalars(select(ScanConfig))).one()
+        second = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=first.data_source_id,
+            project_id=ids["project_id"],
+            name="second",
+            base_query="SELECT 1",
+        )
+        session.add(second)
+        await session.flush()
+        drift = await session.get_one(VariableValueDrift, ids["value_drift_id"])
+        drift.observed_values = ["bronze", *_OBSERVED_VALUES]
+        drift.detected_at = datetime.now(UTC) - timedelta(hours=1)
+        drift.scans.append(
+            VariableValueDriftScan(
+                variable_value_drift_id=drift.id,
+                scan_config_id=second.id,
+                last_seen_at=drift.detected_at,
+                observed_values=["bronze"],
+            )
+        )
+        (await session.get_one(AlertRule, uuid.UUID(rule_id))).scan_config_id = first.id
+
+    body = await _replay(client, slug, destination_id, rule_id)
+
+    [firing] = body["firings"]
+    assert firing["sample_value"] == ", ".join(_OBSERVED_VALUES)
+    assert (
+        datetime.fromisoformat(firing["bucket"]).date()
+        == (datetime.now(UTC) - timedelta(days=2)).date()
+    )
+
+
+@pytest.mark.asyncio
 async def test_the_toggle_still_decides_whether_a_value_drift_fires(
     client: AsyncClient,
 ) -> None:
@@ -409,17 +461,16 @@ async def test_the_toggle_still_decides_whether_a_value_drift_fires(
 async def test_a_value_drift_no_scan_can_reach_stays_out_of_the_replay(
     client: AsyncClient,
 ) -> None:
-    """A NULL ``scan_config_id`` is unreachable live, so it must be here too.
+    """An unowned drift is unreachable live, so it must be here too.
 
-    ``signals`` selects ``VariableValueDrift.scan_config_id == config.id`` and a
-    NULL never equals a config id, so the live pipeline can never deliver such a
-    row — the column is ``SET NULL`` on scan deletion, which leaves exactly such
-    a row behind.
+    ``load_variable_value_drift_candidates`` requires at least one row in
+    ``variable_value_drift_scans``, so a row with no owning scan can never be
+    delivered live.
 
-    Drop ``VariableValueDrift.scan_config_id.is_not(None)`` from
-    ``load_variable_value_drift_candidates`` and ``anomalies_considered``
-    becomes 1 and the firing appears — a replay LOUDER than the pipeline it
-    predicts, which fails the operator the same way the silence did.
+    Drop ``has_owner_clause`` from ``load_variable_value_drift_candidates`` and
+    ``anomalies_considered`` becomes 1 and the firing appears — a replay LOUDER
+    than the pipeline it predicts, which fails the operator the same way the
+    silence did.
     """
     slug = "b4-158-orphan-drift"
     await _seed_replay_project(

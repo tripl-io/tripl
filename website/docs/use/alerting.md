@@ -1044,7 +1044,8 @@ the rule editor — which is off by default.
   `property_drift`, however many scans report it. Any scan's run can send it. A
   rule bound to one scan takes only the drifts that scan reports. When the run
   that sends it belongs to a scan that does not report the drift, the message
-  names the scan as *Project-wide*.
+  names the scan as *Project-wide*; an immediate message of a rule bound to one
+  scan names that scan. A digest line names no scan.
   Its kind rides `${drift_type}`, most serious first:
   - `missing_required` — a property the event's list marks required was
     carried on fewer rows than the event's threshold (or on none);
@@ -1066,11 +1067,13 @@ the rule editor — which is off by default.
   threshold in percent, for the delivery's item table only.
 - **Cooldown and incidents per drift**, like value drift: a drift that stays
   open is not re-sent inside the rule's cooldown, and each one is its own
-  incident in the [Inbox](#the-inbox), which links to the event page, where the
-  drift can be accepted, snoozed or dismissed. A type or key drift keeps one
-  finding while its samples come and go, so it does not alert again on every
-  scan; the rule's "don't re-alert" period applies to it like any other drift.
-  A drift that clears and returns later is a new finding and alerts again.
+  project-global incident in the [Inbox](#the-inbox), however many scans observe
+  it (a scan-bound rule matches only the drifts its scan owns). Property-drift
+  incidents link to the event page, where the drift can be accepted, snoozed or
+  dismissed. A type or key drift keeps one finding while its samples come and go,
+  so it does not alert again on every scan; the rule's "don't re-alert" period
+  applies to it like any other drift. A drift that clears and returns later is a
+  new finding and alerts again.
 - **How a type or key drift clears.** A scan sees only a small sample, so one
   scan that agrees with the declared type does not end the drift. Each scan
   that reported a drift holds its own ownership of it: for a `type_change`, a

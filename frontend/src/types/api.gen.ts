@@ -19760,8 +19760,12 @@ export interface components {
             resolved_at?: string | null;
             /** Resolved By */
             resolved_by?: string | null;
-            /** Scan Config Id */
-            scan_config_id: string | null;
+            /**
+             * Scan Config Ids
+             * @description Scan configurations that saw values of this drift which are still undocumented, however long ago. An alert rule bound to a scan matches the drift for 30 days after that scan last saw it.
+             * @default []
+             */
+            scan_config_ids: string[];
             /** Snoozed Until */
             snoozed_until?: string | null;
             /** @default open */

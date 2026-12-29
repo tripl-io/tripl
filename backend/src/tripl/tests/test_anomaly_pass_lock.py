@@ -522,16 +522,20 @@ async def test_metric_delete_locks_before_first_write_and_a_definition_change_do
                 slug,
                 metric_id,
                 MetricDefinitionUpdate(
+                    display_name="Net revenue",
                     definition=SqlMetricDefinition(
                         kind=MetricKind.sql,
                         data_source_id=source_id,
                         interval=ScanInterval.h1,
                         config={"metric_sql": "SELECT ts, value FROM t2", "time_column": "ts"},
-                    )
+                    ),
                 ),
             )
         assert ("anomaly", project_id) not in steps
-        assert any("metric_anomalies" in str(s) for s in steps)
+        # The row is written after its anomalies, the order a scoring pass locks them in.
+        [anomalies_at] = [i for i, s in enumerate(steps) if "metric_anomalies" in str(s)]
+        [row_at] = [i for i, s in enumerate(steps) if "UPDATE metric_definitions" in str(s)]
+        assert anomalies_at < row_at
 
         # Metric delete takes anomaly lock before deleting anomalies.
         steps.clear()

@@ -16,6 +16,7 @@ from tripl.alert_templates import has_baseline, percent_delta_of, scope_has_dire
 from tripl.alerting_matching import (
     PROJECT_GLOBAL_SCOPE_TYPES,
     AlertMatchCandidate,
+    as_seen_by_rule,
     rule_matches_anomaly,
 )
 from tripl.core.analyzers.anomaly_detector import SCOPE_METRIC
@@ -421,14 +422,21 @@ def _incident_fired_if_sending(
     return _incident_fired_at(state, anomaly) if should_send else None
 
 
-def _is_seen_by(anomaly: AlertMatchCandidate, config_id: uuid.UUID | None) -> bool:
-    """False for a property drift that only other scans see.
+def _filing_scan_id(
+    rule: AlertRule, anomaly: AlertMatchCandidate, config_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    """The scan a delivery of ``anomaly`` is filed under; NULL for the whole project.
 
-    Any scan's run may send it, but a delivery filed under that scan would name the
-    wrong scan in the message and be deleted together with it.
+    Any scan's run may send a multi-owner drift, but a delivery filed under a scan the
+    rule is not bound to, or that does not see the drift, would name the wrong scan in
+    the message and be deleted together with it.
     """
     owners = getattr(anomaly, "owner_scan_config_ids", None)
-    return owners is None or config_id in owners
+    if owners is None:
+        return config_id
+    if rule.scan_config_id is not None:
+        return rule.scan_config_id
+    return config_id if config_id in owners else None
 
 
 def dispatch_candidates_for_rule(
@@ -514,29 +522,30 @@ def dispatch_candidates_for_rule(
         return [], 0
 
     if destination.delivery_schedule_cron is None:
-        own = [anomaly for anomaly in to_send if _is_seen_by(anomaly, config_id)]
-        foreign = [anomaly for anomaly in to_send if not _is_seen_by(anomaly, config_id)]
-        return (
-            [
+        by_scan: defaultdict[uuid.UUID | None, list[AlertMatchCandidate]] = defaultdict(list)
+        for anomaly in to_send:
+            by_scan[_filing_scan_id(rule, anomaly, config_id)].append(anomaly)
+        delivery_ids: list[uuid.UUID] = []
+        for filing_id, anomalies in by_scan.items():
+            is_own = filing_id == config_id
+            if is_own:
+                filing_config = config
+            else:
+                filing_config = session.get(ScanConfig, filing_id) if filing_id else None
+            delivery_ids.append(
                 _create_delivery(
                     session,
-                    delivery_config,
+                    filing_config,
                     project_slug=project_slug,
                     rule=rule,
                     destination=destination,
                     anomalies=anomalies,
                     scope_names=scope_names,
                     correlation_by_anomaly=correlation_by_anomaly,
-                    scan_job_id=job_id,
+                    scan_job_id=scan_job_id if is_own else None,
                 )
-                for delivery_config, job_id, anomalies in (
-                    (config, scan_job_id, own),
-                    (None, None, foreign),
-                )
-                if anomalies
-            ],
-            0,
-        )
+            )
+        return delivery_ids, 0
     # Held for the next digest window. When the destination goes back to
     # "Immediately", ``alerting_destinations.update_destination`` splits these
     # rows by this gate: a scope with a NULL ``last_notified_at`` is re-sent by
@@ -686,7 +695,7 @@ def _dispatch_candidates(
 
             matched = [
                 candidate
-                for candidate in candidates.values()
+                for candidate in (as_seen_by_rule(rule, found) for found in candidates.values())
                 if (rule.confirm_hourly_anomalies or candidate.id not in confirmation_only)
                 and _rule_matches_anomaly(
                     rule, candidate, event_type_by_event_id=event_type_by_event_id

@@ -11,6 +11,7 @@ from tripl.alert_confirmation import HOUR, awaiting_confirmation, notification_b
 from tripl.alerting_matching import (
     SCOPE_METRIC,
     AlertMatchCandidate,
+    as_seen_by_rule,
     rule_matches_anomaly,
     simulate_rule_firings,
 )
@@ -223,6 +224,8 @@ async def simulate_rule(
         anomalies = [
             anomaly for anomaly in anomalies if _clears_sigma(anomaly, sigma_threshold_override)
         ]
+
+    anomalies = [as_seen_by_rule(rule, anomaly) for anomaly in anomalies]
 
     # Event-anchored candidates store NULL ``event_type_id``, so resolve it
     # here (matching ``dispatch._prepare_alert_deliveries``) for ``event_type`` filters.

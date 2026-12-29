@@ -48,6 +48,7 @@ from tripl.services.alerting.rule_state_closing import (
 )
 from tripl.services.demo import demo_status
 from tripl.services.events.property_drift_service import delete_orphaned_property_drifts
+from tripl.services.events.variable_value_drift_service import delete_orphaned_value_drifts
 from tripl.services.plan.plan_branch_lookup import resolve_branch_id
 from tripl.services.projects.project_lookup import resolve_project_id
 from tripl.services.scans.job_start import start_job
@@ -511,6 +512,7 @@ async def delete_scan_config(session: AsyncSession, slug: str, scan_id: uuid.UUI
         await close_scan_dependent_rule_states(session, project_id=project_id)
     await disable_rules_bound_to_scan(session, scan_id)
     await delete_orphaned_property_drifts(session, (scan_id,))
+    await delete_orphaned_value_drifts(session, (scan_id,))
     name = config.name
     await session.delete(config)
     await session.commit()

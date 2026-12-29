@@ -1138,6 +1138,7 @@ async def _clear_collected_metric_data(session: AsyncSession, metric: MetricDefi
     # timestamp behind would leave the metric cooling down from a failure the
     # reset just erased.
     metric.last_collection_failed_at = None
+    metric.scoring_pending_since = None
 
 
 def _normalise_definition_value(value: object) -> object:
@@ -1340,25 +1341,32 @@ async def update_metric_definition(
     update_data = data.model_dump(exclude_unset=True, exclude={"definition"})
     if "owner_id" in update_data and update_data["owner_id"] != metric.owner_id:
         await require_project_member_owners(session, metric.project_id, [update_data["owner_id"]])
-    for key, value in update_data.items():
-        setattr(metric, key, value)
-    if data.definition is not None:
-        await _apply_definition_update(
-            session, metric, data.definition, collection_running=collection_running
-        )
-    elif update_data.keys() & _DIMENSION_UPDATE_FIELDS:
-        # Re-check stored dimensions only when a dimension field changed so
-        # legacy metrics with stale or empty fact-table column snapshots can
-        # still be archived or renamed.
-        _verify_persisted_ratio_breakdown_compatibility(metric)
-        await _verify_persisted_fact_breakdown_columns(session, metric)
-    if data.definition is not None or update_data.keys() & {"status", "anomaly_detection_enabled"}:
-        # Lock AlertRuleState before flushing MetricDefinition to match delete_metric_definition.
-        with session.no_autoflush:
+    # The commit writes the metric row last. A scoring pass and a delete lock anomalies,
+    # then rule states, then the row; an autoflush in between would take the row first
+    # and deadlock with them on PostgreSQL.
+    with session.no_autoflush:
+        for key, value in update_data.items():
+            setattr(metric, key, value)
+        if data.definition is not None:
+            await _apply_definition_update(
+                session, metric, data.definition, collection_running=collection_running
+            )
+        elif update_data.keys() & _DIMENSION_UPDATE_FIELDS:
+            # Re-check stored dimensions only when a dimension field changed so
+            # legacy metrics with stale or empty fact-table column snapshots can
+            # still be archived or renamed.
+            _verify_persisted_ratio_breakdown_compatibility(metric)
+            await _verify_persisted_fact_breakdown_columns(session, metric)
+        if data.definition is not None or update_data.keys() & {
+            "status",
+            "anomaly_detection_enabled",
+        }:
             if not await _has_alert_pass(session, metric):
                 await close_metric_rule_states(
                     session, project_id=metric.project_id, metric_ids=[metric.id]
                 )
+            if not is_metric_monitored(metric):
+                metric.scoring_pending_since = None
     await session.commit()
     await session.refresh(metric)
     await reindex_main_branch(session, metric.project_id, slug=slug)
@@ -1727,6 +1735,7 @@ async def bulk_update_metric_definitions(
         or update_values.get("anomaly_detection_enabled") is False
     ):
         await close_metric_rule_states(session, project_id=project_id, metric_ids=metric_ids)
+        update_values["scoring_pending_since"] = None
     await session.execute(
         sql_update(MetricDefinition)
         .where(

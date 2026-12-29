@@ -395,7 +395,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 | `Variable` | A typed `${placeholder}` with documented values, source bindings, and scan exclusion state. |
 | `VariableValue` | A property used by one event field, with the values scans sampled from its source column. |
 | `VariableEventValueOverride` | A complete per-event replacement for a variable's global documented list. |
-| `VariableValueDrift` | Novel observed values plus their review/resolution state. |
+| `VariableValueDrift` | Novel observed values plus their review/resolution state, with each scan's own values and last sighting in `variable_value_drift_scans`. |
 | `Relation` | A declared connection between events. |
 | `DataSource` | A connection to an external warehouse. |
 | `ScanConfig` | A saved scan query + extraction rules. |
@@ -667,6 +667,8 @@ with an explicit UTC `Z` suffix, for example `2026-09-24T08:00:00Z`.
 1. The scheduler (`check_metric_definitions_due`, ~300 s) finds active, due
    metrics — including a settling re-collection for monitored fact/SQL metrics
    once their newest bucket finishes settling, in projects that score metrics.
+   It also queues one `score_pending_project_metrics` job per project whose
+   scoring was interrupted more than 35 minutes ago (step 4).
 2. `collect_metric_definitions` evaluates SQL metrics and composes event series;
    `collect_fact_metrics_batch` groups fact metrics by interval, then runs one
    multi-aggregate query per fact table for every compatible group. When that
@@ -683,7 +685,11 @@ with an explicit UTC `Z` suffix, for example `2026-09-24T08:00:00Z`.
    Fact batches write, score, dispatch, and commit project by project (the
    completion metric's project last), so a soft time limit in a later project
    leaves earlier projects' collected values, anomalies, and alert deliveries
-   committed while unfinished metrics are marked errored. `event_composition`
+   committed while unfinished metrics are marked errored. Values are committed
+   with `metric_definitions.scoring_pending_since`, and scoring clears it, so a
+   crash in between does not lose the alert: the metric's next collection, or
+   the job from step 1 if it runs first, scores that pass at its own collection
+   time. This is tried once. `event_composition`
    metrics skip scoring and dispatch on their own collection and wait for their
    source scan's pass.
 

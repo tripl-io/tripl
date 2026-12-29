@@ -22,10 +22,12 @@ from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from itertools import groupby
 from typing import cast
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, and_, select, tuple_
 from sqlalchemy import func as sa_func
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 from tripl import cache
@@ -70,7 +72,12 @@ from tripl.core.metrics.windows import (
     iter_window_chunks,
     parse_task_datetime,
 )
-from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
+from tripl.jobs.catalog import (
+    COLLECT_FACT_METRICS_BATCH,
+    COLLECT_METRIC_DEFINITIONS,
+    SCORE_PENDING_PROJECT_METRICS,
+)
+from tripl.metric_monitoring import is_metric_monitored, monitored_metric_criteria
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricComposition,
@@ -89,13 +96,16 @@ from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.alerting.send_queue import queue_delivery
+from tripl.services.orgs.active_org_scope import project_in_active_org
 from tripl.services.scans.data_source_scope import data_source_out_of_project_scope
+from tripl.services.scans.source_freshness import load_metric_settling_delays
 from tripl.services.signals.anomaly_lock import lock_project_anomalies
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics._helpers import (
     _build_adapter,
+    _demo_projects_held,
     _get_sync_session,
 )
 from tripl.worker.tasks.metrics.detect import recalculate_collected_metric_anomalies
@@ -163,6 +173,11 @@ EVENT_COMPOSITION_BACKFILL_BUCKETS = 5_000
 MAX_BREAKDOWN_VALUE_LENGTH = 500
 # Characters of a digest that replace the tail of an over-long value.
 _LONG_VALUE_DIGEST_LENGTH = 12
+# Pending markers older than the collector tasks' hard time limit cannot belong
+# to a collection that is still running, so the periodic sweep may score them.
+SCORING_PENDING_STALE_AFTER = timedelta(
+    seconds=max(COLLECT_METRIC_DEFINITIONS.time_limit, COLLECT_FACT_METRICS_BATCH.time_limit)
+)
 
 
 def _fact_breakdown_value(raw: object) -> str:
@@ -570,10 +585,17 @@ def _stamp_metric_success(
     session: Session,
     definition: MetricDefinition,
     *,
-    window_to: datetime | None = None,
+    collected_at: datetime,
+    window_to: datetime | None,
+    mark_scoring_pending: bool,
 ) -> None:
-    """Mark a metric successful and persist its source-window watermark."""
-    definition.last_collected_at = datetime.now(UTC)
+    """Commit a metric's stored values with its success, watermark and pending scoring.
+
+    ``collected_at`` is the clock an interrupted scoring pass is later judged at, and
+    metrics sharing it are scored and announced together. Compositions are never
+    marked: their scan scores them.
+    """
+    definition.last_collected_at = collected_at
     if window_to is not None and (
         definition.last_collection_window_to is None
         or to_utc(window_to) > to_utc(definition.last_collection_window_to)
@@ -581,7 +603,31 @@ def _stamp_metric_success(
         definition.last_collection_window_to = window_to
     definition.last_collection_status = COLLECTION_STATUS_SUCCESS
     definition.last_collection_error = None
+    if (
+        mark_scoring_pending
+        and _metric_kind(definition) is not MetricKind.event_composition
+        and is_metric_monitored(definition)
+    ):
+        definition.scoring_pending_since = collected_at
     session.commit()
+
+
+def _clear_scoring_pending_markers(
+    session: Session, markers: Mapping[uuid.UUID, datetime | None]
+) -> None:
+    """Clear the pending markers that still hold the value read under the anomaly lock.
+
+    A fresher marker belongs to a concurrent collection that is not scored yet.
+    ``updated_at`` stays: it is the activity time of a ``running`` collection.
+    """
+    pending = [(metric_id, since) for metric_id, since in markers.items() if since is not None]
+    if pending:
+        session.execute(
+            sa_update(MetricDefinition)
+            .where(tuple_(MetricDefinition.id, MetricDefinition.scoring_pending_since).in_(pending))
+            .values(scoring_pending_since=None, updated_at=MetricDefinition.updated_at)
+            .execution_options(synchronize_session=False)
+        )
 
 
 def _score_and_alert(
@@ -590,23 +636,41 @@ def _score_and_alert(
     metric_ids: Sequence[uuid.UUID],
     *,
     dispatch_alerts: bool,
-) -> None:
+    pending_since: datetime | None = None,
+) -> list[uuid.UUID]:
     """Score collected metrics and dispatch their alerts in one transaction.
 
     Takes the project anomaly lock before any savepoint so a rolled-back scoring
     savepoint cannot release it on PostgreSQL; the commit ends the lock so two
     project locks are never held together. Metrics whose scoring fails are left
     out of dispatch so their open incidents stay open.
+
+    ``pending_since`` finishes the interrupted pass of that marker at its own clock,
+    skipping metrics that no longer carry it. It is tried once: any failure or time
+    limit after the lock drops the marker, or a broken project would loop forever.
     """
     if not metric_ids:
-        return
+        return []
+    markers: dict[uuid.UUID, datetime | None] = {}
     try:
         lock_project_anomalies(session, project_id)
+        found = select(MetricDefinition.id, MetricDefinition.scoring_pending_since).where(
+            MetricDefinition.id.in_(metric_ids)
+        )
+        if pending_since is not None:
+            found = found.where(
+                MetricDefinition.scoring_pending_since == pending_since,
+                *monitored_metric_criteria(),
+            )
+        markers.update((metric_id, since) for metric_id, since in session.execute(found))
+
         # One clock for both steps: a bucket that settles in between was not scored,
         # and dispatch would read it as a recovery.
-        scored_at = datetime.now(UTC)
+        scored_at = to_utc(pending_since) if pending_since is not None else datetime.now(UTC)
         scored_ids: list[uuid.UUID] = []
         for metric_id in metric_ids:
+            if metric_id not in markers:
+                continue
             try:
                 with session.begin_nested():
                     recalculate_collected_metric_anomalies(session, metric_id, now=scored_at)
@@ -616,6 +680,7 @@ def _score_and_alert(
             except Exception:
                 logger.exception("Anomaly scoring failed for collected metric %s", metric_id)
 
+        finished = markers
         if dispatch_alerts and scored_ids:
             try:
                 with session.begin_nested():
@@ -632,16 +697,24 @@ def _score_and_alert(
                     scored_ids,
                     project_id,
                 )
+                if pending_since is None:
+                    # Left for one more try by ``_finish_pending_scoring``.
+                    finished = {key: markers[key] for key in markers.keys() - set(scored_ids)}
+        _clear_scoring_pending_markers(session, finished)
 
         session.commit()
         cache.sync_delete_prefix(cache.prefix_signals(project_id))
-    except SoftTimeLimitExceeded:
+    except Exception as exc:
         session.rollback()
-        raise
-    except Exception:
-        session.rollback()
-        logger.exception("Anomaly scoring/dispatch failed for project %s", project_id)
-        return
+        timed_out = isinstance(exc, SoftTimeLimitExceeded)
+        if not timed_out:
+            logger.exception("Anomaly scoring/dispatch failed for project %s", project_id)
+        if pending_since is not None:
+            _clear_scoring_pending_markers(session, markers)
+            session.commit()
+        if timed_out:
+            raise
+        return []
 
     # Best-effort after commit (matching scan runs) so a notification failure
     # cannot roll back anomalies or deliveries; demo builds stay quiet with alerts.
@@ -655,6 +728,73 @@ def _score_and_alert(
                 scored_at=scored_at,
             ),
         )
+    return scored_ids
+
+
+def _finish_pending_scoring(session: Session, scope: ColumnElement[bool]) -> int:
+    """Score and alert the interrupted passes in ``scope``; the number of metrics scored.
+
+    Each pass runs at the clock of its own collection, oldest first. A collection
+    calls it before storing newer values, which would hide the older pass's anomaly.
+    """
+    pending = session.execute(
+        select(
+            MetricDefinition.project_id,
+            MetricDefinition.scoring_pending_since,
+            MetricDefinition.id,
+        )
+        .where(
+            scope,
+            MetricDefinition.scoring_pending_since.is_not(None),
+            *monitored_metric_criteria(),
+        )
+        .order_by(
+            MetricDefinition.project_id,
+            MetricDefinition.scoring_pending_since,
+            MetricDefinition.id,
+        )
+    ).all()
+    scored = 0
+    for (project_id, pending_since), rows in groupby(pending, key=lambda row: (row[0], row[1])):
+        scored += len(
+            _score_and_alert(
+                session,
+                project_id,
+                [metric_id for _project_id, _since, metric_id in rows],
+                dispatch_alerts=True,
+                pending_since=pending_since,
+            )
+        )
+    return scored
+
+
+@worker_task(SCORE_PENDING_PROJECT_METRICS)
+def score_pending_project_metrics(project_id: str) -> dict[str, int]:
+    """Score and alert metrics of one project whose scoring was interrupted.
+
+    Checks the organization, demo hold and detection settings again: they can change
+    while the job is queued.
+    """
+    project_uuid = uuid.UUID(project_id)
+    now = datetime.now(UTC)
+    session = _get_sync_session()
+    try:
+        if (
+            session.scalar(
+                select(Project.id).where(Project.id == project_uuid, project_in_active_org())
+            )
+            is None
+            or _demo_projects_held(session, {project_uuid}, now=now)
+            or project_uuid not in load_metric_settling_delays(session, [project_uuid])
+        ):
+            return {"scored": 0}
+        scope = and_(
+            MetricDefinition.project_id == project_uuid,
+            MetricDefinition.scoring_pending_since <= now - SCORING_PENDING_STALE_AFTER,
+        )
+        return {"scored": _finish_pending_scoring(session, scope)}
+    finally:
+        session.close()
 
 
 def _stamp_batch_dependency_error(session: Session, definition: MetricDefinition) -> None:
@@ -1272,6 +1412,7 @@ def _write_fact_metrics(
 
     for project_id in sorted(by_project, key=lambda pid: (pid == completion_project_id, str(pid))):
         written_ids: list[uuid.UUID] = []
+        collected_at = datetime.now(UTC)
         for plan, metric_id in sorted(
             by_project[project_id],
             key=lambda item: (item[1] == completion_metric_id, str(item[1])),
@@ -1281,7 +1422,13 @@ def _write_fact_metrics(
                 if error is not None:
                     raise error
                 values_written, breakdown_written = _assemble_metric(session, scans, plan)
-                _stamp_metric_success(session, plan.definition, window_to=plan.window[1])
+                _stamp_metric_success(
+                    session,
+                    plan.definition,
+                    collected_at=collected_at,
+                    window_to=plan.window[1],
+                    mark_scoring_pending=dispatch_alerts,
+                )
                 totals["collected"] += 1
                 totals["values"] += values_written
                 totals["breakdown_values"] += breakdown_written
@@ -1499,7 +1646,10 @@ def _collect_sql(
                 MetricValue.metric_definition_id == definition.id,
             )
             total_values += _upsert_metric_values_rows(session, rows=value_rows)
-            session.commit()
+            # The last chunk commits with the success stamp, so a crash cannot leave
+            # the whole window stored but not marked for scoring.
+            if chunk_to != chunks[-1][1]:
+                session.commit()
     finally:
         adapter.close()
 
@@ -1714,12 +1864,6 @@ def _collect_event_composition(
     return {"values": total_values, "grids": grids}
 
 
-_COLLECTORS = {
-    MetricKind.sql: _collect_sql,
-    MetricKind.event_composition: _collect_event_composition,
-}
-
-
 @worker_task(COLLECT_METRIC_DEFINITIONS, bind=True)
 def collect_metric_definitions(
     self: object,
@@ -1784,19 +1928,31 @@ def execute_collect_metric_definition(
             if isinstance(definition.kind, MetricKind)
             else MetricKind(definition.kind)
         )
-        collector = _COLLECTORS.get(kind)
-        if collector is None:
+        project_id = definition.project_id
+        metric_id = definition.id
+        if kind is MetricKind.sql:
+            if dispatch_alerts:
+                _finish_pending_scoring(session, MetricDefinition.id == metric_id)
+            summary = _collect_sql(
+                session, definition=definition, window=window, manual_backfill=manual_backfill
+            )
+        elif kind is MetricKind.event_composition:
+            summary = _collect_event_composition(
+                session, definition=definition, window=window, manual_backfill=manual_backfill
+            )
+        else:
             # A fact metric dispatched here instead of to ``collect_fact_metrics_batch``.
             msg = f"Metric collection is not implemented for kind {kind.value!r}"
             raise NotImplementedError(msg)
-        project_id = definition.project_id
-        metric_id = definition.id
-        summary = collector(
-            session, definition=definition, window=window, manual_backfill=manual_backfill
-        )
         raw_window_to = summary.pop("_collection_window_to", None)
         collection_window_to = raw_window_to if isinstance(raw_window_to, datetime) else None
-        _stamp_metric_success(session, definition, window_to=collection_window_to)
+        _stamp_metric_success(
+            session,
+            definition,
+            collected_at=datetime.now(UTC),
+            window_to=collection_window_to,
+            mark_scoring_pending=dispatch_alerts,
+        )
     except Exception as exc:
         logger.exception("Metric collection failed for %s", metric_definition_id)
         if definition is not None:
@@ -1834,6 +1990,10 @@ def _run_fact_metrics_batch(
     for explicit callers, or computes a per-interval manual window when
     ``manual_backfill_all=True`` so dependent intervals stay on their own grid.
     """
+    if dispatch_alerts:
+        _finish_pending_scoring(
+            session, MetricDefinition.id.in_([definition.id for definition in definitions])
+        )
     totals = {"metrics": 0, "collected": 0, "errors": 0, "values": 0, "breakdown_values": 0}
     by_interval: dict[str, list[MetricDefinition]] = {}
     for definition in definitions:

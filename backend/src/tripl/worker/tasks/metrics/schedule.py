@@ -19,7 +19,6 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 from tripl import cache
-from tripl.config import settings
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.collection_progress import collection_progress_to, latest_settled_at
 from tripl.core.collection_schedule import (
@@ -35,7 +34,6 @@ from tripl.core.collection_schedule import (
 from tripl.core.intervals import get_interval
 from tripl.jobs.catalog import CHECK_METRIC_DEFINITIONS_DUE, CHECK_METRICS_DUE
 from tripl.metric_monitoring import is_metric_monitored
-from tripl.models.data_source import DataSource, DBType
 from tripl.models.domain_enums import (
     DemoHistoryStatus,
     MetricKind,
@@ -52,17 +50,19 @@ from tripl.services.demo import demo_status
 from tripl.services.orgs.active_org_scope import in_active_org, project_in_active_org
 from tripl.services.scans.source_freshness import load_metric_settling_delays
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics._helpers import (
+    _demo_projects_held,
     _fail_stale_active_scan_job,
     _get_active_scan_jobs,
     _get_sync_session,
 )
 from tripl.worker.tasks.metrics.metric_collect import (
+    SCORING_PENDING_STALE_AFTER,
     collect_fact_metrics_batch,
     collect_metric_definitions,
     event_composition_binding_error,
     mark_collection_error,
+    score_pending_project_metrics,
 )
 from tripl.worker.tasks.metrics.tasks import (
     _last_collected_window_to,
@@ -523,47 +523,6 @@ def _metric_definition_due(
     )
 
 
-def _demo_projects_held(
-    session: Session, project_ids: set[uuid.UUID], *, now: datetime
-) -> set[uuid.UUID]:
-    """Return demo project IDs neither dispatcher should collect on this tick.
-
-    Holds all demos when ``DEMO_RUNTIME_ENABLED`` is off, plus demos still
-    seeding or filling history, paused demos, and legacy ``synthetic`` demos.
-    """
-    if not project_ids:
-        return set()
-    rows = session.execute(
-        select(
-            Project.id,
-            Project.generation_status,
-            Project.demo_history_status,
-            Project.demo_seeded_at,
-            Project.demo_last_accessed_at,
-        ).where(Project.id.in_(project_ids), Project.is_demo.is_(True))
-    ).all()
-    if not rows:
-        return set()
-    if not settings.demo_runtime_enabled:
-        return {row[0] for row in rows}
-    legacy = set(
-        session.scalars(
-            select(DataSource.project_id).where(
-                DataSource.project_id.in_([row[0] for row in rows]),
-                DataSource.db_type == DBType.synthetic,
-            )
-        )
-    )
-    return {
-        project_id
-        for project_id, status, history, seeded_at, last_accessed in rows
-        if status != ProjectGenerationStatus.ready.value
-        or history == DemoHistoryStatus.filling.value
-        or project_id in legacy
-        or is_demo_paused(seeded_at, last_accessed, now)
-    }
-
-
 @worker_task(CHECK_METRIC_DEFINITIONS_DUE)
 def check_metric_definitions_due() -> dict[str, int]:
     """Dispatch collection tasks for every active catalog metric that is due.
@@ -608,6 +567,8 @@ def check_metric_definitions_due() -> dict[str, int]:
         now = datetime.now(UTC)
         held = _demo_projects_held(session, project_ids, now=now)
         settling_delays = load_metric_settling_delays(session, project_ids)
+        pending_cutoff = now - SCORING_PENDING_STALE_AFTER
+        pending_scoring_projects: set[uuid.UUID] = set()
         dispatched = 0
         # Fact metrics are collected in shared warehouse scans, so they are
         # grouped by (organization_id, interval): one bucket grid per group AND
@@ -616,6 +577,13 @@ def check_metric_definitions_due() -> dict[str, int]:
         for definition in definitions:
             if definition.project_id in held:
                 continue
+            if (
+                definition.scoring_pending_since is not None
+                and is_metric_monitored(definition)
+                and definition.project_id in settling_delays
+                and to_utc(definition.scoring_pending_since) <= pending_cutoff
+            ):
+                pending_scoring_projects.add(definition.project_id)
             if metric_collection_in_progress(definition, now=now):
                 logger.info(
                     "Skipping collect_metric_definitions for %r: collection already running",
@@ -704,6 +672,24 @@ def check_metric_definitions_due() -> dict[str, int]:
                 session.commit()
                 raise
             dispatched += len(group)
+
+        for project_id in sorted(pending_scoring_projects, key=str):
+            logger.info(
+                "Dispatching score_pending_project_metrics for project %s",
+                project_id,
+            )
+            try:
+                score_pending_project_metrics.apply_async(
+                    args=(str(project_id),),
+                    organization_id=org_by_project.get(project_id),
+                    dedup_key=f"score_pending_metrics:{project_id}",
+                )
+            except Exception:
+                # Collection dispatches above are committed; the next tick retries.
+                logger.exception(
+                    "Failed to dispatch score_pending_project_metrics for project %s",
+                    project_id,
+                )
 
         logger.info(
             "check_metric_definitions_due: %s metrics checked, %s dispatched",

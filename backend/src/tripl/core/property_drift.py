@@ -15,7 +15,6 @@ are cleared by any scan).
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -32,8 +31,12 @@ from tripl.core.analyzers._event_generator_variables import (
 )
 from tripl.core.bucketing import to_utc
 from tripl.core.bulk_rows import upsert
-from tripl.core.id_chunks import chunked
-from tripl.core.intervals import INTERVALS
+from tripl.core.drift_ownership import (
+    PROPERTY_DRIFT_SCANS,
+    lapsed_drift_owners,
+    load_drift_owners,
+    record_drift_owners,
+)
 from tripl.core.property_schema import (
     merge_nested_changes,
     object_schema_changes,
@@ -42,7 +45,6 @@ from tripl.core.property_schema import (
 )
 from tripl.models.event import Event
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind, PropertyDriftScan
-from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.variable import Variable, VariableType
 from tripl.models.variable_event_value_override import VariableEventValueOverride
@@ -174,73 +176,25 @@ def _record_scan_ownership(
     # Flush newly added ``PropertyDrift`` rows so UUID defaults are populated
     # and parent rows exist before inserting child FK rows.
     session.flush()
-    rows = [
-        {
-            "property_drift_id": drift_id,
-            "scan_config_id": scan_config_id,
-            "last_seen_at": seen_at,
-        }
-        for drift_id in dict.fromkeys(row.id for row in drifts)
-    ]
-    upsert(
+    record_drift_owners(
         session,
-        PropertyDriftScan,
-        rows,
-        keys=["property_drift_id", "scan_config_id"],
-        update=lambda excluded: {"last_seen_at": excluded["last_seen_at"]},
+        PROPERTY_DRIFT_SCANS,
+        drift_ids=[row.id for row in drifts],
+        scan_config_id=scan_config_id,
+        seen_at=seen_at,
     )
-
-
-def load_drift_owners(
-    session: Session, drift_ids: Collection[uuid.UUID]
-) -> dict[uuid.UUID, dict[uuid.UUID, datetime]]:
-    """Map each owned ``PropertyDrift`` id to its ``{scan_config_id: last_seen_at}``."""
-    owners: dict[uuid.UUID, dict[uuid.UUID, datetime]] = defaultdict(dict)
-    for batch in chunked(list(dict.fromkeys(drift_ids))):
-        for drift_id, owner_id, last_seen_at in session.execute(
-            select(
-                PropertyDriftScan.property_drift_id,
-                PropertyDriftScan.scan_config_id,
-                PropertyDriftScan.last_seen_at,
-            ).where(PropertyDriftScan.property_drift_id.in_(batch))
-        ).all():
-            owners[drift_id][owner_id] = last_seen_at
-    return dict(owners)
 
 
 def _lapsed_scans(
     session: Session, owners: Mapping[uuid.UUID, Mapping[uuid.UUID, datetime]], now: datetime
 ) -> set[tuple[uuid.UUID, uuid.UUID]]:
-    """The ``(drift, scan)`` ownerships whose scan no longer watches the drift.
-
-    A scan releases its ownership only by running and not finding the drift. One that
-    lost its schedule, or that has not seen the drift for several of its own
-    intervals, never will, and would keep a fixed drift and its incident open.
-    """
-    scan_ids = {scan_id for seen in owners.values() for scan_id in seen}
-    intervals: dict[uuid.UUID, str | None] = {}
-    for batch in chunked(list(scan_ids)):
-        for scan_id, interval, time_column in session.execute(
-            select(ScanConfig.id, ScanConfig.interval, ScanConfig.time_column).where(
-                ScanConfig.id.in_(batch)
-            )
-        ).all():
-            intervals[scan_id] = interval if time_column is not None else None
-
-    def lapsed(scan_id: uuid.UUID, last_seen_at: datetime) -> bool:
-        spec = INTERVALS.get(intervals.get(scan_id) or "")
-        if spec is None:
-            return True
-        return now - to_utc(last_seen_at) > max(
-            _OWNER_LAPSES_AFTER, spec.delta * _OWNER_LAPSES_AFTER_INTERVALS
-        )
-
-    return {
-        (drift_id, scan_id)
-        for drift_id, seen in owners.items()
-        for scan_id, last_seen_at in seen.items()
-        if lapsed(scan_id, last_seen_at)
-    }
+    return lapsed_drift_owners(
+        session,
+        owners,
+        now,
+        min_lapse=_OWNER_LAPSES_AFTER,
+        lapse_intervals=_OWNER_LAPSES_AFTER_INTERVALS,
+    )
 
 
 def upsert_findings(
@@ -399,7 +353,7 @@ def clear_stale_findings(
     ]
     if not candidates:
         return 0
-    owners_map = load_drift_owners(session, [row.id for row in candidates])
+    owners_map = load_drift_owners(session, PROPERTY_DRIFT_SCANS, [row.id for row in candidates])
     lapsed = _lapsed_scans(session, owners_map, datetime.now(UTC))
     cleared = 0
     drop_ownership_ids: list[uuid.UUID] = []
@@ -548,7 +502,7 @@ def settle_type_findings(
         for variable_id, row in existing.items()
         if variable_id not in found and row.status != SCHEMA_DRIFT_STATUS_ACCEPTED
     ]
-    owners_map = load_drift_owners(session, [row.id for row in agreeing])
+    owners_map = load_drift_owners(session, PROPERTY_DRIFT_SCANS, [row.id for row in agreeing])
     lapsed = _lapsed_scans(session, owners_map, now)
     drop_ownership_ids: list[uuid.UUID] = []
     for row in agreeing:

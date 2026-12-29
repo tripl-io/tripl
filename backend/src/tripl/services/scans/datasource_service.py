@@ -46,6 +46,7 @@ from tripl.services.alerting.rule_state_closing import (
     project_has_scheduled_scan,
 )
 from tripl.services.events.property_drift_service import delete_orphaned_property_drifts
+from tripl.services.events.variable_value_drift_service import delete_orphaned_value_drifts
 from tripl.services.metrics.fact_table_dependents import (
     fact_table_conflict_detail,
     metrics_depending_on,
@@ -641,6 +642,7 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> str:
     for config in doomed_configs:
         await disable_rules_bound_to_scan(session, config.id)
     await delete_orphaned_property_drifts(session, doomed_ids)
+    await delete_orphaned_value_drifts(session, doomed_ids)
     name = ds.name
     await session.delete(ds)
     await session.commit()

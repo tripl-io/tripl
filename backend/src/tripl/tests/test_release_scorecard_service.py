@@ -14,7 +14,7 @@ from tripl.models.event import Event
 from tripl.models.property_drift import PropertyDrift
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.tests._plan_branches import _seed_plan
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests._release_scorecard import (
@@ -165,7 +165,7 @@ async def test_open_drift_shows_even_when_it_predates_go_live(client: AsyncClien
                     project_id=project_id,
                     variable_id=variable_id,
                     event_id=ids["arrives"],
-                    scan_config_id=scan,
+                    scans=[VariableValueDriftScan(scan_config_id=scan)],
                     observed_values=["x"],
                     status="open",
                     detected_at=old,

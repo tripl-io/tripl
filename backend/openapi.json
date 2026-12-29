@@ -36484,17 +36484,15 @@
             ],
             "title": "Resolved By"
           },
-          "scan_config_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scan Config Id"
+          "scan_config_ids": {
+            "default": [],
+            "description": "Scan configurations that saw values of this drift which are still undocumented, however long ago. An alert rule bound to a scan matches the drift for 30 days after that scan last saw it.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Scan Config Ids",
+            "type": "array"
           },
           "snoozed_until": {
             "anyOf": [
@@ -36528,7 +36526,6 @@
           "variable_name",
           "event_id",
           "event_name",
-          "scan_config_id",
           "detected_at"
         ],
         "title": "VariableValueDriftResponse",

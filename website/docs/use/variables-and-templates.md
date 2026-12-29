@@ -781,6 +781,19 @@ value would otherwise alert again each time it returns. A row nobody sees again
 leaves the lists after 30 days. Snoozed, resolved, and noted rows stay as user
 triage.
 
+When several scans observe the same value drift, each scan records its own
+ownership on that row (`scan_config_ids`) together with the values it saw, and the
+drift produces one project-global alert incident per rule rather than one per scan.
+The row lists the values of every scan that saw some in the last 30 days.
+Documenting a value removes it for all scans: a scan with no undocumented value left
+gives up its ownership, and the row stays while another scan still has one. A
+scan-bound alert rule matches a value drift for 30 days after its own scan last saw
+it, quotes only that scan's values, and is not sent again because of what another
+scan sees. Deleting a scan drops
+its ownership and the values only it saw, and removes any untriaged open value drift that has no other
+owning scan left; shared drifts, triaged or noted rows, and drifts without an
+owning scan stay.
+
 The comparison has nothing to say about a context holding no values. No drift on
 a property therefore means either "everything seen was documented" or "nothing
 was seen" — read the property's observed column to tell those apart, because

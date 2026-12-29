@@ -65,8 +65,9 @@ REQUEUE_STRANDED_ANOMALY_DRY_RUNS = TaskSpec(
     name="tripl.worker.tasks.metrics.dry_run.requeue_stranded_anomaly_dry_runs",
 )
 SWEEP_OVERDUE_SOURCES = TaskSpec("tripl.worker.tasks.metrics.sweep_overdue_sources")
-# The two catalog collectors share COLLECT_METRICS' budget shape scaled down: they
-# never run the multi-hour event-catalog replay.
+# The two catalog collectors and the scoring they can leave unfinished share
+# COLLECT_METRICS' budget shape scaled down: they never run the multi-hour
+# event-catalog replay.
 COLLECT_METRIC_DEFINITIONS = TaskSpec(
     name="tripl.worker.tasks.metrics.collect_metric_definitions",
     lane="warehouse",
@@ -76,6 +77,13 @@ COLLECT_METRIC_DEFINITIONS = TaskSpec(
 )
 COLLECT_FACT_METRICS_BATCH = TaskSpec(
     name="tripl.worker.tasks.metrics.collect_fact_metrics_batch",
+    lane="warehouse",
+    max_retries=0,
+    soft_time_limit=30 * 60,
+    time_limit=35 * 60,
+)
+SCORE_PENDING_PROJECT_METRICS = TaskSpec(
+    name="tripl.worker.tasks.metrics.score_pending_project_metrics",
     lane="warehouse",
     max_retries=0,
     soft_time_limit=30 * 60,

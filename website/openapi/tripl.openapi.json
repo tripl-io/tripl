@@ -72278,17 +72278,15 @@
             "type": "string",
             "title": "Event Name"
           },
-          "scan_config_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scan Config Id"
+          "scan_config_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Scan Config Ids",
+            "description": "Scan configurations that saw values of this drift which are still undocumented, however long ago. An alert rule bound to a scan matches the drift for 30 days after that scan last saw it.",
+            "default": []
           },
           "observed_values": {
             "items": {
@@ -72362,7 +72360,6 @@
           "variable_name",
           "event_id",
           "event_name",
-          "scan_config_id",
           "detected_at"
         ],
         "title": "VariableValueDriftResponse"

@@ -33,6 +33,7 @@ from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.tests._demo_pause import _run_dispatcher, _seed_scan_config
 from tripl.worker.tasks import _demo_pause
+from tripl.worker.tasks.metrics import _helpers as metrics_helpers
 from tripl.worker.tasks.metrics import freshness_sweep
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 
@@ -172,7 +173,8 @@ def test_the_dispatcher_and_the_freshness_sweep_share_one_pause_definition() -> 
     Two idleness rules that drift apart would have the freshness sweep report a
     paused demo's source as late while the dispatcher, by design, leaves it be.
     """
-    assert metrics_schedule.is_demo_paused is _demo_pause.is_demo_paused
+    assert metrics_schedule._demo_projects_held is metrics_helpers._demo_projects_held
+    assert metrics_helpers.is_demo_paused is _demo_pause.is_demo_paused
     assert freshness_sweep.is_demo_paused is _demo_pause.is_demo_paused
 
 

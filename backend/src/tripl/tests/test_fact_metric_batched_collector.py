@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import select
@@ -183,11 +184,10 @@ def test_manual_dependency_batch_uses_one_scan_per_compatible_interval_group(
     def record_success(
         session: Session,
         definition: MetricDefinition,
-        *,
-        window_to: datetime | None = None,
+        **kwargs: Any,
     ) -> None:
         stamped.append(definition.id)
-        original_stamp_success(session, definition, window_to=window_to)
+        original_stamp_success(session, definition, **kwargs)
 
     monkeypatch.setattr(metric_collect, "_stamp_metric_success", record_success)
 
