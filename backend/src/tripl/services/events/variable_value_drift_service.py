@@ -7,6 +7,7 @@ resolving the row.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -14,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
+from tripl.core.drift_ownership import VALUE_DRIFT_SCANS, drop_scans_values
 from tripl.models.user import User
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
@@ -24,7 +26,7 @@ from tripl.schemas.variable_value_drift import (
     VariableValueDriftResponse,
 )
 from tripl.services.events.allowed_values import merge_allowed_values
-from tripl.services.events.drift_triage import apply_triage
+from tripl.services.events.drift_triage import apply_triage, delete_orphaned_drifts
 from tripl.services.projects.project_lookup import resolve_project_id
 from tripl.services.search.search_service import reindex_project_branch
 
@@ -151,3 +153,15 @@ async def get_open_drift_counts(
         )
     ).all()
     return {variable_id: count for variable_id, count in rows}
+
+
+async def delete_orphaned_value_drifts(
+    session: AsyncSession, scan_config_ids: Collection[uuid.UUID]
+) -> int:
+    """Delete untriaged open value drifts whose only owning scans are ``scan_config_ids``.
+
+    Drifts another scan still owns lose the values only the doomed scans saw.
+    """
+    deleted = await delete_orphaned_drifts(session, VALUE_DRIFT_SCANS, scan_config_ids)
+    await session.run_sync(drop_scans_values, scan_config_ids)
+    return deleted

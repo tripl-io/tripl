@@ -18,19 +18,27 @@ import uuid
 from collections import defaultdict
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from tripl.alerting_matching import (
     SCOPE_PROPERTY_DRIFT,
+    SCOPE_VARIABLE_VALUE_DRIFT,
     AlertMatchCandidate,
     DriftAlertCandidate,
     rule_matches_anomaly,
 )
 from tripl.core.alert_schedule import previous_fire_at
 from tripl.core.bucketing import optional_to_utc
-from tripl.core.property_drift import load_drift_owners
+from tripl.core.drift_ownership import (
+    PROPERTY_DRIFT_SCANS,
+    VALUE_DRIFT_SCANS,
+    DriftScanTable,
+    current_owner_clause,
+    load_drift_owners,
+)
 from tripl.jobs.catalog import FLUSH_DUE_ALERT_DIGESTS
 from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDelivery
@@ -55,6 +63,11 @@ from tripl.worker.tasks.metrics.urls import _get_project_slug
 from tripl.worker.utils.advisory_lock import release_advisory_lock, try_acquire_advisory_lock
 
 logger = logging.getLogger(__name__)
+
+_DRIFT_SCANS_BY_SCOPE: dict[str, DriftScanTable[Any, Any]] = {
+    SCOPE_PROPERTY_DRIFT: PROPERTY_DRIFT_SCANS,
+    SCOPE_VARIABLE_VALUE_DRIFT: VALUE_DRIFT_SCANS,
+}
 
 # Distinct from the two metrics dispatchers (4_021_968_017 / _018) so the
 # flusher never contends with them and none of the three can starve another.
@@ -205,18 +218,23 @@ def _build_digest(
         # reading (not peak) so edits made during the hold window take effect;
         # misses are dropped with the claimed rows. ``confirm_hourly_anomalies``
         # is evaluated at buffer time only.
-        # A held property drift stores no scan, so a scan-bound rule matches on its owners.
-        drift_owners = (
+        # Held property and value drifts store no scan, so a scan-bound rule matches on owners.
+        owners_by_scope = (
             {}
             if rule.scan_config_id is None
-            else load_drift_owners(
-                session,
-                [
-                    row.source_anomaly_id
-                    for row in live
-                    if row.scope_type == SCOPE_PROPERTY_DRIFT and row.source_anomaly_id is not None
-                ],
-            )
+            else {
+                scope_type: load_drift_owners(
+                    session,
+                    table,
+                    [
+                        row.source_anomaly_id
+                        for row in live
+                        if row.scope_type == scope_type and row.source_anomaly_id is not None
+                    ],
+                    current_owner_clause(table, now),
+                )
+                for scope_type, table in _DRIFT_SCANS_BY_SCOPE.items()
+            }
         )
         latest = [
             replace(
@@ -225,8 +243,8 @@ def _build_digest(
                 actual_count=row.actual_count,
                 expected_count=row.expected_count,
                 owner_scan_config_ids=(
-                    frozenset(drift_owners.get(row.source_anomaly_id, ()))
-                    if row.scope_type == SCOPE_PROPERTY_DRIFT and row.source_anomaly_id is not None
+                    frozenset(owners_by_scope[row.scope_type].get(row.source_anomaly_id, ()))
+                    if row.source_anomaly_id is not None and row.scope_type in owners_by_scope
                     else None
                 ),
             )

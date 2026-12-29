@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from tripl.models.domain_enums import SchemaDriftStatus
 from tripl.schemas.drift_action import DriftActionRequest
@@ -16,7 +16,14 @@ class VariableValueDriftResponse(BaseModel):
     variable_name: str
     event_id: uuid.UUID
     event_name: str
-    scan_config_id: uuid.UUID | None
+    scan_config_ids: list[uuid.UUID] = Field(
+        default=[],
+        description=(
+            "Scan configurations that saw values of this drift which are still "
+            "undocumented, however long ago. An alert rule bound to a scan matches "
+            "the drift for 30 days after that scan last saw it."
+        ),
+    )
     observed_values: list[str] = []
     status: SchemaDriftStatus = SchemaDriftStatus.open
     resolution_note: str | None = None

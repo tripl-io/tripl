@@ -39,7 +39,7 @@ const DRIFT = {
   variable_name: 'variant',
   event_id: 'ev-1',
   event_name: 'Onboarding',
-  scan_config_id: null,
+  scan_config_ids: [],
   observed_values: ['x', 'y'],
   status: 'open' as const,
   resolution_note: null,

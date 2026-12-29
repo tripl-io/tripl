@@ -27,7 +27,7 @@ from tripl.models.release_regression import ReleaseRegression
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services.alerting.alerting_rendering import build_items_text, render_firing_item
 from tripl.services.alerting.candidates import (
@@ -171,14 +171,24 @@ def _regression(w: _World, scan_id: uuid.UUID | None, at: datetime) -> ReleaseRe
 
 
 def _value(w: _World, scan_id: uuid.UUID | None, at: datetime) -> VariableValueDrift:
-    return VariableValueDrift(
+    drift = VariableValueDrift(
+        id=uuid.uuid4(),
         project_id=w.project_id,
         variable_id=w.variable_id,
         event_id=w.event_id,
-        scan_config_id=scan_id,
         observed_values=["gold", "silver"],
         detected_at=at,
     )
+    if scan_id is not None:
+        drift.scans.append(
+            VariableValueDriftScan(
+                variable_value_drift_id=drift.id,
+                scan_config_id=scan_id,
+                last_seen_at=at,
+                observed_values=["gold", "silver"],
+            )
+        )
+    return drift
 
 
 def _property(w: _World, scan_id: uuid.UUID | None, at: datetime) -> PropertyDrift:
@@ -225,7 +235,7 @@ def test_one_row_becomes_the_same_candidate_live_and_replayed(world: _World, fam
     (replayed,) = load(world.session, world.replay())
 
     assert live == replayed
-    if family == "property_drift":
+    if family in ("property_drift", "variable_value_drift"):
         assert live.scan_config_id is None
         assert live.owner_scan_config_ids == frozenset({world.scan.id})
     else:
@@ -238,7 +248,7 @@ def test_live_asks_one_scan_and_the_replay_the_project(world: _World, family: st
     _add(world, family, world.other_scan.id, _RECENT)
     load = _FAMILIES[family][0]
 
-    if family == "property_drift":
+    if family in ("property_drift", "variable_value_drift"):
         # Project-global scope: every scan sees owned drifts so shared state does
         # not close early; scan-bound rules filter on ``owner_scan_config_ids``.
         (candidate,) = load(world.session, world.live(world.scan))

@@ -326,12 +326,15 @@ effective documented contract: the event override when one exists, otherwise
 the global `allowed_values` list. An empty effective list means no finite value
 contract has been declared, so observations do not create drift.
 
-One current row is kept per property/event context. New scans refresh its novel
-value evidence without changing a snoozed or false-positive review decision; the
-read surface uses a 30-day evidence window. Accepting the drift updates the
-documented contract either globally or for that event. Snooze, false-positive,
-and reopen change only review state. Alert rules must opt in, and these
-candidates behave as spike-like drift signals that bypass numeric volume
+One current row is kept per property/event context, with each observing scan
+recorded in `scan_config_ids`. New scans refresh their own novel value evidence,
+which the row joins with that of the other scans,
+without changing a snoozed or false-positive review decision; the read surface
+uses a 30-day evidence window. Accepting the drift updates the documented
+contract either globally or for that event. Snooze, false-positive, and reopen
+change only review state. Alert rules must opt in, and these candidates behave
+as project-global spike-like drift signals (one incident per drift and rule
+across scans; a scan-bound rule matches and quotes only what its own scan saw) that bypass numeric volume
 thresholds.
 
 An **accepted** row is frozen instead of refreshed: its recorded values are the

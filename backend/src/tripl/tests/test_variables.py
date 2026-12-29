@@ -16,7 +16,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.schemas.variable import SUMMARY_VALUE_LIMIT
 from tripl.services.alerting.candidates import load_variable_value_drift_candidates
 from tripl.services.events import variable_retirement_service, variable_service
@@ -1317,16 +1317,18 @@ def test_excluded_variable_raises_no_drift_alert_candidate(sync_session: Session
     )
     sync_session.add_all([event, variable])
     sync_session.flush()
-    sync_session.add(
-        VariableValueDrift(
-            project_id=project.id,
-            variable_id=variable.id,
-            event_id=event.id,
-            scan_config_id=config.id,
-            observed_values=["x"],
-            detected_at=datetime.now(UTC),
-        )
+    drift = VariableValueDrift(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        variable_id=variable.id,
+        event_id=event.id,
+        observed_values=["x"],
+        detected_at=datetime.now(UTC),
     )
+    drift.scans.append(
+        VariableValueDriftScan(variable_value_drift_id=drift.id, scan_config_id=config.id)
+    )
+    sync_session.add(drift)
     sync_session.commit()
 
     assert (

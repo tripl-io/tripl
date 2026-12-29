@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Protocol
 
@@ -43,7 +43,7 @@ SCOPE_PROPERTY_DRIFT = MetricScopeType.property_drift.value
 # every config's collection converges on one state row, one cooldown clock and
 # one incident (``rule_state_closing.scope_partition_id``).
 PROJECT_GLOBAL_SCOPE_TYPES: frozenset[str] = frozenset(
-    {SCOPE_METRIC, SCOPE_LIFECYCLE, SCOPE_PROPERTY_DRIFT}
+    {SCOPE_METRIC, SCOPE_LIFECYCLE, SCOPE_PROPERTY_DRIFT, SCOPE_VARIABLE_VALUE_DRIFT}
 )
 
 
@@ -67,6 +67,16 @@ class AlertMatchCandidate(Protocol):
     # Float: fractional catalog metrics carry sub-unit actuals.
     actual_count: float
     expected_count: float
+
+
+@dataclass(frozen=True)
+class DriftSighting:
+    """One owning scan's own evidence for a drift several scans share."""
+
+    scan_config_id: uuid.UUID
+    bucket: datetime
+    actual_count: float
+    sample_value: str | None
 
 
 @dataclass
@@ -105,14 +115,36 @@ class DriftAlertCandidate:
     span_to: datetime | None = None
     anomalous_buckets: int | None = None
     episodes: int | None = None
-    # Owning scan configs for multi-owner scopes (``property_drift``). When set,
-    # a scan-bound rule checks membership here instead of ``scan_config_id``.
+    # Owning scan configs for multi-owner scopes (``property_drift`` and
+    # ``variable_value_drift``). When set, a scan-bound rule checks membership
+    # here instead of ``scan_config_id``.
     owner_scan_config_ids: frozenset[uuid.UUID] | None = None
+    # What each owning scan saw, for the family that stores it (``variable_value_drift``).
+    sightings: tuple[DriftSighting, ...] = ()
 
 
 # Same shape, distinct domain names kept for call-site readability.
 SchemaDriftAlertCandidate = DriftAlertCandidate
 DistributionDriftAlertCandidate = DriftAlertCandidate
+
+
+def as_seen_by_rule(rule: AlertRule, anomaly: AlertMatchCandidate) -> AlertMatchCandidate:
+    """``anomaly`` with only the evidence of the scan ``rule`` is bound to.
+
+    Several scans can share one drift. A bound rule must quote its own scan's values, and
+    be due again only when that scan sees them again. Call before matching.
+    """
+    if rule.scan_config_id is None or not isinstance(anomaly, DriftAlertCandidate):
+        return anomaly
+    for sighting in anomaly.sightings:
+        if sighting.scan_config_id == rule.scan_config_id:
+            return replace(
+                anomaly,
+                bucket=sighting.bucket,
+                actual_count=sighting.actual_count,
+                sample_value=sighting.sample_value,
+            )
+    return anomaly
 
 
 def distribution_drift_scope_ref(owner_id: uuid.UUID, field_name: str) -> str:
@@ -178,10 +210,10 @@ def rule_matches_anomaly(  # noqa: C901
     """
     # The scan gate lives here so the project-wide simulator matches per-scan
     # dispatch. NULL on the rule means the whole project. ``metric`` and
-    # ``lifecycle`` candidates carry a NULL scan; ``property_drift`` carries
-    # ``owner_scan_config_ids`` for its multi-scan join table. A scan-bound rule
-    # rejects ``metric`` on purpose; ``lifecycle`` is exempt because a finding
-    # belongs to an event.
+    # ``lifecycle`` candidates carry a NULL scan; ``property_drift`` and
+    # ``variable_value_drift`` carry ``owner_scan_config_ids`` for their
+    # multi-scan join tables. A scan-bound rule rejects ``metric`` on purpose;
+    # ``lifecycle`` is exempt because a finding belongs to an event.
     if rule.scan_config_id is not None and anomaly.scope_type != SCOPE_LIFECYCLE:
         owners = getattr(anomaly, "owner_scan_config_ids", None)
         if owners is not None:

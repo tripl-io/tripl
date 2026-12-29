@@ -14,16 +14,22 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tripl.config import settings
 from tripl.core.bucketing import to_utc
 from tripl.core.collection_schedule import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 from tripl.jobs.db import _get_sync_session
+from tripl.models.data_source import DataSource, DBType
+from tripl.models.domain_enums import DemoHistoryStatus, ProjectGenerationStatus
+from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.worker.db import _build_adapter
+from tripl.worker.tasks._demo_pause import is_demo_paused
 
 __all__ = [
     "ACTIVE_SCAN_JOB_STATUSES",
     "MAX_BREAKDOWN_VALUE_LENGTH",
     "_build_adapter",
+    "_demo_projects_held",
     "_fail_stale_active_scan_job",
     "_get_active_scan_job",
     "_get_active_scan_jobs",
@@ -106,3 +112,44 @@ def _fail_stale_active_scan_job(
     )
     session.commit()
     return True
+
+
+def _demo_projects_held(
+    session: Session, project_ids: set[uuid.UUID], *, now: datetime
+) -> set[uuid.UUID]:
+    """Return demo project IDs neither dispatcher nor sweep should run on this tick.
+
+    Holds all demos when ``DEMO_RUNTIME_ENABLED`` is off, plus demos still
+    seeding or filling history, paused demos, and legacy ``synthetic`` demos.
+    """
+    if not project_ids:
+        return set()
+    rows = session.execute(
+        select(
+            Project.id,
+            Project.generation_status,
+            Project.demo_history_status,
+            Project.demo_seeded_at,
+            Project.demo_last_accessed_at,
+        ).where(Project.id.in_(project_ids), Project.is_demo.is_(True))
+    ).all()
+    if not rows:
+        return set()
+    if not settings.demo_runtime_enabled:
+        return {row[0] for row in rows}
+    legacy = set(
+        session.scalars(
+            select(DataSource.project_id).where(
+                DataSource.project_id.in_([row[0] for row in rows]),
+                DataSource.db_type == DBType.synthetic,
+            )
+        )
+    )
+    return {
+        project_id
+        for project_id, status, history, seeded_at, last_accessed in rows
+        if status != ProjectGenerationStatus.ready.value
+        or history == DemoHistoryStatus.filling.value
+        or project_id in legacy
+        or is_demo_paused(seeded_at, last_accessed, now)
+    }

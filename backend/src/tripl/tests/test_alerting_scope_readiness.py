@@ -27,7 +27,7 @@ from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.tests._alert_scopes import _add, _make_project, _make_scan, _readiness
 from tripl.tests.conftest import TestSessionLocal
 
@@ -90,17 +90,28 @@ def _value_drift_row(
     scan_config_id: uuid.UUID | None,
     status: str = SCHEMA_DRIFT_STATUS_OPEN,
     detected_at: datetime | None = None,
+    scan_seen_at: datetime | None = None,
 ) -> VariableValueDrift:
-    return VariableValueDrift(
+    seen_at = detected_at or datetime.now(UTC)
+    drift = VariableValueDrift(
         id=uuid.uuid4(),
         project_id=project_id,
         variable_id=variable_id,
         event_id=event_id,
-        scan_config_id=scan_config_id,
         observed_values=["holdout"],
         status=status,
-        detected_at=detected_at or datetime.now(UTC),
+        detected_at=seen_at,
     )
+    if scan_config_id is not None:
+        drift.scans.append(
+            VariableValueDriftScan(
+                variable_value_drift_id=drift.id,
+                scan_config_id=scan_config_id,
+                last_seen_at=scan_seen_at or seen_at,
+                observed_values=["holdout"],
+            )
+        )
+    return drift
 
 
 def _drift_row(scan_config_id: uuid.UUID) -> DistributionDrift:
@@ -281,10 +292,9 @@ async def test_scope_readiness_ignores_value_drifts_the_dispatcher_would_skip(
     """A row that could never become a candidate is not readiness.
 
     The probe mirrors ``load_variable_value_drift_candidates``: no scan
-    link (the seeded demo's own shape — the loader filters on its own
-    ``scan_config_id``), a resolved status, or a row past the 30-day retention
-    window all leave the scope inert, and saying otherwise would replace a false
-    warning with a false silence.
+    link, a resolved status, a row past the 30-day retention window, or one no
+    scan saw within it all leave the scope inert, and saying otherwise would
+    replace a false warning with a false silence.
     """
     # Arrange
     project_id = await _make_project(client, "readiness-value-skip")
@@ -295,7 +305,8 @@ async def test_scope_readiness_ignores_value_drifts_the_dispatcher_would_skip(
     unscanned = _variable(project_id, branch_id, name="unscanned", allowed_values=[])
     resolved = _variable(project_id, branch_id, name="resolved", allowed_values=[])
     aged_out = _variable(project_id, branch_id, name="aged_out", allowed_values=[])
-    await _add(unscanned, resolved, aged_out)
+    unseen = _variable(project_id, branch_id, name="unseen", allowed_values=[])
+    await _add(unscanned, resolved, aged_out, unseen)
     await _add(
         _value_drift_row(project_id, unscanned.id, event_id, scan_config_id=None),
         _value_drift_row(
@@ -311,6 +322,13 @@ async def test_scope_readiness_ignores_value_drifts_the_dispatcher_would_skip(
             event_id,
             scan_config_id=scan_config_id,
             detected_at=datetime.now(UTC) - timedelta(days=31),
+        ),
+        _value_drift_row(
+            project_id,
+            unseen.id,
+            event_id,
+            scan_config_id=scan_config_id,
+            scan_seen_at=datetime.now(UTC) - timedelta(days=31),
         ),
     )
 

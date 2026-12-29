@@ -167,7 +167,7 @@ describe('VariableDetailPage', () => {
       variable_name: 'variant',
       event_id: 'ev-1',
       event_name: 'checkout',
-      scan_config_id: null,
+      scan_config_ids: [],
       observed_values: ['c'],
       status: 'open',
       resolution_note: null,

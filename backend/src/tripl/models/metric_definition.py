@@ -152,6 +152,11 @@ class MetricDefinition(UUIDMixin, TimestampMixin, Base):
     # cleared when the collected data is reset. The retry cooldown uses it instead of
     # ``updated_at``, which every edit of the metric would move.
     last_collection_failed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Set in the commit that stores fact/sql values (when alerts will be dispatched)
+    # and cleared in the transaction that scores the metric and queues its deliveries.
+    # A crash or time limit in between leaves it set, so the next collection or the
+    # periodic sweep scores that pass at this clock.
+    scoring_pending_since: Mapped[datetime | None] = mapped_column(nullable=True)
 
     def mark_collection_error(self, message: str) -> None:
         """Put the metric into the error state; never set that status directly.

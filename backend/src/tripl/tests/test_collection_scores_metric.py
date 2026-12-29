@@ -7,9 +7,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.jobs.catalog import RESOLVE_PAGERDUTY_INCIDENTS, SEND_ALERT_DELIVERY
+from tripl.jobs.catalog import (
+    RESOLVE_PAGERDUTY_INCIDENTS,
+    SCORE_PENDING_PROJECT_METRICS,
+    SEND_ALERT_DELIVERY,
+)
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -33,7 +38,12 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.notification import Notification
-from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
+from tripl.models.organization import (
+    DEFAULT_ORG_ID,
+    Organization,
+    OrganizationMember,
+    OrganizationStatus,
+)
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.project_member import ProjectMember
@@ -44,6 +54,9 @@ from tripl.models.worker_queue import WorkerJob
 from tripl.schemas.metric_definition import (
     EventCompositionMetricDefinition,
     MetricDefinitionBulkUpdate,
+    MetricDefinitionDetailResponse,
+    MetricDefinitionListItem,
+    MetricDefinitionResponse,
     MetricDefinitionUpdate,
 )
 from tripl.schemas.scan_config import ScanConfigUpdate
@@ -63,6 +76,7 @@ from tripl.tests._fact_metrics import (
     _values_for,
 )
 from tripl.tests._fake_warehouse import FakeWarehouse
+from tripl.tests._queued_jobs import worker_queue_session
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import pipeline as demo_pipeline
 from tripl.worker.exceptions import SoftTimeLimitExceeded
@@ -726,11 +740,10 @@ def test_fact_batch_over_two_projects_creates_one_delivery_each(
         assert len(jobs) == 2
 
 
-def test_two_spiked_metrics_on_one_rule_share_one_delivery_with_two_items(
-    sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Two spiked fact metrics in one project batch share one delivery with two items."""
+def _seed_two_spiked_fact_metrics(
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+    """Two fact metrics whose next batch brings a spike each: ``(project_id, id, id)``."""
     base = _recent_anchor()
     b0 = base.replace(tzinfo=None)
     b1 = (base + timedelta(hours=1)).replace(tzinfo=None)
@@ -770,7 +783,7 @@ def test_two_spiked_metrics_on_one_rule_share_one_delivery_with_two_items(
                 for age in range(1, 60)
             )
         session.commit()
-        m1_id, m2_id = m1.id, m2.id
+        project_id, m1_id, m2_id = project.id, m1.id, m2.id
 
     adapter = _BatchAdapter(
         spec_values={
@@ -779,6 +792,15 @@ def test_two_spiked_metrics_on_one_rule_share_one_delivery_with_two_items(
         }
     )
     _patch(monkeypatch, sync_session_factory, adapter, window=(base, base + timedelta(hours=2)))
+    return project_id, m1_id, m2_id
+
+
+def test_two_spiked_metrics_on_one_rule_share_one_delivery_with_two_items(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two spiked fact metrics in one project batch share one delivery with two items."""
+    _project_id, m1_id, m2_id = _seed_two_spiked_fact_metrics(sync_session_factory, monkeypatch)
 
     metric_collect.collect_fact_metrics_batch.run([str(m1_id), str(m2_id)])
 
@@ -2232,3 +2254,915 @@ def test_the_soft_time_limit_during_notifications_ends_the_collection(
 
     with sync_session_factory() as session:
         assert len(session.scalars(select(AlertDelivery)).all()) == 1
+
+
+def _age_scoring_pending(
+    factory: sessionmaker[Session],
+    metric_id: uuid.UUID,
+    *,
+    age: timedelta = metric_collect.SCORING_PENDING_STALE_AFTER + timedelta(minutes=1),
+) -> datetime:
+    """Backdate ``scoring_pending_since`` past the sweep staleness threshold."""
+    stamped = datetime.now(UTC) - age
+    with factory() as session:
+        metric = session.get_one(MetricDefinition, metric_id)
+        metric.scoring_pending_since = stamped
+        session.commit()
+    return stamped
+
+
+def _pending_scoring_jobs() -> list[WorkerJob]:
+    with worker_queue_session() as session:
+        return list(
+            session.scalars(
+                select(WorkerJob).where(WorkerJob.task_name == SCORE_PENDING_PROJECT_METRICS.name)
+            ).all()
+        )
+
+
+def _clear_pending_scoring_jobs() -> None:
+    with worker_queue_session() as session:
+        for job in session.scalars(
+            select(WorkerJob).where(WorkerJob.task_name == SCORE_PENDING_PROJECT_METRICS.name)
+        ).all():
+            session.delete(job)
+        session.commit()
+
+
+@pytest.mark.parametrize("crash", ["soft_time_limit", "hard_kill"])
+@pytest.mark.parametrize("kind", _KINDS)
+def test_crash_after_storing_values_is_recovered_by_sweep(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    crash: str,
+) -> None:
+    """A soft limit or hard kill after commit leaves a marker swept into exactly one alert."""
+    project_id, metric_id, rule_id, base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, kind
+    )
+
+    if crash == "soft_time_limit":
+
+        def _timeout(*_args: object, **_kwargs: object) -> int:
+            raise SoftTimeLimitExceeded()
+
+        monkeypatch.setattr(metric_collect, "recalculate_collected_metric_anomalies", _timeout)
+        with pytest.raises(SoftTimeLimitExceeded):
+            _collect(kind, metric_id)
+        monkeypatch.setattr(
+            metric_collect,
+            "recalculate_collected_metric_anomalies",
+            metrics_detect.recalculate_collected_metric_anomalies,
+        )
+    else:
+        # Simulate SIGKILL right after the commit: no code inside _score_and_alert
+        # or except Exception handlers runs. Also verify values + marker commit once.
+        commits = 0
+        real_commit = Session.commit
+
+        def _count_commit(self: Session) -> None:
+            nonlocal commits
+            commits += 1
+            real_commit(self)
+
+        real_score = metric_collect._score_and_alert
+
+        def _hard_kill(*_args: object, **_kwargs: object) -> list[uuid.UUID]:
+            raise SystemExit(9)
+
+        monkeypatch.setattr(Session, "commit", _count_commit)
+        monkeypatch.setattr(metric_collect, "_score_and_alert", _hard_kill)
+        with pytest.raises(SystemExit):
+            _collect(kind, metric_id)
+        monkeypatch.setattr(Session, "commit", real_commit)
+        monkeypatch.setattr(metric_collect, "_score_and_alert", real_score)
+        assert commits == 1
+
+    with sync_session_factory() as session:
+        metric = session.get_one(MetricDefinition, metric_id)
+        assert metric.scoring_pending_since is not None
+        assert session.scalars(select(AlertDelivery)).all() == []
+
+    # Fresh marker is still inside the collector time limit: sweep must wait.
+    _clear_pending_scoring_jobs()
+    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
+    metrics_schedule.check_metric_definitions_due.run()
+    assert _pending_scoring_jobs() == []
+
+    # Once past the time limit, the tick enqueues one project scoring task.
+    _age_scoring_pending(sync_session_factory, metric_id)
+    metrics_schedule.check_metric_definitions_due.run()
+    [job] = _pending_scoring_jobs()
+    assert job.args_json == [str(project_id)]
+    assert job.dedup_key == f"score_pending_metrics:{project_id}"
+
+    # Running the queued task scores and sends exactly one NULL-scan delivery.
+    result = metric_collect.score_pending_project_metrics.run(str(project_id))
+    assert result == {"scored": 1}
+    with sync_session_factory() as session:
+        metric = session.get_one(MetricDefinition, metric_id)
+        assert metric.scoring_pending_since is None
+        [delivery] = session.scalars(select(AlertDelivery)).all()
+        assert delivery.project_id == project_id
+        assert delivery.scan_config_id is None
+        assert delivery.rule_id == rule_id
+        assert delivery.matched_count == 1
+        [item] = session.scalars(select(AlertDeliveryItem)).all()
+        assert item.bucket == base + timedelta(hours=1)
+        send_jobs = session.scalars(
+            select(WorkerJob).where(WorkerJob.task_name == SEND_ALERT_DELIVERY.name)
+        ).all()
+        assert len(send_jobs) == 1
+
+    # Running the sweep and task again adds nothing.
+    _clear_pending_scoring_jobs()
+    metrics_schedule.check_metric_definitions_due.run()
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 0}
+    assert _pending_scoring_jobs() == []
+    with sync_session_factory() as session:
+        assert len(session.scalars(select(AlertDelivery)).all()) == 1
+
+
+def _collect_and_die_before_scoring(
+    monkeypatch: pytest.MonkeyPatch, kind: str, *metric_ids: uuid.UUID
+) -> None:
+    """Collect, then die as a SIGKILL between the commit of the values and scoring would."""
+
+    def _die(*_args: object, **_kwargs: object) -> list[uuid.UUID]:
+        raise SystemExit(9)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(metric_collect, "_score_and_alert", _die)
+        with pytest.raises(SystemExit):
+            if kind == "sql":
+                [metric_id] = metric_ids
+                metric_collect.collect_metric_definitions.run(str(metric_id))
+            else:
+                metric_collect.collect_fact_metrics_batch.run([str(item) for item in metric_ids])
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_next_collection_announces_the_interrupted_pass_before_storing_a_recovery(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """A metric collected again before the sweep still alerts once, then closes."""
+    _project_id, metric_id, _rule_id, base, fact_sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, kind
+    )
+    _collect_and_die_before_scoring(monkeypatch, kind, metric_id)
+    _set_adapter_values(
+        sync_session_factory,
+        monkeypatch,
+        kind,
+        fact_sql,
+        [(base + timedelta(hours=2), 20.0), (base + timedelta(hours=3), 20.0)],
+        window=(base + timedelta(hours=2), base + timedelta(hours=4)),
+    )
+
+    _collect(kind, metric_id)
+
+    with sync_session_factory() as session:
+        [item] = session.scalars(select(AlertDeliveryItem)).all()
+        assert item.bucket == base + timedelta(hours=1)
+        [state] = session.scalars(select(AlertRuleState)).all()
+        assert state.is_active is False
+        assert session.get_one(MetricDefinition, metric_id).scoring_pending_since is None
+
+
+@pytest.mark.parametrize("same_batch", [True, False])
+def test_sweep_judges_each_interrupted_batch_at_its_own_clock(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    same_batch: bool,
+) -> None:
+    """Metrics of one batch share a delivery; separate batches are separate passes."""
+    project_id, *metric_ids = _seed_two_spiked_fact_metrics(sync_session_factory, monkeypatch)
+    if same_batch:
+        _collect_and_die_before_scoring(monkeypatch, "fact batch", *metric_ids)
+    else:
+        for metric_id in metric_ids:
+            _collect_and_die_before_scoring(monkeypatch, "fact batch", metric_id)
+    stale = metric_collect.SCORING_PENDING_STALE_AFTER + timedelta(minutes=1)
+    with sync_session_factory() as session:
+        for metric in session.scalars(select(MetricDefinition)).all():
+            assert metric.scoring_pending_since is not None
+            metric.scoring_pending_since -= stale
+        session.commit()
+        clocks = {
+            metric.id: metric.scoring_pending_since
+            for metric in session.scalars(select(MetricDefinition)).all()
+        }
+
+    scored: dict[uuid.UUID, datetime] = {}
+
+    def _record(session: Session, metric_id: uuid.UUID, *, now: datetime) -> int:
+        scored[metric_id] = now
+        return metrics_detect.recalculate_collected_metric_anomalies(session, metric_id, now=now)
+
+    monkeypatch.setattr(metric_collect, "recalculate_collected_metric_anomalies", _record)
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 2}
+
+    assert scored == clocks
+    with sync_session_factory() as session:
+        counts = [d.matched_count for d in session.scalars(select(AlertDelivery)).all()]
+        assert counts == ([2] if same_batch else [1, 1])
+
+
+@pytest.mark.parametrize("change", ["refreshed", "archived", "cleared"])
+def test_sweep_rechecks_the_marker_under_the_anomaly_lock(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """A metric that changed while the sweep waited for the lock is left alone."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+    _collect_and_die_before_scoring(monkeypatch, "sql", metric_id)
+    stale = _age_scoring_pending(sync_session_factory, metric_id)
+    fresh = datetime.now(UTC)
+    values: dict[str, object] = {
+        "refreshed": {"scoring_pending_since": fresh},
+        "archived": {"status": MetricStatus.archived},
+        "cleared": {"scoring_pending_since": None},
+    }[change]
+    marker_after = {"refreshed": fresh, "archived": stale, "cleared": None}[change]
+
+    def _wait_for_lock(session: Session, _project_id: uuid.UUID) -> None:
+        session.execute(
+            sa_update(MetricDefinition).where(MetricDefinition.id == metric_id).values(**values)
+        )
+
+    monkeypatch.setattr(metric_collect, "lock_project_anomalies", _wait_for_lock)
+
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 0}
+    with sync_session_factory() as session:
+        assert session.scalars(select(MetricAnomaly)).all() == []
+        metric = session.get_one(MetricDefinition, metric_id)
+        assert metric.scoring_pending_since == marker_after
+
+
+def test_failed_dispatch_still_notifies_watchers_and_is_retried_once(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A broken dispatch keeps the marker for one sweep and does not mute watchers."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+    notified: list[str] = []
+
+    def _broken_dispatch(*_args: object, **_kwargs: object) -> list[uuid.UUID]:
+        raise RuntimeError("bad template")
+
+    monkeypatch.setattr(metric_collect, "prepare_metric_deliveries", _broken_dispatch)
+    monkeypatch.setattr(
+        metric_collect,
+        "produce_notifications",
+        lambda _session, source, _subject: notified.append(source),
+    )
+
+    _collect("sql", metric_id)
+    assert notified == ["metric_signals"]
+    _age_scoring_pending(sync_session_factory, metric_id)
+
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 1}
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 0}
+
+
+@pytest.mark.parametrize("error", [SoftTimeLimitExceeded(), RuntimeError("commit")])
+def test_an_interrupted_sweep_does_not_repeat_forever(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    """A project whose scoring never finishes is tried once by the sweep, not on every tick."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+    _collect_and_die_before_scoring(monkeypatch, "sql", metric_id)
+    _age_scoring_pending(sync_session_factory, metric_id)
+
+    def _fail(*_args: object, **_kwargs: object) -> int:
+        raise error
+
+    if isinstance(error, SoftTimeLimitExceeded):
+        monkeypatch.setattr(metric_collect, "recalculate_collected_metric_anomalies", _fail)
+        with pytest.raises(SoftTimeLimitExceeded):
+            metric_collect.score_pending_project_metrics.run(str(project_id))
+    else:
+        real_clear = metric_collect._clear_scoring_pending_markers
+        outcomes = iter([_fail, real_clear])
+        monkeypatch.setattr(
+            metric_collect,
+            "_clear_scoring_pending_markers",
+            lambda session, markers: next(outcomes)(session, markers),
+        )
+        metric_collect.score_pending_project_metrics.run(str(project_id))
+
+    with sync_session_factory() as session:
+        assert session.get_one(MetricDefinition, metric_id).scoring_pending_since is None
+
+
+def test_clearing_the_marker_keeps_the_collection_activity_time(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``updated_at`` tells a dead ``running`` collection from a live one."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+    _collect_and_die_before_scoring(monkeypatch, "sql", metric_id)
+    _age_scoring_pending(sync_session_factory, metric_id)
+    long_ago = datetime.now(UTC) - timedelta(hours=2)
+    with sync_session_factory() as session:
+        session.execute(
+            sa_update(MetricDefinition)
+            .where(MetricDefinition.id == metric_id)
+            .values(updated_at=long_ago)
+        )
+        session.commit()
+
+    metric_collect.score_pending_project_metrics.run(str(project_id))
+
+    with sync_session_factory() as session:
+        metric = session.get_one(MetricDefinition, metric_id)
+        assert (metric.scoring_pending_since, metric.updated_at) == (None, long_ago)
+
+
+def test_sql_collection_failing_part_way_is_not_scored(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored first chunk is not the current state while the later ones are unread."""
+    _project_id, metric_id, _rule_id, base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+    with sync_session_factory() as session:
+        metric = session.get_one(MetricDefinition, metric_id)
+        metric.replay_chunk_interval = ScanInterval.h1
+        session.commit()
+
+    calls = 0
+
+    class _ChunkFailingAdapter:
+        def test_connection(self) -> bool:
+            return True
+
+        def get_preview_rows(
+            self,
+            _sql: str,
+            limit: int = 10,
+            *,
+            time_column: str | None = None,
+            time_from: datetime | None = None,
+            time_to: datetime | None = None,
+        ) -> tuple[list[str], list[tuple[object, ...]]]:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return ["bucket_ts", "value"], [(base.replace(tzinfo=None), 400.0)]
+            raise RuntimeError("warehouse down")
+
+        def close(self) -> None:
+            return None
+
+    _patch(
+        monkeypatch,
+        sync_session_factory,
+        _ChunkFailingAdapter(),  # type: ignore[arg-type]
+        window=(base, base + timedelta(hours=2)),
+    )
+
+    with pytest.raises(RuntimeError):
+        metric_collect.collect_metric_definitions.run(str(metric_id))
+
+    with sync_session_factory() as session:
+        assert (base, 400.0) in _values_for(session, metric_id)
+        assert session.get_one(MetricDefinition, metric_id).scoring_pending_since is None
+        assert session.scalars(select(AlertDelivery)).all() == []
+
+
+def test_per_metric_scoring_error_clears_marker_while_tx_failure_keeps_it(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A caught per-metric scoring error clears its marker; a whole-tx failure leaves it."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+
+    # 1. Per-metric scoring error is caught and logged -> marker cleared so it does not spin.
+    def _broken_scorer(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("bad series")
+
+    monkeypatch.setattr(metric_collect, "recalculate_collected_metric_anomalies", _broken_scorer)
+    _collect("sql", metric_id)
+    with sync_session_factory() as session:
+        assert session.get_one(MetricDefinition, metric_id).scoring_pending_since is None
+
+    # 2. Whole scoring transaction failure (e.g. advisory lock error) -> marker stays for sweep.
+    monkeypatch.setattr(
+        metric_collect,
+        "recalculate_collected_metric_anomalies",
+        metrics_detect.recalculate_collected_metric_anomalies,
+    )
+    real_lock = metric_collect.lock_project_anomalies
+
+    def _lock_boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("lock unavailable")
+
+    monkeypatch.setattr(metric_collect, "lock_project_anomalies", _lock_boom)
+    _collect("sql", metric_id)
+    monkeypatch.setattr(metric_collect, "lock_project_anomalies", real_lock)
+    with sync_session_factory() as session:
+        assert session.get_one(MetricDefinition, metric_id).scoring_pending_since is not None
+        assert session.scalars(select(AlertDelivery)).all() == []
+
+    _age_scoring_pending(sync_session_factory, metric_id)
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 1}
+    with sync_session_factory() as session:
+        assert len(session.scalars(select(AlertDelivery)).all()) == 1
+        assert session.get_one(MetricDefinition, metric_id).scoring_pending_since is None
+
+
+def test_late_sweep_announces_spike_even_after_next_unsettled_bucket_ages_past_settling(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """Late sweep uses the collection clock so a spike stored before crash is not hidden."""
+    now = datetime.now(UTC)
+    # Collection happened in the previous hour (at least SCORING_PENDING_STALE_AFTER ago)
+    # with 120m settling: ``spike_bucket`` was the newest settled bucket at ``t_crash``,
+    # while ``spike_bucket + 1h`` (normal) only crossed the settling line afterwards.
+    current_hour = now.replace(minute=0, second=0, microsecond=0)
+    t_crash = current_hour - timedelta(minutes=45)
+    window_to = current_hour - timedelta(hours=1)
+    spike_bucket = window_to - timedelta(hours=3)
+    with sync_session_factory() as session:
+        project, source = _seed_project_and_ds(session)
+        session.add(
+            ProjectAnomalySettings(
+                project_id=project.id,
+                anomaly_detection_enabled=True,
+                detect_metrics=True,
+                sigma_threshold=3.0,
+                min_expected_count=10,
+                anomaly_ingestion_settling_minutes=120,
+            )
+        )
+        metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="boundary-sql",
+            display_name="Boundary",
+            kind=MetricKind.sql,
+            config={},
+            data_source_id=source.id,
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+            last_collected_at=t_crash,
+            last_collection_window_to=window_to,
+            scoring_pending_since=t_crash,
+        )
+        session.add(metric)
+        _add_alert_rule(session, project.id)
+        session.flush()
+        # 60h flat history, spike at ``spike_bucket``, then normal unsettled buckets after it.
+        rows = [
+            MetricValue(
+                id=uuid.uuid4(),
+                metric_definition_id=metric.id,
+                scan_config_id=None,
+                bucket=spike_bucket - timedelta(hours=age),
+                value=20.0,
+            )
+            for age in range(1, 60)
+        ]
+        rows.extend(
+            [
+                MetricValue(
+                    id=uuid.uuid4(),
+                    metric_definition_id=metric.id,
+                    scan_config_id=None,
+                    bucket=spike_bucket,
+                    value=400.0,
+                ),
+                MetricValue(
+                    id=uuid.uuid4(),
+                    metric_definition_id=metric.id,
+                    scan_config_id=None,
+                    bucket=spike_bucket + timedelta(hours=1),
+                    value=20.0,
+                ),
+                MetricValue(
+                    id=uuid.uuid4(),
+                    metric_definition_id=metric.id,
+                    scan_config_id=None,
+                    bucket=spike_bucket + timedelta(hours=2),
+                    value=20.0,
+                ),
+            ]
+        )
+        session.add_all(rows)
+        session.commit()
+        project_id, metric_id = project.id, metric.id
+
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 1}
+    with sync_session_factory() as session:
+        [delivery] = session.scalars(select(AlertDelivery)).all()
+        assert delivery.scan_config_id is None
+        [item] = session.scalars(select(AlertDeliveryItem)).all()
+        assert item.bucket == spike_bucket
+        assert session.get_one(MetricDefinition, metric_id).scoring_pending_since is None
+
+
+def test_late_sweep_respects_recovery_and_cooldown(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Late sweep closes recovered incidents (with PagerDuty resolve) and honours cooldown."""
+    project_id, metric_id, _rule_id, base, fact_sql = _seed_recent_alertable(
+        sync_session_factory,
+        monkeypatch,
+        "fact batch",
+        channel="pagerduty",
+        cooldown_minutes=60,
+    )
+    _collect("fact batch", metric_id)
+    with sync_session_factory() as session:
+        [state] = session.scalars(select(AlertRuleState)).all()
+        assert state.is_active is True
+        state.last_notified_at = datetime.now(UTC)
+        session.commit()
+
+    # Newer spike inside cooldown crashes before scoring -> sweep advances state without sending.
+    _set_adapter_values(
+        sync_session_factory,
+        monkeypatch,
+        "fact batch",
+        fact_sql,
+        [(base + timedelta(hours=1), 400.0), (base + timedelta(hours=2), 450.0)],
+        window=(base + timedelta(hours=1), base + timedelta(hours=3)),
+    )
+    real_score = metric_collect._score_and_alert
+    monkeypatch.setattr(
+        metric_collect,
+        "_score_and_alert",
+        lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(9)),
+    )
+    with pytest.raises(SystemExit):
+        _collect("fact batch", metric_id)
+    monkeypatch.setattr(metric_collect, "_score_and_alert", real_score)
+
+    _age_scoring_pending(sync_session_factory, metric_id)
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 1}
+    with sync_session_factory() as session:
+        assert len(session.scalars(select(AlertDelivery)).all()) == 1
+        [state] = session.scalars(select(AlertRuleState)).all()
+        assert state.is_active is True
+        assert state.last_anomaly_bucket == base + timedelta(hours=2)
+
+    # Recovery buckets crash before scoring -> sweep closes state and queues PagerDuty resolve.
+    _set_adapter_values(
+        sync_session_factory,
+        monkeypatch,
+        "fact batch",
+        fact_sql,
+        [
+            (base + timedelta(hours=3), 20.0),
+            (base + timedelta(hours=4), 20.0),
+        ],
+        window=(base + timedelta(hours=3), base + timedelta(hours=5)),
+    )
+    monkeypatch.setattr(
+        metric_collect,
+        "_score_and_alert",
+        lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(9)),
+    )
+    with pytest.raises(SystemExit):
+        _collect("fact batch", metric_id)
+    monkeypatch.setattr(metric_collect, "_score_and_alert", real_score)
+
+    _age_scoring_pending(sync_session_factory, metric_id)
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 1}
+    with sync_session_factory() as session:
+        [state] = session.scalars(select(AlertRuleState)).all()
+        assert state.is_active is False
+        assert state.closed_at is not None
+        resolves = session.scalars(
+            select(WorkerJob).where(WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name)
+        ).all()
+        assert len(resolves) == 1
+
+
+def test_scoring_preserves_a_concurrent_fresh_marker(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A marker committed by a newer collection survives an older pass."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+    real_score = metric_collect._score_and_alert
+    monkeypatch.setattr(
+        metric_collect,
+        "_score_and_alert",
+        lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(9)),
+    )
+    with pytest.raises(SystemExit):
+        _collect("sql", metric_id)
+    monkeypatch.setattr(metric_collect, "_score_and_alert", real_score)
+
+    _age_scoring_pending(sync_session_factory, metric_id)
+    fresh_marker = datetime.now(UTC)
+
+    # Simulate a concurrent collection committing a fresh marker after
+    # ``_score_and_alert`` snapshotted the stale marker under the lock: the older
+    # pass must NOT clear ``fresh_marker``. (Executed on ``session`` to avoid
+    # SQLite's single-writer file lock while exercising the exact conditional SQL.)
+    real_recalc = metrics_detect.recalculate_collected_metric_anomalies
+
+    def _concurrent_recollect(
+        session: Session, target_metric_id: uuid.UUID, *, now: datetime
+    ) -> int:
+        count = real_recalc(session, target_metric_id, now=now)
+        session.execute(
+            sa_update(MetricDefinition)
+            .where(MetricDefinition.id == target_metric_id)
+            .values(scoring_pending_since=fresh_marker)
+            .execution_options(synchronize_session=False)
+        )
+        return count
+
+    monkeypatch.setattr(
+        metric_collect, "recalculate_collected_metric_anomalies", _concurrent_recollect
+    )
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 1}
+    with sync_session_factory() as session:
+        metric = session.get_one(MetricDefinition, metric_id)
+        assert metric.scoring_pending_since == fresh_marker
+
+
+@pytest.mark.parametrize(
+    "guard",
+    ["inactive_org", "held_demo", "detection_off", "detect_metrics_off"],
+)
+def test_pending_scoring_sweep_respects_project_and_org_guards(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    guard: str,
+) -> None:
+    """Sweep skips suspended orgs, held demos, and projects with detection switched off."""
+    project_id, metric_id, _rule_id, _base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, "sql"
+    )
+    real_score = metric_collect._score_and_alert
+    monkeypatch.setattr(
+        metric_collect,
+        "_score_and_alert",
+        lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(9)),
+    )
+    with pytest.raises(SystemExit):
+        _collect("sql", metric_id)
+    monkeypatch.setattr(metric_collect, "_score_and_alert", real_score)
+    _age_scoring_pending(sync_session_factory, metric_id)
+
+    with sync_session_factory() as session:
+        project = session.get_one(Project, project_id)
+        if guard == "inactive_org":
+            org = Organization(
+                id=uuid.uuid4(),
+                name="Suspended",
+                slug=f"susp-{uuid.uuid4().hex[:6]}",
+                status=OrganizationStatus.suspended,
+            )
+            session.add(org)
+            session.flush()
+            project.organization_id = org.id
+        elif guard == "held_demo":
+            project.is_demo = True
+            project.demo_seeded_at = datetime.now(UTC) - timedelta(days=2)
+            project.demo_last_accessed_at = datetime.now(UTC) - timedelta(days=2)
+        elif guard == "detection_off":
+            settings_row = session.scalar(
+                select(ProjectAnomalySettings).where(
+                    ProjectAnomalySettings.project_id == project_id
+                )
+            )
+            assert settings_row is not None
+            settings_row.anomaly_detection_enabled = False
+        elif guard == "detect_metrics_off":
+            settings_row = session.scalar(
+                select(ProjectAnomalySettings).where(
+                    ProjectAnomalySettings.project_id == project_id
+                )
+            )
+            assert settings_row is not None
+            settings_row.detect_metrics = False
+        session.commit()
+
+    _clear_pending_scoring_jobs()
+    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
+    metrics_schedule.check_metric_definitions_due.run()
+    assert _pending_scoring_jobs() == []
+
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 0}
+    with sync_session_factory() as session:
+        assert session.scalars(select(AlertDelivery)).all() == []
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_demo_build_crash_never_marks_scoring_pending(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """Demo builds collect with dispatch_alerts=False and never leave a sweepable marker."""
+    project_id, metric_id, _rule_id, base, _sql = _seed_recent_alertable(
+        sync_session_factory, monkeypatch, kind
+    )
+    real_score = metric_collect._score_and_alert
+    monkeypatch.setattr(
+        metric_collect,
+        "_score_and_alert",
+        lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(9)),
+    )
+    window = (base, base + timedelta(hours=2))
+    with sync_session_factory() as session, pytest.raises(SystemExit):
+        demo_pipeline._collect_metrics(session, [metric_id], kinds=None, window=window)
+    monkeypatch.setattr(metric_collect, "_score_and_alert", real_score)
+
+    with sync_session_factory() as session:
+        metric = session.get_one(MetricDefinition, metric_id)
+        assert metric.scoring_pending_since is None
+
+    _clear_pending_scoring_jobs()
+    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
+    metrics_schedule.check_metric_definitions_due.run()
+    assert metric_collect.score_pending_project_metrics.run(str(project_id)) == {"scored": 0}
+    assert _pending_scoring_jobs() == []
+    with sync_session_factory() as session:
+        assert session.scalars(select(AlertDelivery)).all() == []
+
+
+def test_event_composition_never_sets_scoring_pending_marker(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """event_composition relies on its scan for scoring and never stamps scoring_pending_since."""
+    base = _recent_anchor()
+    with sync_session_factory() as session:
+        project, source = _seed_project_and_ds(session)
+        config = ScanConfig(
+            id=uuid.uuid4(),
+            data_source_id=source.id,
+            project_id=project.id,
+            name="Hourly Scan",
+            base_query="SELECT time, event_name FROM events",
+            time_column="time",
+            cardinality_threshold=100,
+            interval="1h",
+        )
+        et = EventType(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="page",
+            display_name="Page",
+            description="",
+        )
+        session.add_all([config, et])
+        session.flush()
+        ev = Event(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            event_type_id=et.id,
+            name="signup",
+            description="",
+            status="implemented",
+        )
+        session.add(ev)
+        session.flush()
+        session.add(
+            EventMetric(
+                id=uuid.uuid4(),
+                scan_config_id=config.id,
+                event_id=ev.id,
+                event_type_id=None,
+                bucket=base,
+                count=20,
+            )
+        )
+        comp = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="comp-no-marker",
+            display_name="Comp",
+            kind=MetricKind.event_composition,
+            composition=MetricComposition.single,
+            numerator_event_id=ev.id,
+            config={},
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+        )
+        session.add(comp)
+        session.commit()
+        comp_id = comp.id
+
+    _patch(monkeypatch, sync_session_factory, _BatchAdapter(spec_values={}))
+    metric_collect.collect_metric_definitions.run(str(comp_id))
+
+    with sync_session_factory() as session:
+        assert session.get_one(MetricDefinition, comp_id).scoring_pending_since is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "action",
+    ["archive", "unmonitor", "delete", "bulk_archive", "bulk_unmonitor", "definition_change"],
+)
+async def test_archiving_unmonitoring_deleting_or_redefining_clears_scoring_pending_marker(
+    action: str,
+) -> None:
+    """Lifecycle mutations clear scoring_pending_since so a metric cannot alert later."""
+    stale = datetime.now(UTC) - metric_collect.SCORING_PENDING_STALE_AFTER - timedelta(minutes=5)
+    slug = f"clear-pending-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(id=uuid.uuid4(), name="P", slug=slug, description="")
+        session.add(project)
+        await session.flush()
+        metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="m-pending",
+            display_name="Pending",
+            kind=MetricKind.sql,
+            config={},
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+            anomaly_detection_enabled=True,
+            scoring_pending_since=stale,
+        )
+        event_type = EventType(
+            id=uuid.uuid4(), project_id=project.id, name="page", display_name="Page", description=""
+        )
+        session.add_all([metric, event_type])
+        await session.commit()
+        metric_id, event_type_id = metric.id, event_type.id
+
+    async with TestSessionLocal() as session:
+        if action == "archive":
+            await metric_definition_service.update_metric_definition(
+                session, slug, metric_id, MetricDefinitionUpdate(status=MetricStatus.archived)
+            )
+        elif action == "unmonitor":
+            await metric_definition_service.update_metric_definition(
+                session, slug, metric_id, MetricDefinitionUpdate(anomaly_detection_enabled=False)
+            )
+        elif action == "delete":
+            await metric_definition_service.delete_metric_definition(session, slug, metric_id)
+        elif action == "definition_change":
+            await metric_definition_service.update_metric_definition(
+                session,
+                slug,
+                metric_id,
+                MetricDefinitionUpdate(
+                    definition=EventCompositionMetricDefinition(
+                        kind=MetricKind.event_composition,
+                        composition=MetricComposition.single,
+                        numerator_event_type_id=event_type_id,
+                    )
+                ),
+            )
+        elif action == "bulk_archive":
+            await metric_definition_service.bulk_update_metric_definitions(
+                session,
+                slug,
+                MetricDefinitionBulkUpdate(metric_ids=[metric_id], status=MetricStatus.archived),
+            )
+        elif action == "bulk_unmonitor":
+            await metric_definition_service.bulk_update_metric_definitions(
+                session,
+                slug,
+                MetricDefinitionBulkUpdate(metric_ids=[metric_id], anomaly_detection_enabled=False),
+            )
+
+    async with TestSessionLocal() as session:
+        reloaded = await session.get(MetricDefinition, metric_id)
+        if action == "delete":
+            assert reloaded is None
+        else:
+            assert reloaded is not None
+            assert reloaded.scoring_pending_since is None
+
+
+def test_scoring_pending_column_is_not_exposed_in_api_schemas() -> None:
+    """scoring_pending_since is internal worker state, never part of API responses."""
+    for schema in (
+        MetricDefinitionResponse,
+        MetricDefinitionDetailResponse,
+        MetricDefinitionListItem,
+    ):
+        assert "scoring_pending_since" not in schema.model_fields

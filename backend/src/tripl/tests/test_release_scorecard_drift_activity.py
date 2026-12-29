@@ -12,7 +12,7 @@ from tripl.models.event import Event
 from tripl.models.property_drift import PropertyDrift, PropertyDriftScan
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.tests._plan_branches import _seed_plan
 from tripl.tests._release_scorecard import (
     GO_LIVE_HOUR,
@@ -89,7 +89,10 @@ async def test_contract_note_follows_drift_activity(
         elif kind == "value_drift":
             session.add(
                 VariableValueDrift(
-                    observed_values=["x"], scan_config_id=scan, **context, **lifecycle
+                    observed_values=["x"],
+                    scans=[VariableValueDriftScan(scan_config_id=scan)],
+                    **context,
+                    **lifecycle,
                 )
             )
         else:

@@ -87,7 +87,7 @@ from tripl.models.user_session import UserSession
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.models.worker_queue import WorkerHeartbeat, WorkerJob, WorkerScheduleRow
 
 __all__ = [
@@ -189,6 +189,7 @@ __all__ = [
     "VariableEventValueOverride",
     "VariableValue",
     "VariableValueDrift",
+    "VariableValueDriftScan",
     "PropertyDrift",
     "PropertyDriftScan",
     "WorkerHeartbeat",

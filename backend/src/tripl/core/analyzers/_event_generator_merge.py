@@ -23,6 +23,12 @@ from tripl.core.analyzers._event_identity import (
     insert_event_claiming_identity,
     scan_identity_winner_order,
 )
+from tripl.core.drift_ownership import (
+    PROPERTY_DRIFT_SCANS,
+    VALUE_DRIFT_SCANS,
+    absorb_drift_scans,
+    merge_observed_values,
+)
 from tripl.models.alert_delivery_item import AlertDeliveryItem, trim_scope_name
 from tripl.models.domain_enums import FieldDefinitionType
 from tripl.models.event import Event
@@ -37,7 +43,8 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
-from tripl.models.property_drift import PropertyDrift, PropertyDriftScan
+from tripl.models.property_drift import PropertyDrift
+from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
@@ -590,13 +597,14 @@ def _move_variable_event_overrides(session: Session, *, source: Event, target: E
 
 
 def _move_variable_value_drifts(session: Session, *, source: Event, target: Event) -> None:
-    """Carry variable value-drift triage onto ``target`` before delete.
+    """Carry variable value-drift triage and scan ownership onto ``target`` before delete.
 
     Preserves ``accepted``/``snoozed``/``false_positive`` decisions; target wins
-    on ``uq_variable_value_drift_context`` ``(variable_id, event_id)``.
+    on ``uq_variable_value_drift_context`` ``(variable_id, event_id)`` while
+    absorbing ``source``'s owning scan rows and values so neither scan loses ownership.
     """
-    claimed = {
-        row.variable_id
+    target_by_var = {
+        row.variable_id: row
         for row in session.execute(
             select(VariableValueDrift).where(VariableValueDrift.event_id == target.id)
         ).scalars()
@@ -604,11 +612,19 @@ def _move_variable_value_drifts(session: Session, *, source: Event, target: Even
     for drift in session.execute(
         select(VariableValueDrift).where(VariableValueDrift.event_id == source.id)
     ).scalars():
-        if drift.variable_id in claimed:
+        winner = target_by_var.get(drift.variable_id)
+        if winner is not None:
+            absorb_drift_scans(winner, drift, VALUE_DRIFT_SCANS)
+            # An accepted row's values are what was accepted, not evidence.
+            if winner.status != SCHEMA_DRIFT_STATUS_ACCEPTED:
+                winner.observed_values = merge_observed_values(
+                    winner.observed_values, drift.observed_values
+                )
+                winner.detected_at = max(winner.detected_at, drift.detected_at)
             session.delete(drift)
             continue
         drift.event_id = target.id
-        claimed.add(drift.variable_id)
+        target_by_var[drift.variable_id] = drift
 
 
 def _move_property_drifts(session: Session, *, source: Event, target: Event) -> None:
@@ -629,20 +645,7 @@ def _move_property_drifts(session: Session, *, source: Event, target: Event) -> 
         key = (drift.variable_id, drift.kind)
         winner = target_by_key.get(key)
         if winner is not None:
-            winner_scans = {scan.scan_config_id: scan for scan in winner.scans}
-            for scan in list(drift.scans):
-                existing = winner_scans.get(scan.scan_config_id)
-                if existing is not None:
-                    if scan.last_seen_at > existing.last_seen_at:
-                        existing.last_seen_at = scan.last_seen_at
-                else:
-                    winner.scans.append(
-                        PropertyDriftScan(
-                            property_drift_id=winner.id,
-                            scan_config_id=scan.scan_config_id,
-                            last_seen_at=scan.last_seen_at,
-                        )
-                    )
+            absorb_drift_scans(winner, drift, PROPERTY_DRIFT_SCANS)
             session.delete(drift)
             continue
         drift.event_id = target.id

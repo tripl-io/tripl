@@ -1,7 +1,8 @@
 """Detect observed variable values outside documented allowed-value lists.
 
 Runs inside ``generate_events`` after variable contexts are saved, upserting
-``VariableValueDrift`` rows keyed on ``(variable_id, event_id)``.
+``VariableValueDrift`` rows keyed on ``(variable_id, event_id)``. Each scan stores the
+values it saw in ``variable_value_drift_scans``; the drift row joins them.
 
 ``accepted`` rows freeze so new novel values cannot be silently absorbed: a scan
 reopens the row if any novel value falls outside ``observed_values`` intersected
@@ -14,21 +15,31 @@ are never reopened by a scan.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime
 from decimal import Context, Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from tripl.core.analyzers._event_generator_variables import PendingVariableContexts
-from tripl.core.bulk_rows import Excluded, upsert
+from tripl.core.bulk_rows import upsert
+from tripl.core.drift_activity import retention_cutoff
+from tripl.core.drift_ownership import (
+    VALUE_DRIFT_SCANS,
+    ValueSighting,
+    joined_values,
+    load_value_sightings,
+    merge_observed_values,
+    record_drift_owners,
+    rest_drift_on,
+)
 from tripl.core.id_chunks import chunked
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 
 NOVEL_VALUE_SAMPLE_LIMIT = 20
 
@@ -104,22 +115,57 @@ def _accepted_sets_by_pair(
     }
 
 
+def _settle_sightings(
+    session: Session,
+    drift_id: uuid.UUID,
+    sightings: Iterable[ValueSighting],
+    *,
+    documented: Collection[str],
+    kind: str | None,
+) -> list[ValueSighting]:
+    """Drop documented values from ``sightings``, and scans left with none as owners.
+
+    Returns what is left, in the order given.
+    """
+    left: list[ValueSighting] = []
+    for sighting in sightings:
+        values = [
+            value
+            for value in sighting.observed_values
+            if canonical_value(value, kind) not in documented
+        ]
+        row = (
+            VariableValueDriftScan.variable_value_drift_id == drift_id,
+            VariableValueDriftScan.scan_config_id == sighting.scan_config_id,
+        )
+        if not values:
+            session.execute(delete(VariableValueDriftScan).where(*row))
+            continue
+        if values != sighting.observed_values:
+            session.execute(
+                update(VariableValueDriftScan).where(*row).values(observed_values=values)
+            )
+        left.append(sighting._replace(observed_values=values))
+    return left
+
+
 def _clear_documented_drifts(
     session: Session,
     *,
     project_id: uuid.UUID,
     contracts: Mapping[tuple[uuid.UUID, uuid.UUID], tuple[list[str], str | None]],
 ) -> None:
-    """Delete untriaged open rows whose stored values all satisfy the pair's own list.
+    """Drop values documented since from untriaged open rows, and rows left with none.
 
-    ``contracts`` maps a pair to its documented list and comparison kind; an empty
-    list is no contract. A value missing from this run is no evidence: a run reads
-    one window, and a deleted row comes back as a new incident past its cooldown.
+    Every owning scan's stored values are judged, so a row stays while another scan
+    has an undocumented one. ``contracts`` maps a pair to its documented list and
+    comparison kind; an empty list is no contract. A value missing from this run is no
+    evidence: a run reads one window, and a deleted row comes back as a new incident
+    past its cooldown.
     """
     if not contracts:
         return
-    settled_ids: list[uuid.UUID] = []
-    for row_id, variable_id, event_id, observed in session.execute(
+    rows = session.execute(
         select(
             VariableValueDrift.id,
             VariableValueDrift.variable_id,
@@ -132,18 +178,87 @@ def _clear_documented_drifts(
             VariableValueDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
             VariableValueDrift.resolution_note.is_(None),
         )
-    ).all():
+    ).all()
+    sightings_by_drift = load_value_sightings(session, [row.id for row in rows])
+    settled_ids: list[uuid.UUID] = []
+    for row_id, variable_id, event_id, observed in rows:
         contract = contracts.get((variable_id, event_id))
         if contract is None:
             continue
-        documented, kind = contract
-        allowed = {canonical_value(value, kind) for value in documented}
-        if not documented or all(
-            canonical_value(value, kind) in allowed for value in observed or []
+        own_list, kind = contract
+        documented = {canonical_value(value, kind) for value in own_list}
+        sightings = sightings_by_drift.get(row_id, [])
+        if not own_list:
+            settled_ids.append(row_id)
+        elif not sightings:
+            # No scan owns the row, so its own values are all the evidence there is.
+            if all(canonical_value(value, kind) in documented for value in observed or []):
+                settled_ids.append(row_id)
+        elif all(
+            canonical_value(value, kind) in documented
+            for sighting in sightings
+            for value in sighting.observed_values
         ):
             settled_ids.append(row_id)
+        else:
+            left = _settle_sightings(session, row_id, sightings, documented=documented, kind=kind)
+            if left != sightings:
+                rest_drift_on(session, row_id, left)
     for batch in chunked(settled_ids):
         session.execute(delete(VariableValueDrift).where(VariableValueDrift.id.in_(batch)))
+
+
+def _record_sightings(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
+    novel_by_pair: Mapping[tuple[uuid.UUID, uuid.UUID], list[str]],
+    documented_by_pair: Mapping[tuple[uuid.UUID, uuid.UUID], tuple[Collection[str], str | None]],
+    now: datetime,
+) -> None:
+    """Store this scan's values as its own and join every current scan's on the drift row.
+
+    Call after the upsert of the drift rows: a concurrent scan inserting the same pair
+    keeps its own id, so the ids are read back rather than taken from the insert.
+    """
+    drift_ids: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]] = {}
+    for batch in chunked(list(novel_by_pair), 500):
+        for drift_id, variable_id, event_id in session.execute(
+            select(
+                VariableValueDrift.id, VariableValueDrift.variable_id, VariableValueDrift.event_id
+            ).where(
+                VariableValueDrift.project_id == project_id,
+                tuple_(VariableValueDrift.variable_id, VariableValueDrift.event_id).in_(batch),
+            )
+        ).all():
+            drift_ids[drift_id] = (variable_id, event_id)
+    record_drift_owners(
+        session,
+        VALUE_DRIFT_SCANS,
+        drift_ids=drift_ids,
+        scan_config_id=scan_config_id,
+        seen_at=now,
+        observed_values={drift_id: novel_by_pair[pair] for drift_id, pair in drift_ids.items()},
+    )
+    cutoff = retention_cutoff(now)
+    for drift_id, sightings in load_value_sightings(session, list(drift_ids)).items():
+        pair = drift_ids[drift_id]
+        documented, kind = documented_by_pair[pair]
+        others = _settle_sightings(
+            session,
+            drift_id,
+            [sighting for sighting in sightings if sighting.scan_config_id != scan_config_id],
+            documented=documented,
+            kind=kind,
+        )
+        joined = merge_observed_values(novel_by_pair[pair], joined_values(others, cutoff))
+        if joined != novel_by_pair[pair]:
+            session.execute(
+                update(VariableValueDrift)
+                .where(VariableValueDrift.id == drift_id)
+                .values(observed_values=joined)
+            )
 
 
 def detect_variable_value_drifts(
@@ -249,10 +364,17 @@ def detect_variable_value_drifts(
 
     rows: list[dict[str, Any]] = []
     reopen_ids: list[uuid.UUID] = []
+    # What clears another scan's stored values on a row this run writes.
+    documented_by_pair: dict[tuple[uuid.UUID, uuid.UUID], tuple[Collection[str], str | None]] = {}
     now = datetime.now(UTC)
     for (variable_id, event_id), novel in novel_by_pair.items():
         if not novel:
             continue
+        own_list, contract_kind = contracts[(variable_id, event_id)]
+        documented_by_pair[(variable_id, event_id)] = (
+            {canonical_value(value, contract_kind) for value in own_list},
+            contract_kind,
+        )
         accepted = accepted_by_pair.get((variable_id, event_id))
         if accepted is not None:
             drift_id, accepted_values = accepted
@@ -267,13 +389,17 @@ def detect_variable_value_drifts(
                 # evidence (and its retention clock) stay frozen at acceptance.
                 continue
             reopen_ids.append(drift_id)
+            # A value the acceptance settled stays settled for every scan.
+            documented_by_pair[(variable_id, event_id)] = (
+                resolved_by_pair[(variable_id, event_id)],
+                pair_kind,
+            )
         rows.append(
             {
                 "id": uuid.uuid4(),
                 "project_id": project_id,
                 "variable_id": variable_id,
                 "event_id": event_id,
-                "scan_config_id": scan_config_id,
                 "observed_values": novel[:NOVEL_VALUE_SAMPLE_LIMIT],
                 "detected_at": now,
             }
@@ -281,19 +407,24 @@ def detect_variable_value_drifts(
     if not rows:
         return 0
 
-    def _refresh(excluded: Excluded) -> dict[str, Any]:
-        # The incoming ``scan_config_id`` wins: detection and dispatch run in the
-        # same task for the same config, and the alert query filters on this
-        # column. COALESCE so a caller without a config cannot blank it.
-        return {
-            "observed_values": excluded["observed_values"],
-            "detected_at": excluded["detected_at"],
-            "scan_config_id": func.coalesce(
-                excluded["scan_config_id"], VariableValueDrift.scan_config_id
-            ),
-        }
+    upsert(
+        session,
+        VariableValueDrift,
+        rows,
+        keys=["variable_id", "event_id"],
+        update=["observed_values", "detected_at"],
+    )
 
-    upsert(session, VariableValueDrift, rows, keys=["variable_id", "event_id"], update=_refresh)
+    _record_sightings(
+        session,
+        project_id=project_id,
+        scan_config_id=scan_config_id,
+        novel_by_pair={
+            (row["variable_id"], row["event_id"]): row["observed_values"] for row in rows
+        },
+        documented_by_pair=documented_by_pair,
+        now=now,
+    )
 
     if reopen_ids:
         # The upsert just replaced the evidence with values the acceptance does

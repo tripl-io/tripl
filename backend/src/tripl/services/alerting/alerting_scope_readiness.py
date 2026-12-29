@@ -14,13 +14,14 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.drift_activity import ACTIVE_DRIFT_STATUSES, retention_cutoff
+from tripl.core.drift_ownership import VALUE_DRIFT_SCANS, current_owner_clause
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.variable_value_drift import VariableValueDrift, VariableValueDriftScan
 from tripl.schemas.alerting import AlertScopeReadiness
 
 
@@ -92,7 +93,7 @@ async def load_scope_readiness(
     )
     # Existing drift rows survive emptying documented value lists, so check them
     # with ``load_variable_value_drift_candidates``'s filters (active status,
-    # retention cutoff, live scan config, non-excluded variable). Snooze expiry
+    # retention cutoff, current owning scan, non-excluded variable). Snooze expiry
     # is omitted intentionally because readiness asks "ever", not "right now".
     cutoff = retention_cutoff()
     value_drift_collected = (
@@ -101,9 +102,15 @@ async def load_scope_readiness(
         .join(Variable, Variable.id == VariableValueDrift.variable_id)
         .where(
             VariableValueDrift.project_id == project_id,
-            VariableValueDrift.scan_config_id.in_(
-                sa.select(ScanConfig.id).where(ScanConfig.project_id == project_id)
-            ),
+            sa.select(sa.literal(1))
+            .select_from(VariableValueDriftScan)
+            .join(ScanConfig, ScanConfig.id == VariableValueDriftScan.scan_config_id)
+            .where(
+                VariableValueDriftScan.variable_value_drift_id == VariableValueDrift.id,
+                ScanConfig.project_id == project_id,
+                current_owner_clause(VALUE_DRIFT_SCANS),
+            )
+            .exists(),
             Variable.excluded_from_scans.is_(False),
             VariableValueDrift.status.in_(ACTIVE_DRIFT_STATUSES),
             VariableValueDrift.detected_at >= cutoff,
