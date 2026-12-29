@@ -11,7 +11,7 @@ lowest-level consumer is replaced by a recorder:
 * ``scan.run_scan``: the row limit handed to the warehouse analyzer;
 * ``metrics.collect_metrics``: the scan and metrics row limits handed to the
   catalog sync;
-* ``alerts_digest`` (weekly plan digest and sunset alert): the SMTP relay,
+* ``alerts_digest`` (weekly plan digest): the SMTP relay,
   password and sender handed to the mail sender, per project;
 * ``alert_owner_notify.notify_owners`` (worker) and
   ``alert_owner_notify_service`` (manual "Notify owners"): the same, for the
@@ -348,18 +348,9 @@ def _email_destination(session: Session, project: Project) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("task_name", "builder_name"),
-    [
-        ("send_weekly_plan_digest", "_build_plan_digest_message"),
-        ("check_deprecated_sunset_events", "_build_sunset_alert_message"),
-    ],
-)
 def test_digests_use_each_projects_organization_relay(
     worker_db: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
-    task_name: str,
-    builder_name: str,
 ) -> None:
     with worker_db() as session:
         for org_id, slug in (
@@ -372,10 +363,12 @@ def test_digests_use_each_projects_organization_relay(
 
     sent: list[dict[str, Any]] = []
     set_worker_session_factory(worker_db)
-    monkeypatch.setattr(alerts_digest, builder_name, lambda *a, **k: "A synthetic digest body")
+    monkeypatch.setattr(
+        alerts_digest, "_build_plan_digest_message", lambda *a, **k: "A synthetic digest body"
+    )
     monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
 
-    result = getattr(alerts_digest, task_name).run()
+    result = alerts_digest.send_weekly_plan_digest.run()
 
     assert result["failed"] == 0
     assert result["sent"] == 3

@@ -52,7 +52,6 @@ from tripl.tests._alert_world import _retry_from_inbox, _seed_telegram_length_ca
 from tripl.worker.tasks import alerts
 from tripl.worker.tasks.alerts import TELEGRAM_DELIVERED_ITEM_IDS_KEY, _claim_delivery
 from tripl.worker.tasks.alerts_digest import (
-    DIGEST_SUBJECT_TITLE,
     _send_digest_to_destination,
 )
 from tripl.worker.tasks.alerts_messages import RenderRequest
@@ -1343,10 +1342,9 @@ def test_the_weekly_digest_sends_from_a_display_name_default_from(
     """The second real send path, and the one where the failure was invisible.
 
     ``alerts_digest._send_digest_to_destination`` carried its own copy of the
-    strict check, and it serves the weekly plan digest and the sunset alert.
-    Both callers wrap it in ``except Exception`` -> ``logger.warning``
-    (alerts_digest.py), so a display-name Default From did not surface as a
-    failed delivery anywhere in the product: the digests simply stopped
+    strict check. The weekly plan digest wraps it in ``except Exception`` ->
+    ``logger.warning`` (alerts_digest.py), so a display-name Default From did not surface as a
+    failed delivery anywhere in the product: the digest simply stopped
     arriving, every week, and said so only in the worker log.
 
     Restore ``validate_email_address`` on that line and the first half raises
@@ -1354,7 +1352,7 @@ def test_the_weekly_digest_sends_from_a_display_name_default_from(
     ``sent`` empty. Delete the line instead and the second half goes red.
 
     Called directly rather than through a task because the destination and the
-    settings are the whole input — both callers do nothing to either but read
+    settings are the whole input — the task does nothing to either but read
     them out of a SELECT this test does not need.
     """
     sent: list[dict[str, object]] = []
@@ -1366,7 +1364,6 @@ def test_the_weekly_digest_sends_from_a_display_name_default_from(
         message="Weekly tripl digest for Checkout",
         project=project,
         email_config=_email_config(_DISPLAY_NAME_FROM),
-        subject_title=DIGEST_SUBJECT_TITLE,
     )
 
     assert len(sent) == 1, "the weekly digest never reached the transport"
@@ -1381,7 +1378,6 @@ def test_the_weekly_digest_sends_from_a_display_name_default_from(
             message="Weekly tripl digest for Checkout",
             project=project,
             email_config=_email_config("not-an-address"),
-            subject_title=DIGEST_SUBJECT_TITLE,
         )
 
     assert len(sent) == 1, "a From: address with no @-sign was handed to SMTP"

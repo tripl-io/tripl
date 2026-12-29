@@ -120,8 +120,8 @@ readers).
 :::note
 In a **plain** Slack message `&`, `<` and `>` are escaped, so text such as
 `<!channel>` or `<@U123>` in an event name or a sampled value shows as literal
-text instead of pinging anyone. That includes the weekly digest and sunset
-alerts. A custom plain template that deliberately contains Slack syntax such as
+text instead of pinging anyone. That includes the weekly digest. A custom plain
+template that deliberately contains Slack syntax such as
 `<!here>` shows it literally too; use the **Slack mrkdwn** format for deliberate
 Slack markup. In mrkdwn messages a `|` in a link URL is sent as `%7C`. A plain
 message that is over 40,000 characters after escaping is cut at a line break and
@@ -817,12 +817,11 @@ received it — a duplicate is preferable to believing an alert was delivered wh
 it was not.
 :::
 
-Enabled **Slack** and **Email** destinations on a real project also receive two
-scheduled messages that no rule controls: the **weekly plan digest**, and a
-**daily notice naming deprecated events that are still receiving data** past the
-sunset date the plan gave them. A demo project's destinations receive neither,
-because a demo project is zero-egress — the worker leaves it out for the same
-reason the API refuses it a real destination.
+Enabled **Slack** and **Email** destinations on a real project also receive the
+**weekly plan digest**, a scheduled message that no rule controls. A demo
+project's destinations never receive it, because a demo project is zero-egress —
+the worker leaves it out for the same reason the API refuses it a real
+destination.
 
 Each Slack or email destination has its own **Also send the weekly digest
 here** checkbox in its dialog, on by default. Turn it off for a channel that
@@ -839,21 +838,17 @@ changes the former digest behavior, which counted metric anomalies by when
 their rows were written (`created_at`); totals around backfills may therefore
 differ from earlier weekly digests.
 
-The sunset notice is the digest's "deprecated events still receiving data"
-count expanded into named events, each with its sunset date and how many events
-it received in the last 24 hours. Both read the open `sunset_overdue` findings
-of the daily [sunset watch](feature-reference.md#sunset-watch), so the count
-and the list always agree with each other and with the catalog's lifecycle
-warnings. The sunset watch checks the **main** plan branch only, so an open
-working branch never makes an event appear twice. The notice keeps no memory of
-what it has already said: the same list arrives every day until someone retires
-the event or stops the data reaching it. Once an event has received no data for
-24 hours, the next daily check closes its finding and the notice stops naming
-it. Data still flowing into an event the plan retired is a standing condition,
-not a moment. A project with nothing overdue is sent nothing.
+The weekly digest also carries the "Deprecated events still receiving data"
+count, read from open `sunset_overdue` findings of the daily
+[sunset watch](feature-reference.md#sunset-watch) on the **main** plan branch
+(also surfaced on the Events catalog, each event's page, and in-app lifecycle
+notifications). To receive alerts naming overdue deprecated events or silent
+successors in Slack, email, or any other destination, enable **Lifecycle**
+(`include_lifecycle`) on an alert rule — see [Lifecycle alerts](#lifecycle).
 
-Both messages are destination-level and independent of routing rules; disable
-the destination if it should receive neither alerts nor either of them.
+The weekly digest is destination-level and independent of routing rules; turn
+off **Also send the weekly digest here** to stop it while keeping alerts, or
+disable the destination to stop both.
 
 ## Rules — what fires an alert
 

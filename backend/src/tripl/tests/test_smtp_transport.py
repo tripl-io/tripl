@@ -134,22 +134,15 @@ def test_the_schema_literal_names_exactly_the_modes_the_transport_dispatches_on(
     assert set(get_args(SmtpSecurity)) == set(SMTP_SECURITY_MODES)
 
 
-@pytest.mark.parametrize(
-    ("use_tls", "expected"),
-    [(True, SMTP_SECURITY_STARTTLS), (False, SMTP_SECURITY_NONE)],
-)
-def test_an_instance_that_never_heard_of_smtp_security_keeps_its_old_behaviour(
-    use_tls: bool, expected: str
-) -> None:
-    assert Settings(smtp_use_tls=use_tls, smtp_security="").resolved_smtp_security() == expected
+def test_unset_or_empty_smtp_security_defaults_to_starttls() -> None:
+    assert Settings().smtp_security == SMTP_SECURITY_STARTTLS
+    assert Settings(smtp_security="").smtp_security == SMTP_SECURITY_STARTTLS
+    assert Settings(smtp_security="  ").smtp_security == SMTP_SECURITY_STARTTLS
 
 
-def test_an_explicit_mode_wins_over_the_deprecated_boolean() -> None:
-    resolved = Settings(
-        smtp_use_tls=False, smtp_security=SMTP_SECURITY_IMPLICIT_TLS
-    ).resolved_smtp_security()
-
-    assert resolved == SMTP_SECURITY_IMPLICIT_TLS
+def test_explicit_smtp_security_mode_is_normalized() -> None:
+    assert Settings(smtp_security=" IMPLICIT_TLS ").smtp_security == SMTP_SECURITY_IMPLICIT_TLS
+    assert Settings(smtp_security="none").smtp_security == SMTP_SECURITY_NONE
 
 
 def test_a_misspelled_mode_is_refused_at_startup() -> None:
@@ -167,18 +160,8 @@ async def test_a_fresh_instance_reports_the_mode_as_a_default_not_a_delivery(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The badge has to say "Default" when nothing delivered the value.
-
-    ``smtp_security``'s class default is the empty string — "ask the deprecated
-    boolean" — while what the operator is shown is the answer, ``starttls``.
-    Comparing the two naively badges an untouched instance "Env" and credits a
-    variable nobody set.
-
-    Both fields are pinned so the assertion does not depend on whatever the
-    developer's shell happens to export, the way the AI-section test does.
-    """
-    monkeypatch.setattr(settings, "smtp_security", "")
-    monkeypatch.setattr(settings, "smtp_use_tls", True)
+    """Default STARTTLS reports ``default``; a non-default env mode reports ``env``."""
+    monkeypatch.setattr(settings, "smtp_security", SMTP_SECURITY_STARTTLS)
 
     response = await client.get("/api/v1/platform/settings")
     assert response.status_code == 200
@@ -186,8 +169,14 @@ async def test_a_fresh_instance_reports_the_mode_as_a_default_not_a_delivery(
 
     assert payload["email"]["smtp_security"] == SMTP_SECURITY_STARTTLS
     assert payload["sources"]["email.smtp_security"] == "default"
-    # The replaced boolean is gone from the contract entirely, not merely hidden.
-    assert "smtp_use_tls" not in payload["email"]
+
+    monkeypatch.setattr(settings, "smtp_security", SMTP_SECURITY_IMPLICIT_TLS)
+    env_response = await client.get("/api/v1/platform/settings")
+    assert env_response.status_code == 200
+    env_payload = env_response.json()
+
+    assert env_payload["email"]["smtp_security"] == SMTP_SECURITY_IMPLICIT_TLS
+    assert env_payload["sources"]["email.smtp_security"] == "env"
 
 
 @pytest.mark.asyncio

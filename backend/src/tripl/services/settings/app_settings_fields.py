@@ -74,8 +74,6 @@ EMAIL_FIELDS = (
     "smtp_port",
     "smtp_username",
     "smtp_password",
-    # Sole transport-security setting; ``smtp_use_tls`` is a deprecated env
-    # fallback only and is intentionally omitted here.
     "smtp_security",
     "smtp_from_address",
 )

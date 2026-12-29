@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl import extensions
 from tripl.core.adapters.settings import SSLKEY_STORAGE_KEY
 from tripl.models import Base
-from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, TRACKER_DEFAULTS_KEY
+from tripl.models.app_setting import SERVICE_SETTINGS_KEY, TRACKER_DEFAULTS_KEY
 from tripl.services.orgs.org_tracker_defaults_service import SECRET_FIELDS as TRACKER_SECRET_FIELDS
 from tripl.services.settings.app_settings_fields import SECRET_FIELDS as SETTINGS_SECRET_FIELDS
 
@@ -85,14 +85,14 @@ CORE_SLOTS: tuple[SecretSlot, ...] = (
     JsonSecret(
         "data_sources", "extra_params", frozenset({SSLKEY_STORAGE_KEY}), label=SSLKEY_STORAGE_KEY
     ),
-    # Operator and org settings overrides, plus any legacy ``ai`` document.
+    # Operator and org settings overrides.
     JsonSecret(
         "app_settings",
         "value",
         SETTINGS_SECRET_FIELDS,
         label="settings",
         where_column="key",
-        where_values=frozenset({SERVICE_SETTINGS_KEY, AI_SETTINGS_KEY}),
+        where_values=frozenset({SERVICE_SETTINGS_KEY}),
     ),
     # An organization's issue-tracker defaults.
     JsonSecret(

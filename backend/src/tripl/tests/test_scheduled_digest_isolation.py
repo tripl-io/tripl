@@ -1,4 +1,4 @@
-"""One project's broken digest or sunset message does not stop the other projects'."""
+"""One project's broken weekly digest does not stop the other projects'."""
 
 from __future__ import annotations
 
@@ -11,22 +11,15 @@ from sqlalchemy.orm import Session, sessionmaker
 import tripl.worker.app  # noqa: F401  (registers the tasks first)
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
-from tripl.worker.tasks.alerts import check_deprecated_sunset_events, send_weekly_plan_digest
+from tripl.worker.tasks.alerts import send_weekly_plan_digest
 
 _DIGEST = "tripl.worker.tasks.alerts_digest"
-_TASKS = [
-    (send_weekly_plan_digest, "_build_plan_digest_message"),
-    (check_deprecated_sunset_events, "_build_sunset_alert_message"),
-]
 
 
-@pytest.mark.parametrize(("task", "builder"), _TASKS)
 @pytest.mark.parametrize("broken", ["Alpha", "Beta", "Gamma"])
 def test_a_failed_build_costs_only_its_own_project(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
-    task: object,
-    builder: str,
     broken: str,
 ) -> None:
     with sync_session_factory() as session:
@@ -61,10 +54,10 @@ def test_a_failed_build_costs_only_its_own_project(
     def send(*, destination: AlertDestination, message: str, **_: object) -> None:
         reached.append(destination.name)
 
-    monkeypatch.setattr(f"{_DIGEST}.{builder}", build)
+    monkeypatch.setattr(f"{_DIGEST}._build_plan_digest_message", build)
     monkeypatch.setattr(f"{_DIGEST}._send_digest_to_destination", send)
 
-    result = task.run()  # type: ignore[attr-defined]
+    result = send_weekly_plan_digest.run()
 
     healthy = [name for name in ("Alpha", "Beta", "Gamma") if name != broken]
     assert built == ["Alpha", "Beta", "Gamma"], "one build per project"

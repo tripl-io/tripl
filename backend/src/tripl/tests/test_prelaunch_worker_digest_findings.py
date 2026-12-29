@@ -1,19 +1,11 @@
-"""The scheduled messages count what the product's pages count.
+"""The weekly digest counts what the product's pages count.
 
-Two pre-launch fixes to the outbound plan messages, each a second definition of
-something the rest of the product already defined once:
-
-* "Deprecated events still receiving data" (the weekly digest line and the
-  daily sunset alert) read the sunset watch's open ``sunset_overdue`` findings
-  instead of testing ``last_seen_at > sunset_at`` themselves. ``last_seen_at``
-  only moves forward, so that test could never stop holding: a team that
-  stopped sending a deprecated event, as asked, kept getting the alert every
-  morning while the catalog chip, the health score and the Lifecycle alerts
-  said it was fixed.
-* "Missing events (implemented or live, no data)" in the weekly digest uses
-  ``core.dead_events``, the rule Govern -> Reconciliation -> Missing events
-  lists by, so a never-seen event
-  gets the same grace on both.
+* "Deprecated events still receiving data" reads the sunset watch's open
+  ``sunset_overdue`` findings so the count drops once data stops. An open working
+  branch changes nothing: the count describes the live plan.
+* "Missing events (implemented or live, no data)" uses ``core.dead_events``,
+  the rule Govern -> Reconciliation -> Missing events lists by, so a never-seen
+  event gets the same grace on both.
 """
 
 from __future__ import annotations
@@ -25,24 +17,26 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.worker.app  # noqa: F401
 from tripl.core.dead_events import DEAD_EVENT_DAYS, dead_event_clause
+from tripl.crypto import encrypt_value
+from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
 from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKind
+from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.events import health_weights
+from tripl.tests._alert_digests import slack_post
 from tripl.tests._sunset_findings import open_sunset_finding
 from tripl.worker.tasks import lifecycle as lifecycle_tasks
-from tripl.worker.tasks.alerts_messages import (
-    _build_plan_digest_message,
-    _build_sunset_alert_message,
-)
+from tripl.worker.tasks.alerts import send_weekly_plan_digest
+from tripl.worker.tasks.alerts_messages import _build_plan_digest_message
 
 _NOW = datetime(2026, 9, 27, 6, 0, tzinfo=UTC)
 
@@ -119,13 +113,8 @@ def _sunset_digest_count(session: Session, project: Project, now: datetime) -> i
 # --------------------------------------------------------------------------- #
 
 
-def test_the_sunset_alert_stops_once_the_data_stops(sync_session: Session) -> None:
-    """Against the real sweep: the documented way out of the alert works.
-
-    The event keeps ``last_seen_at`` past its sunset after the data stops, which
-    is what the old predicate read, so reverting either builder to it keeps the
-    second half naming the event.
-    """
+def test_the_weekly_digest_sunset_count_drops_once_the_data_stops(sync_session: Session) -> None:
+    """Against the real sweep: the weekly digest count clears once traffic stops."""
     project, event_type, config = _seed_project(sync_session)
     old = _add_event(
         sync_session,
@@ -151,14 +140,10 @@ def test_the_sunset_alert_stops_once_the_data_stops(sync_session: Session) -> No
     lifecycle_tasks.compute_lifecycle_findings(sync_session, now=_NOW)
     sync_session.commit()
 
-    alert = _build_sunset_alert_message(sync_session, project=project, now=_NOW)
-    assert alert is not None
-    assert "Count: 1" in alert.splitlines()
-    assert "- old_checkout (sunset 2026-08-28, 1,240 events in the last 24 hours)" in alert
     assert _sunset_digest_count(sync_session, project, _NOW) == 1
 
-    # Two days on with no new buckets: the sweep resolves the finding, and both
-    # messages follow it.
+    # Two days on with no new buckets: the sweep resolves the finding, and the
+    # digest count follows it.
     quiet = _NOW + timedelta(days=2)
     lifecycle_tasks.compute_lifecycle_findings(sync_session, now=quiet)
     sync_session.commit()
@@ -169,11 +154,10 @@ def test_the_sunset_alert_stops_once_the_data_stops(sync_session: Session) -> No
     assert still_past_sunset.last_seen_at is not None
     assert still_past_sunset.sunset_at is not None
     assert still_past_sunset.last_seen_at > still_past_sunset.sunset_at
-    assert _build_sunset_alert_message(sync_session, project=project, now=quiet) is None
     assert _sunset_digest_count(sync_session, project, quiet) == 0
 
 
-def test_a_resolved_finding_names_nothing(sync_session: Session) -> None:
+def test_a_resolved_finding_is_not_counted(sync_session: Session) -> None:
     """``last_seen_at > sunset_at`` alone is not "still receiving data"."""
     project, event_type, _config = _seed_project(sync_session)
     event = _add_event(
@@ -190,7 +174,6 @@ def test_a_resolved_finding_names_nothing(sync_session: Session) -> None:
     sync_session.add(finding)
     sync_session.commit()
 
-    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is None
     assert _sunset_digest_count(sync_session, project, _NOW) == 0
 
 
@@ -203,7 +186,7 @@ def test_a_resolved_finding_names_nothing(sync_session: Session) -> None:
     ],
     ids=["retired", "sunset-moved-out", "sunset-cleared"],
 )
-def test_a_finding_the_plan_has_moved_past_is_not_named(
+def test_a_finding_the_plan_has_moved_past_is_not_counted(
     sync_session: Session, plan_edit: dict[str, object]
 ) -> None:
     """A plan edit after the morning sweep takes effect before the next one."""
@@ -219,12 +202,11 @@ def test_a_finding_the_plan_has_moved_past_is_not_named(
     )
     sync_session.add(open_sunset_finding(event, at=_NOW))
     sync_session.commit()
-    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is not None
+    assert _sunset_digest_count(sync_session, project, _NOW) == 1
 
     sync_session.execute(update(Event).where(Event.id == event.id).values(**plan_edit))
     sync_session.commit()
 
-    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is None
     assert _sunset_digest_count(sync_session, project, _NOW) == 0
 
 
@@ -253,8 +235,107 @@ def test_only_sunset_overdue_findings_count(sync_session: Session) -> None:
     )
     sync_session.commit()
 
-    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is None
     assert _sunset_digest_count(sync_session, project, _NOW) == 0
+
+
+def _overdue_event_copied_to_a_branch(session: Session) -> Project:
+    """An overdue main event and its copy on an open working branch.
+
+    Opening a branch copies ``status``, ``sunset_at`` and ``last_seen_at``. Only
+    the main event has a finding, because the sweep judges main events only.
+    """
+    project, event_type, _config = _seed_project(session)
+    facts: dict[str, Any] = {
+        "status": EventStatus.deprecated,
+        "sunset_at": _NOW - timedelta(days=60),
+        "last_seen_at": _NOW - timedelta(days=1),
+    }
+    source = _add_event(session, project, event_type, "old_purchase", **facts)
+    session.add(open_sunset_finding(source, at=_NOW))
+    branch = _open_working_branch(session, project)
+    _add_event(session, project, event_type, "old_purchase", branch_id=branch.id, **facts)
+    return project
+
+
+def _open_working_branch(session: Session, project: Project) -> PlanBranch:
+    branch = PlanBranch(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        name="q4-cleanup",
+        kind=BranchKind.working.value,
+        status=BranchStatus.draft.value,
+        description="",
+    )
+    session.add(branch)
+    session.commit()
+    return branch
+
+
+def test_an_open_working_branch_does_not_duplicate_the_overdue_count(
+    sync_session: Session,
+) -> None:
+    project = _overdue_event_copied_to_a_branch(sync_session)
+
+    assert _sunset_digest_count(sync_session, project, _NOW) == 1
+
+
+def test_a_sunset_pulled_forward_inside_a_branch_does_not_count(sync_session: Session) -> None:
+    project, event_type, _config = _seed_project(sync_session)
+    last_seen_at = _NOW - timedelta(days=1)
+    _add_event(
+        sync_session,
+        project,
+        event_type,
+        "legacy_signup",
+        status=EventStatus.deprecated,
+        sunset_at=_NOW + timedelta(days=30),
+        last_seen_at=last_seen_at,
+    )
+    branch = _open_working_branch(sync_session, project)
+    _add_event(
+        sync_session,
+        project,
+        event_type,
+        "legacy_signup",
+        status=EventStatus.deprecated,
+        sunset_at=_NOW - timedelta(days=60),
+        last_seen_at=last_seen_at,
+        branch_id=branch.id,
+    )
+
+    assert _sunset_digest_count(sync_session, project, _NOW) == 0
+
+
+def test_the_weekly_digest_task_delivers_the_main_branch_overdue_count(
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with sync_session_factory() as session:
+        project = _overdue_event_copied_to_a_branch(session)
+        session.add(
+            AlertDestination(
+                id=uuid.uuid4(),
+                project_id=project.id,
+                type=AlertDestinationType.slack.value,
+                name="Checkout Slack",
+                enabled=True,
+                webhook_url_encrypted=encrypt_value(
+                    "https://hooks.slack.com/services/T00000000/B00000000/abcdefghijklmnop"
+                ),
+            )
+        )
+        session.commit()
+    # Recorded at the channel, so the egress and enabled guards stay in the path.
+    messages: list[str] = []
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda _url, *, field: None)
+    monkeypatch.setattr(
+        "tripl.outbound.http.post_json", lambda _url, body: messages.append(slack_post(body)[0])
+    )
+
+    result = send_weekly_plan_digest.run()
+
+    assert result == {"destinations_checked": 1, "sent": 1, "failed": 0}
+    assert len(messages) == 1
+    assert _digest_count(messages[0], "Deprecated events still receiving data") == 1
 
 
 # --------------------------------------------------------------------------- #

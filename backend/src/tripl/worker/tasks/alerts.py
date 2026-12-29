@@ -66,10 +66,7 @@ from tripl.worker.exceptions import RetryTask
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks import alert_owner_notify
 from tripl.worker.tasks._errors import is_transient_send_error
-from tripl.worker.tasks.alerts_digest import (
-    check_deprecated_sunset_events,
-    send_weekly_plan_digest,
-)
+from tripl.worker.tasks.alerts_digest import send_weekly_plan_digest
 from tripl.worker.tasks.alerts_messages import (
     _build_ai_explanation,
     _build_email_subject,
@@ -98,7 +95,6 @@ _NEVER_RETRIED_CHANNELS = frozenset(
 # ``tripl.worker.tasks.alerts.*`` names. Without the import above,
 # ``COMMUNITY_SCHEDULES`` points at tasks no worker knows.
 __all__ = [
-    "check_deprecated_sunset_events",
     "resolve_pagerduty_incidents",
     "send_alert_delivery",
     "send_weekly_plan_digest",

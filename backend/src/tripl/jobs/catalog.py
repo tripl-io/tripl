@@ -10,9 +10,6 @@ NOTIFY_OWNERS = TaskSpec("tripl.worker.tasks.alert_owner_notify.notify_owners")
 SEND_ALERT_DELIVERY = TaskSpec("tripl.worker.tasks.alerts.send_alert_delivery")
 RESOLVE_PAGERDUTY_INCIDENTS = TaskSpec("tripl.worker.tasks.alerts.resolve_pagerduty_incidents")
 SEND_WEEKLY_PLAN_DIGEST = TaskSpec("tripl.worker.tasks.alerts.send_weekly_plan_digest")
-CHECK_DEPRECATED_SUNSET_EVENTS = TaskSpec(
-    name="tripl.worker.tasks.alerts.check_deprecated_sunset_events",
-)
 SEED_DEMO_PROJECT = TaskSpec(
     name="tripl.worker.tasks.demo_provision.seed_demo_project",
     lane="warehouse",

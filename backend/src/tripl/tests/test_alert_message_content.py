@@ -26,22 +26,22 @@ of them. That half needs rows, so it runs the real builder against a sqlite
 session the way ``test_metric_scope_purge.py`` and
 ``test_alert_digest_delivery.py`` do.
 
-And who that digest is sent to. Both tasks in
-``worker/tasks/alerts_digest`` select every enabled Slack/email destination in
-the database and send to it themselves, without minting an ``AlertDelivery`` and
+And who that digest is sent to. The task in
+``worker/tasks/alerts_digest`` selects every enabled Slack/email destination in
+the database and sends to it itself, without minting an ``AlertDelivery`` and
 without going through a send task, so the demo-project egress guard both send
 tasks call was the one thing they never consulted: a demo
 project holding an enabled external destination would have been posted to for
-real, against a workspace the docs promise is zero-egress by construction. They
-now exclude demo projects in the SELECT and call the guard at the one helper
-both funnel through, and the tests below drive the real tasks over the same
+real, against a workspace the docs promise is zero-egress by construction. It
+excludes demo projects in the SELECT and calls the guard in its send helper, and
+the tests below drive the real task over the same
 sqlite fixture with the channel transport recorded instead of performed.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
@@ -51,7 +51,7 @@ from sqlalchemy.orm import Session, sessionmaker
 # pulls the task modules in an order they all survive. Entering at ``alerts`` or
 # at ``alerts_digest`` instead raises ImportError, because that cascade reaches
 # back into the half-initialized module it started from — ``metrics`` wants
-# ``alerts.send_alert_delivery``, and ``alerts`` wants the two task objects
+# ``alerts.send_alert_delivery``, and ``alerts`` wants the task object
 # ``alerts_digest`` has not defined yet. Under pytest the alphabetically earlier
 # test_alert_*.py files happen to enter safely first; this file does not rely on
 # that, so it can also be run on its own.
@@ -69,7 +69,6 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.domain_enums import MetricScopeType
-from tripl.models.event import Event, EventStatus
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
@@ -86,13 +85,8 @@ from tripl.tests._alert_messages import (
     _seed_digest_project,
     _top_anomaly_lines,
 )
-from tripl.tests._catalog_seed import add_event_type
 from tripl.tests._sqlite import add_parents_first
-from tripl.tests._sunset_findings import open_sunset_finding
-
-# Both digest tasks are taken from ``alerts``, which re-exports them in its
-# ``__all__``, the way the existing sunset coverage in test_deprecated_sunset_check.py does.
-from tripl.worker.tasks.alerts import check_deprecated_sunset_events, send_weekly_plan_digest
+from tripl.worker.tasks.alerts import send_weekly_plan_digest
 from tripl.worker.tasks.alerts_digest import _send_digest_to_destination
 from tripl.worker.tasks.alerts_messages import _build_plan_digest_message
 
@@ -580,20 +574,20 @@ def test_a_scan_backed_anomaly_still_reads_exactly_as_it_did(
 
 
 # ---------------------------------------------------------------------------
-# WHO the weekly digest and the sunset alert go out to.
+# WHO the weekly digest goes out to.
 # ---------------------------------------------------------------------------
 
 
 def _seed_egress_project(
     session: Session, *, name: str, is_demo: bool
 ) -> tuple[Project, AlertDestination]:
-    """A project plus the one row shape both digest SELECTs admit.
+    """A project plus the one row shape the digest SELECT admits.
 
-    Enabled, and of type ``slack``: those are the two predicates the tasks
-    filter on, so this is the only kind of destination either can reach. A demo
+    Enabled, and of type ``slack``: those are the two predicates the task
+    filters on, so this is the kind of destination it can reach. A demo
     ships its external example DISABLED (worker/demo/builders/alerts.py), so
     an enabled one on a demo is the hand-written row that the API's create and
-    update guards refuse and that only these two tasks would ever have sent to.
+    update guards refuse and that only this task would ever have sent to.
     """
     project = Project(
         id=uuid.uuid4(),
@@ -615,38 +609,8 @@ def _seed_egress_project(
     return project, destination
 
 
-def _add_overdue_deprecated_event(session: Session, project: Project, *, name: str) -> None:
-    """A deprecated event still receiving data past its sunset — the alert's trigger.
-
-    With the open finding the daily sunset watch writes for it, which is what
-    the alert reads.
-    """
-    now = datetime.now(UTC)
-    event = Event(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        event_type_id=add_event_type(session, project.id).id,
-        name=name,
-        description="",
-        status=EventStatus.deprecated,
-        sunset_at=now - timedelta(days=60),
-        last_seen_at=now - timedelta(days=1),
-    )
-    session.add(event)
-    session.flush()
-    session.add(open_sunset_finding(event, at=now))
-    session.commit()
-
-
 def _capture_digest_sends(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record the message at the TRANSPORT, one level below the guard.
-
-    The tests in test_deprecated_sunset_check.py stub the module-local
-    ``_send_digest_to_destination`` wrapper, which is where the egress guard now
-    lives — stubbing it here would remove the thing under test. Patching the
-    channel function that wrapper delegates to leaves the guard in the path and
-    still stops anything at the socket.
-    """
+    """Record the message at the transport, one level below the guard."""
     sends: list[str] = []
 
     def fake_post(url: str, body: dict[str, object]) -> None:
@@ -686,45 +650,14 @@ def test_the_weekly_digest_never_reaches_a_demo_projects_slack(
     assert sends[0].startswith("Weekly tripl digest for Checkout")
 
 
-def test_the_sunset_alert_never_reaches_a_demo_projects_slack(
-    sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The second copy of the same SELECT, with its own overdue event to fire on.
-
-    Pinned separately rather than parametrized with the digest above because
-    the predicate is duplicated in the source: reverting either task's
-    ``Project.is_demo`` line alone has to redden something, and one shared test
-    would leave the other copy unproven. This task runs daily from beat
-    (``check-deprecated-sunset-events``, wired up since), so the demo
-    row it refuses is one a scheduler now offers it every day.
-    """
-    with sync_session_factory() as session:
-        real, _ = _seed_egress_project(session, name="Checkout", is_demo=False)
-        demo, _ = _seed_egress_project(session, name="Demo", is_demo=True)
-        _add_overdue_deprecated_event(session, real, name="app:old_purchase")
-        _add_overdue_deprecated_event(session, demo, name="demo:old_signup")
-
-    sends = _capture_digest_sends(monkeypatch)
-
-    result = check_deprecated_sunset_events.run()
-
-    assert result == {"destinations_checked": 1, "sent": 1, "failed": 0}
-    assert len(sends) == 1
-    assert "app:old_purchase" in sends[0]
-    # The demo's own overdue event must not even be quoted to the real project.
-    assert "demo:old_signup" not in sends[0]
-
-
 def test_the_digest_send_helper_refuses_a_demo_project_on_its_own(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The backstop under both SELECTs, exercised the only way it can fire.
+    """The backstop under the SELECT, exercised the only way it can fire.
 
-    Neither task can reach it while both filters stand, which is exactly what a
-    backstop is for: it is what a third digest-shaped task added to this module
-    inherits without having to remember the WHERE clause. Calling the wrapper
+    The task cannot reach it while its filter stands, which is exactly what a
+    backstop is for: a change to the WHERE clause cannot open egress. Calling the wrapper
     directly is therefore the only way to state the contract. The recorder is
     asserted empty as well as the raise, because a bare ``raises(ValueError)``
     would also be satisfied by a later step failing — decrypting the fixture's
@@ -742,7 +675,6 @@ def test_the_digest_send_helper_refuses_a_demo_project_on_its_own(
             message="Weekly tripl digest for Demo",
             project=demo,
             email_config=email_config,
-            subject_title="Digest",
         )
 
     assert sends == []
@@ -759,8 +691,8 @@ def test_the_backstop_refuses_egress_rather_than_refusing_demos(
     rather than by project (models/alert_destination.py, ``assert_egress_allowed``).
     The refusal above is equally satisfied by a blanket ``if project.is_demo:
     raise``, which would read as a stricter version of the same fix and would
-    instead lock a future digest-shaped task out of the only sink a demo has.
-    Neither task can route here today — both SELECTs admit ``slack`` and
+    instead lock the helper out of the only sink a demo has.
+    The task cannot route here — its SELECT admits ``slack`` and
     ``email`` only — so, like the refusal, this states the helper's contract by
     calling it directly.
     """
@@ -786,7 +718,6 @@ def test_the_backstop_refuses_egress_rather_than_refusing_demos(
             message="Weekly tripl digest for Demo",
             project=demo,
             email_config=email_config,
-            subject_title="Digest",
         )
 
     assert sends == []

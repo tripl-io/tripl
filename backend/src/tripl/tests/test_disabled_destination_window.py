@@ -10,10 +10,10 @@ Copilot's review of PR #169 pointed out what that leaves open. The check sits at
 the top of the task and the egress is 130 to 400 lines below it, with the AI
 round-trip, the sparkline and top-mover warehouse reads and the template render
 in between; the scheduled-digest sender is worse, because it renders and commits
-EVERY member of the batch before the first outbound call. And the helper both
-beat-scheduled digests use (``alerts_digest._send_digest_to_destination``) had no
-enabled check at all — its two tasks SELECT every enabled destination in the
-database up front and then loop, building a dozen queries' worth of message per
+EVERY member of the batch before the first outbound call. And the helper the
+weekly digest uses (``alerts_digest._send_digest_to_destination``) had no
+enabled check at all — its task SELECTs every enabled destination in the
+database up front and then loops, building a dozen queries' worth of message per
 project before sending.
 
 So every test here flips the toggle DURING that window — from inside the render
@@ -65,7 +65,6 @@ from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alerts as alerts_module
 from tripl.worker.tasks import alerts_messages as messages_module
 from tripl.worker.tasks.alerts import (
-    check_deprecated_sunset_events,
     send_alert_delivery,
     send_weekly_plan_digest,
 )
@@ -328,12 +327,12 @@ def test_a_digest_group_whose_destination_went_off_mid_batch_is_not_posted_to(
 
 
 # ---------------------------------------------------------------------------
-# (c) worker/tasks/alerts_digest.py — the two beat-scheduled digests.
+# (c) worker/tasks/alerts_digest.py — the weekly digest.
 # ---------------------------------------------------------------------------
 
 
 def _seed_scheduled_digest_project(session: Session) -> tuple[uuid.UUID, str]:
-    """A non-demo project holding the one row shape both digest SELECTs admit."""
+    """A non-demo project holding the one row shape the digest SELECT admits."""
     project = Project(
         id=uuid.uuid4(),
         name="Checkout",
@@ -357,9 +356,9 @@ def _seed_scheduled_digest_project(session: Session) -> tuple[uuid.UUID, str]:
 def _capture_scheduled_sends(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record at the CHANNEL, one level below the guards.
 
-    Stubbing ``alerts_digest._send_digest_to_destination`` itself — as the older
-    sunset tests do — would remove the thing under test. Patching the channel
-    function that wrapper delegates to leaves both guards in the path and still
+    Stubbing ``alerts_digest._send_digest_to_destination`` itself would
+    remove the thing under test. Patching the channel function that wrapper
+    delegates to leaves both guards in the path and still
     stops short of a socket.
     """
     messages: list[str] = []
@@ -436,47 +435,3 @@ def test_the_weekly_plan_digest_re_reads_the_toggle_after_building_its_message(
 
     assert enabled_run == {"destinations_checked": 1, "sent": 1, "failed": 0}
     assert sends == ["Weekly tripl digest for Checkout"]
-
-
-def test_the_daily_sunset_alert_re_reads_the_toggle_after_building_its_message(
-    sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The second task through the same helper, pinned separately.
-
-    One guard line covers both, but the two tasks reach it through two
-    independent calls to ``_send_digest_to_destination`` and beat runs them on
-    two different schedules — so a change that keeps the weekly digest's call and
-    routes the daily one somewhere else would leave this uncovered. The daily
-    cadence is also what makes the window matter here: this alert goes out to
-    real destinations every day whether or not anything changed
-    (``check_deprecated_sunset_events``'s own docstring), so a channel switched
-    off is a channel that would otherwise be posted to again tomorrow.
-
-    Same revert, same two halves: delete
-    ``assert_destination_still_enabled(destination)`` from the helper, or drop
-    the refresh behind it, and this reports one sent with the alert in ``sends``.
-    """
-    with sync_session_factory() as session:
-        destination_id, _destination_name = _seed_scheduled_digest_project(session)
-
-    flipped: list[bool] = []
-
-    def build_and_switch_off(
-        session: Session,
-        *,
-        project: Project,
-        now: datetime,
-    ) -> str | None:
-        _switch_off_from_inside(session, destination_id)
-        flipped.append(True)
-        return "Deprecated events still receiving data\nCount: 1\n- app:old_purchase"
-
-    sends = _capture_scheduled_sends(monkeypatch)
-    monkeypatch.setattr(f"{_DIGEST}._build_sunset_alert_message", build_and_switch_off)
-
-    result = check_deprecated_sunset_events.run()
-
-    assert flipped == [True], "the fixture never reached the message build"
-    assert sends == [], "the sunset alert posted to a destination switched off mid-run"
-    assert result == {"destinations_checked": 1, "sent": 0, "failed": 1}

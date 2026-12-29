@@ -40,7 +40,6 @@ _CONFIGURED_NAMES = {
     "gcs_photo_credentials_json": "gcs_photo_credentials_configured",
 }
 _RESOLVED_ENV_FIELDS = {
-    "smtp_security": Settings.resolved_smtp_security,
     "ai_api_key": Settings.resolved_ai_api_key,
     "search_embedding_api_key": Settings.resolved_search_embedding_api_key,
 }

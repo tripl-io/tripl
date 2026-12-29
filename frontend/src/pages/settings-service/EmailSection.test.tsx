@@ -149,9 +149,6 @@ describe('Email settings — transport mode', () => {
     // the operator would pick a mode, save, and watch nothing change.
     expect(RESET_FIELDS.email).toContain('smtp_security')
     expect(COMPARE_FIELDS.email).toContain('smtp_security')
-    // The replaced boolean must be gone from both, or a reset would try to clear
-    // a key the API no longer accepts.
-    expect(RESET_FIELDS.email).not.toContain('smtp_use_tls')
   })
 
   it('reports whether the mode comes from an override or the environment', () => {

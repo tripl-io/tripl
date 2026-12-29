@@ -371,6 +371,8 @@ Open findings are shown where they matter:
   retired event and names the quiet successor, rather than flagging the
   successor;
 - `GET /api/v1/projects/{slug}/lifecycle-findings` lists them for the project;
+- in-app lifecycle notifications report newly opened or reopened findings;
+- the weekly plan digest counts open `sunset_overdue` findings;
 - a rule with **Lifecycle** switched on alerts on them — see
   [Lifecycle alerts](./alerting.md#lifecycle).
 

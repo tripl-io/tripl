@@ -310,13 +310,8 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_username: str = ""
     smtp_password: str = ""
-    # Deprecated fallback for smtp_security when smtp_security is empty
-    # (true maps to starttls, false to none). Cannot express implicit_tls; read
-    # resolved_smtp_security() instead.
-    smtp_use_tls: bool = True
-    # Empty means "derive from smtp_use_tls" — see ``resolved_smtp_security``.
-    # Set SMTP_SECURITY explicitly to pick a mode; it wins over SMTP_USE_TLS.
-    smtp_security: str = ""
+    # Transport security mode: starttls, implicit_tls, or none.
+    smtp_security: str = SMTP_SECURITY_STARTTLS
     # Default From: address used when a destination doesn't override it.
     smtp_from_address: str = ""
 
@@ -522,11 +517,12 @@ class Settings(BaseSettings):
     @field_validator("smtp_security")
     @classmethod
     def _normalize_smtp_security(cls, value: str) -> str:
-        # Empty is legal and means "fall back to the deprecated smtp_use_tls".
-        # A typo is not: silently treating SMTP_SECURITY="ssl" as plaintext
-        # would downgrade a connection the operator asked to encrypt.
+        # Empty means unset (STARTTLS default). Unknown values fail fast rather
+        # than downgrading encryption on a typo such as SMTP_SECURITY="ssl".
         normalized = value.strip().lower()
-        if normalized and normalized not in SMTP_SECURITY_MODES:
+        if not normalized:
+            return SMTP_SECURITY_STARTTLS
+        if normalized not in SMTP_SECURITY_MODES:
             msg = f"smtp_security must be one of {', '.join(SMTP_SECURITY_MODES)}"
             raise ValueError(msg)
         return normalized
@@ -621,16 +617,6 @@ class Settings(BaseSettings):
 
     def resolved_ai_api_key(self) -> str:
         return self.ai_api_key or self.openai_api_key
-
-    def resolved_smtp_security(self) -> str:
-        """Return SMTP transport security, falling back to ``smtp_use_tls``.
-
-        When ``smtp_security`` is unset, ``smtp_use_tls=True`` maps to
-        ``starttls`` and ``False`` maps to ``none``.
-        """
-        if self.smtp_security:
-            return self.smtp_security
-        return SMTP_SECURITY_STARTTLS if self.smtp_use_tls else SMTP_SECURITY_NONE
 
 
 settings = Settings()

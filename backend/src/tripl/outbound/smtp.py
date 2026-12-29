@@ -80,8 +80,8 @@ def send(
     msg = EmailMessage()
     msg["From"] = from_address
     msg["To"] = ", ".join(recipients)
-    # Backstop for subjects not folded by their builder (digest, sunset,
-    # account mail): a header with a line break raises here.
+    # Backstop for subjects not folded by their builder (weekly digest, account
+    # mail): a header with a line break raises here.
     msg["Subject"] = single_line(subject)
     msg.set_content(body)
     # Implicit TLS needs SMTP_SSL: the server's greeting arrives already

@@ -159,3 +159,36 @@ def test_an_overdue_tick_is_skipped_only_when_it_expired(
     assert fire_due_schedules(sync_session, {"probe": entry}, now=now) == int(runs)
     jobs = sync_session.scalars(select(WorkerJob)).all()
     assert [(job.task_name, job.lane) for job in jobs] == [(PROBE.name, "warehouse")] * runs
+
+
+def test_only_queued_jobs_of_unregistered_schedules_are_dropped(sync_session: Session) -> None:
+    now = datetime.now(UTC)
+    entry = ScheduleEntry(name="probe", task=PROBE, schedule=IntervalSchedule(every_seconds=60))
+    removed = ScheduleEntry(name="removed", task=PROBE, schedule=IntervalSchedule(every_seconds=60))
+    reconcile_schedules(sync_session, {"probe": entry, "removed": removed}, now=now)
+    for label, schedule_id, status in (
+        ("orphan", "removed", "queued"),
+        ("running", "removed", "running"),
+        ("finished", "removed", "succeeded"),
+        ("registered", "probe", "queued"),
+        ("unscheduled", None, "queued"),
+    ):
+        job = enqueue_in_tx_sync(sync_session, PROBE, label, schedule_id=schedule_id)
+        sync_session.get_one(WorkerJob, job.job_id).status = status
+    sync_session.commit()
+
+    def kept() -> set[str]:
+        return {job.args_json[0] for job in sync_session.scalars(select(WorkerJob))}
+
+    reconcile_schedules(sync_session, {"probe": entry}, now=now)
+
+    assert sync_session.scalars(select(WorkerScheduleRow.name)).all() == ["probe"]
+    assert kept() == {"running", "finished", "registered", "unscheduled"}
+
+    # A lost lease puts the running job back in the queue after its schedule row is gone.
+    for job in sync_session.scalars(select(WorkerJob).where(WorkerJob.status == "running")):
+        job.status = "queued"
+    sync_session.commit()
+    reconcile_schedules(sync_session, {"probe": entry}, now=now)
+
+    assert kept() == {"finished", "registered", "unscheduled"}

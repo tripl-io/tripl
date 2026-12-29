@@ -27,12 +27,11 @@ from tripl import crypto
 from tripl.config import Settings, refused_photo_mime, settings
 from tripl.context import current_org_id
 from tripl.jobs import db as jobs_db
-from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
+from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.project import Project
 from tripl.observability.metrics import settings_read_failures_total
 from tripl.outbound.smtp import EmailConfig
 from tripl.services.settings.app_settings_ai import (
-    AI_CONFIG_FIELDS,
     AiConfig,
     ai_config_for,
     disabled_ai_config,
@@ -413,7 +412,7 @@ async def update_service_overrides(
     overrides: dict[str, Any] = (
         dict(row.value) if row is not None and isinstance(row.value, dict) else {}
     )
-    stored = await get_service_overrides(session)
+    stored = dict(overrides)
 
     for key, value in changes.items():
         if key not in EDITABLE_FIELDS:
@@ -425,30 +424,14 @@ async def update_service_overrides(
 
     _reject_startup_breaking_overrides(overrides)
 
-    # Remove touched AI fields from the legacy ``key="ai"`` row too. Reads merge that
-    # row under the service row, so a cleared field (an API key included) would
-    # otherwise come back with its legacy value.
-    legacy_row = await session.scalar(_operator_setting(AI_SETTINGS_KEY))
-    legacy: dict[str, Any] = (
-        dict(legacy_row.value)
-        if legacy_row is not None and isinstance(legacy_row.value, dict)
-        else {}
-    )
-    for key in changes:
-        if key in AI_CONFIG_FIELDS:
-            legacy.pop(key, None)
-
     # Refuses a stored secret moving to a new origin, before anything is written.
-    require_operator_secrets_for_new_origins(stored, {**legacy, **overrides}, changes)
+    require_operator_secrets_for_new_origins(stored, overrides, changes)
 
     if row is None:
         row = AppSetting(key=SERVICE_SETTINGS_KEY, value=overrides, organization_id=None)
         session.add(row)
     else:
         row.value = overrides
-
-    if legacy_row is not None and isinstance(legacy_row.value, dict):
-        legacy_row.value = legacy
 
     await session.commit()
     return await get_service_overrides(session)

@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from tripl import crypto, tenancy
 from tripl.config import Settings, settings
-from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
+from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.services.settings.app_settings_fields import (
     EDITABLE_FIELDS,
@@ -60,7 +60,6 @@ def env_service_values() -> dict[str, Any]:
     }
     values.update(
         PROMPT_DEFAULTS,
-        smtp_security=settings.resolved_smtp_security(),
         ai_api_key=settings.resolved_ai_api_key(),
         search_embedding_api_key=settings.resolved_search_embedding_api_key(),
         # Org-only: operator GCS uses ``GCS_PHOTO_CREDENTIALS_PATH`` or ambient identity.
@@ -104,23 +103,15 @@ def _operator_setting(key: str) -> Select[AppSetting]:
     return select(AppSetting).where(AppSetting.key == key, AppSetting.organization_id.is_(None))
 
 
-def _get_overrides_for_key(session: Session, key: str) -> dict[str, Any]:
-    row = session.scalar(_operator_setting(key))
-    if row is None or not isinstance(row.value, dict):
-        return {}
-    return dict(row.value)
-
-
 async def get_service_overrides(session: AsyncSession) -> dict[str, Any]:
     return await session.run_sync(get_service_overrides_sync)
 
 
 def get_service_overrides_sync(session: Session) -> dict[str, Any]:
-    # ``ai`` is a legacy read path from the initial AI-only version. The
-    # canonical ``service`` document wins when both contain a field.
-    legacy_ai = _get_overrides_for_key(session, AI_SETTINGS_KEY)
-    service = _get_overrides_for_key(session, SERVICE_SETTINGS_KEY)
-    return {**legacy_ai, **service}
+    row = session.scalar(_operator_setting(SERVICE_SETTINGS_KEY))
+    if row is None or not isinstance(row.value, dict):
+        return {}
+    return dict(row.value)
 
 
 # ── organization scope ──────────────────────────────────────────────────────
