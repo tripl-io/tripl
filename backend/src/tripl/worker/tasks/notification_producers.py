@@ -5,10 +5,10 @@ rolling back only its own writes on error. Each source builds :class:`_Draft`
 items sent through ``notification_service.notify_sync`` (membership, mute, and
 throttle filtering).
 
-Signals skip muted scopes, and single anomalies with an acknowledgement or verdict.
-A user hears of one anomaly once per ``ALREADY_TOLD_WINDOW`` (``?signal=<bucket>``) and
-of one entity once per ``SIGNAL_THROTTLE``. Property drifts deduplicate per user on
-``?property_drift=<id>``. Review reminders throttle per reviewer and branch.
+Signals skip muted scopes and single anomalies with an acknowledgement or
+verdict. Deduplication across centre rows and alert-rule owner notices lives in
+``services.notifications.already_told`` under the per-project advisory lock.
+Review reminders throttle per reviewer and branch.
 """
 
 from __future__ import annotations
@@ -25,20 +25,20 @@ from sqlalchemy.orm import Session
 
 from tripl.alerting_property_drift import active_property_drift_filters, property_drift_sample
 from tripl.core.bucketing import to_utc
-from tripl.core.drift_activity import DRIFT_RETENTION_DAYS
 from tripl.models.domain_enums import MetricKind, MetricScopeType, SignalTriageAction
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.lifecycle_finding import LifecycleFindingKind
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
-from tripl.models.notification import Notification, NotificationKind
+from tripl.models.notification import NotificationKind
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind, PropertyDriftScan
 from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import SubscriptionEntityType
 from tripl.models.variable import Variable
-from tripl.services.notifications import notification_service, subscription_service
+from tripl.services.alerting.candidates import lifecycle_scope_ref
+from tripl.services.notifications import already_told, notification_service, subscription_service
 from tripl.services.plan import branch_review_queue
 from tripl.services.projects.project_links import project_link_slugs_sync, project_url
 from tripl.worker.exceptions import SoftTimeLimitExceeded
@@ -48,20 +48,6 @@ logger = logging.getLogger(__name__)
 _EVENT = SubscriptionEntityType.event.value
 _EVENT_TYPE = SubscriptionEntityType.event_type.value
 _METRIC = SubscriptionEntityType.metric.value
-
-# The query parameter carrying a signal's bucket on its notification URL: the
-# per-anomaly dedup key (see the module docstring).
-SIGNAL_URL_PARAM = "signal"
-
-# How far back "was this exact signal already announced" looks.
-ALREADY_TOLD_WINDOW = timedelta(days=7)
-
-# The query parameter carrying a property drift's id on its notification URL.
-PROPERTY_DRIFT_URL_PARAM = "property_drift"
-# A property drift stays open until someone triages it, so its dedup looks back
-# over the whole drift retention (``core.drift_activity``) rather than a week:
-# an untriaged drift is not re-announced every run.
-PROPERTY_DRIFT_TOLD_WINDOW = timedelta(days=DRIFT_RETENTION_DAYS)
 
 
 @dataclass(frozen=True)
@@ -165,13 +151,6 @@ def _events(session: Session, event_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID,
     return {event.id: event for event in session.scalars(select(Event).where(Event.id.in_(ids)))}
 
 
-def _as_uuid(value: object) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(str(value))
-    except ValueError, TypeError, AttributeError:
-        return None
-
-
 def _format_count(value: float) -> str:
     return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.2f}"
 
@@ -226,45 +205,6 @@ def _scope_key(
     if scope_type == MetricScopeType.metric.value:
         return (None, scope_type, scope_ref)
     return (scan_config_id, scope_type, scope_ref)
-
-
-def _url_forms(url: str) -> tuple[str, ...]:
-    """Return ``url`` plus its legacy org-less ``/p/...`` path for dedup matching.
-
-    Older notification rows still store ``/p/{slug}/...`` paths; matching both
-    prevents re-announcing open signals across both URL forms.
-    """
-    if url.startswith("/o/"):
-        _empty, _o, _org, rest = url.split("/", 3)
-        return (url, f"/{rest}")
-    return (url,)
-
-
-def _already_told(
-    session: Session,
-    entity_type: str,
-    entity_id: uuid.UUID,
-    url: str,
-    now: datetime,
-    *,
-    kind: str = NotificationKind.signal.value,
-    window: timedelta = ALREADY_TOLD_WINDOW,
-) -> frozenset[uuid.UUID]:
-    """Return user ids already notified for this entity and URL within ``window``.
-
-    Bounded by ``window`` so lookups stay an index range on
-    ``ix_notification_entity_kind`` instead of scanning full entity history.
-    """
-    rows = session.scalars(
-        select(Notification.user_id).where(
-            Notification.entity_type == entity_type,
-            Notification.entity_id == entity_id,
-            Notification.kind == kind,
-            Notification.created_at >= now - window,
-            Notification.url.in_(_url_forms(url)),
-        )
-    )
-    return frozenset(rows.all())
 
 
 def _signal_drafts(session: Session, config: ScanConfig) -> list[_Draft]:
@@ -328,13 +268,13 @@ def _drafts_for_signals(
     org_slug, slug = slugs
 
     event_ids = {
-        anomaly.event_id or _as_uuid(anomaly.scope_ref)
+        anomaly.event_id or subscription_service.as_uuid(anomaly.scope_ref)
         for anomaly in signals
         if str(anomaly.scope_type) == MetricScopeType.event.value
     }
     events = _events(session, {event_id for event_id in event_ids if event_id is not None})
     type_ids = {
-        anomaly.event_type_id or _as_uuid(anomaly.scope_ref)
+        anomaly.event_type_id or subscription_service.as_uuid(anomaly.scope_ref)
         for anomaly in signals
         if str(anomaly.scope_type) == MetricScopeType.event_type.value
     }
@@ -347,7 +287,7 @@ def _drafts_for_signals(
         ).all()
     }
     metric_refs = {
-        _as_uuid(anomaly.scope_ref)
+        subscription_service.as_uuid(anomaly.scope_ref)
         for anomaly in signals
         if str(anomaly.scope_type) == MetricScopeType.metric.value
     }
@@ -366,45 +306,54 @@ def _drafts_for_signals(
         metric_id: display_name or name for metric_id, name, display_name in metric_rows
     }
 
+    already_told.lock_project_notices(session, project_id)
     drafts: list[_Draft] = []
     for anomaly in signals:
         scope = str(anomaly.scope_type)
         watchers: tuple[tuple[str, uuid.UUID], ...]
         if scope == MetricScopeType.event.value:
-            event_key = anomaly.event_id or _as_uuid(anomaly.scope_ref)
+            event_key = anomaly.event_id or subscription_service.as_uuid(anomaly.scope_ref)
             event = events.get(event_key) if event_key is not None else None
             if event is None:
                 continue
             entity_type, entity_id, label = _EVENT, event.id, event.name
-            path_scope = "event"
             # Watching an event type covers its events.
             watchers = ((_EVENT, event.id), (_EVENT_TYPE, event.event_type_id))
         elif scope == MetricScopeType.event_type.value:
-            type_id = anomaly.event_type_id or _as_uuid(anomaly.scope_ref)
+            type_id = anomaly.event_type_id or subscription_service.as_uuid(anomaly.scope_ref)
             if type_id is None or type_id not in type_names:
                 continue
             entity_type, entity_id, label = _EVENT_TYPE, type_id, type_names[type_id]
-            path_scope = "event-type"
             watchers = ((_EVENT_TYPE, type_id),)
         elif scope == MetricScopeType.metric.value:
-            metric_id = _as_uuid(anomaly.scope_ref)
+            metric_id = subscription_service.as_uuid(anomaly.scope_ref)
             if metric_id is None or metric_id not in metric_names:
                 continue
             entity_type, entity_id, label = _METRIC, metric_id, metric_names[metric_id]
-            path_scope = "metric"
             watchers = ((_METRIC, metric_id),)
         else:
             # project_total and anything else: nothing a person watches.
             continue
 
         bucket = to_utc(anomaly.bucket)
-        url = project_url(
-            org_slug,
-            slug,
-            f"/monitoring/{path_scope}/{entity_id}"
-            f"?{SIGNAL_URL_PARAM}={bucket.strftime('%Y-%m-%dT%H:%M:%SZ')}",
-        )
+        url = already_told.signal_url(org_slug, slug, entity_type, entity_id, bucket)
         direction = str(anomaly.direction)
+        exclude = already_told.already_told(
+            session,
+            entity_type,
+            entity_id,
+            url,
+            since=now - already_told.ALREADY_TOLD_WINDOW,
+        ) | already_told.told_by_deliveries(
+            session,
+            project_id,
+            scope,
+            str(anomaly.scope_ref),
+            first=bucket,
+            last=bucket,
+            now=now,
+            repeat_after=notification_service.SIGNAL_THROTTLE,
+        )
         drafts.append(
             _Draft(
                 kind=NotificationKind.signal.value,
@@ -419,7 +368,7 @@ def _drafts_for_signals(
                 ),
                 url=url,
                 watchers_of=watchers,
-                exclude_user_ids=_already_told(session, entity_type, entity_id, url, now),
+                exclude_user_ids=exclude,
                 throttle=notification_service.SIGNAL_THROTTLE,
             )
         )
@@ -440,6 +389,9 @@ def _lifecycle_drafts(
     items = list(findings)
     if not items:
         return []
+    now = datetime.now(UTC)
+    for project_id in sorted({pid for pid, _event_id, _kind in items}, key=str):
+        already_told.lock_project_notices(session, project_id)
     slugs = _slugs(session, {project_id for project_id, _event_id, _kind in items})
     events = _events(session, {event_id for _project_id, event_id, _kind in items})
     drafts: list[_Draft] = []
@@ -459,6 +411,18 @@ def _lifecycle_drafts(
                 body="A deprecated event needs attention: open it to see the finding.",
                 url=project_url(*link_slugs, f"/events/detail/{event.id}"),
                 watchers_of=((_EVENT, event.id), (_EVENT_TYPE, event.event_type_id)),
+                exclude_user_ids=frozenset(
+                    already_told.told_by_deliveries(
+                        session,
+                        project_id,
+                        MetricScopeType.lifecycle.value,
+                        lifecycle_scope_ref(kind, event.id),
+                        first=now,
+                        last=now,
+                        now=now,
+                        repeat_after=already_told.ALREADY_TOLD_WINDOW,
+                    )
+                ),
             )
         )
     return drafts
@@ -488,7 +452,7 @@ def _property_drift_drafts(session: Session, config: ScanConfig) -> list[_Draft]
             PropertyDrift.project_id == config.project_id,
             PropertyDriftScan.scan_config_id == config.id,
             PropertyDrift.event_id.is_not(None),
-            PropertyDrift.detected_at >= now - PROPERTY_DRIFT_TOLD_WINDOW,
+            PropertyDrift.detected_at >= now - already_told.PROPERTY_DRIFT_TOLD_WINDOW,
             *active_property_drift_filters(now),
         )
         .order_by(PropertyDrift.detected_at, PropertyDrift.id)
@@ -499,6 +463,7 @@ def _property_drift_drafts(session: Session, config: ScanConfig) -> list[_Draft]
     if link_slugs is None:
         return []
     events = _events(session, {drift.event_id for drift, _name in rows if drift.event_id})
+    already_told.lock_project_notices(session, config.project_id)
     drafts: list[_Draft] = []
     for drift, variable_name in rows:
         event = events.get(drift.event_id) if drift.event_id is not None else None
@@ -507,9 +472,10 @@ def _property_drift_drafts(session: Session, config: ScanConfig) -> list[_Draft]
         template = _PROPERTY_DRIFT_TITLES.get(str(drift.kind), "property drift on {name}")
         url = project_url(
             *link_slugs,
-            f"/monitoring/event/{event.id}?{PROPERTY_DRIFT_URL_PARAM}={drift.id}",
+            f"/monitoring/event/{event.id}?{already_told.PROPERTY_DRIFT_URL_PARAM}={drift.id}",
         )
         sample = property_drift_sample(str(drift.kind), drift.detail or {})
+        detected = to_utc(drift.detected_at)
         drafts.append(
             _Draft(
                 kind=NotificationKind.property_drift.value,
@@ -520,14 +486,24 @@ def _property_drift_drafts(session: Session, config: ScanConfig) -> list[_Draft]
                 body=f"{variable_name}: {sample}.",
                 url=url,
                 watchers_of=((_EVENT, event.id), (_EVENT_TYPE, event.event_type_id)),
-                exclude_user_ids=_already_told(
+                exclude_user_ids=already_told.already_told(
                     session,
                     _EVENT,
                     event.id,
                     url,
-                    now,
                     kind=NotificationKind.property_drift.value,
-                    window=PROPERTY_DRIFT_TOLD_WINDOW,
+                    since=now - already_told.PROPERTY_DRIFT_TOLD_WINDOW,
+                )
+                | already_told.told_by_deliveries(
+                    session,
+                    config.project_id,
+                    MetricScopeType.property_drift.value,
+                    str(drift.id),
+                    first=detected,
+                    last=detected,
+                    now=now,
+                    window=already_told.PROPERTY_DRIFT_TOLD_WINDOW,
+                    repeat_after=already_told.PROPERTY_DRIFT_TOLD_WINDOW,
                 ),
             )
         )
@@ -593,10 +569,4 @@ _SOURCES: dict[str, Callable[[Session, Any], list[_Draft]]] = {
 }
 
 
-__all__ = [
-    "ALREADY_TOLD_WINDOW",
-    "PROPERTY_DRIFT_URL_PARAM",
-    "SIGNAL_URL_PARAM",
-    "MetricSignalBatch",
-    "produce_notifications",
-]
+__all__ = ["MetricSignalBatch", "produce_notifications"]

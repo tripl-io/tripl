@@ -59,6 +59,7 @@ become involved:
 |------------|-----------------------|
 | The **author** of an event (you created it) | that event |
 | An **owner** of an event type | that event type (its events' signals, lifecycle findings and open questions) |
+| The **owner** of a catalog metric | that metric (its signals) |
 | A **commenter** (your first comment on an event) | that event |
 | The **author** of a plan branch | that branch |
 | A **reviewer** of a plan branch | that branch |
@@ -66,16 +67,19 @@ become involved:
 A subscription remembers every reason it exists (for example *author* and
 *commenter*), plus *manual* when you pressed **Watch** yourself.
 
-### Muting a thread
+### Muting
 
-An event's comment thread carries a **Mute** toggle. Muting keeps your
-subscription to the event and leaves the thread visible to you as before, but
-the subscription stops notifying you. **@mentions still reach you** on a muted
-event. While it is muted you still count as watching it: the Watch button in
-the event's header reads **Muted** and offers **Unmute** (hear about it again)
-and **Unwatch** (drop the subscription altogether). Muting is useful when an
-event you authored has a long discussion you no longer need to follow, but you
-do not want to lose the subscription tripl gave you as author.
+While you are watching an event, event type, catalog metric or branch, the
+**Watching** button opens a menu with **Mute** (or **Unmute**) and **Unwatch**;
+an event's comment thread also carries a **Mute** toggle. Muting keeps your
+subscription and leaves the item visible to you, but stops notifications about
+it — including alert-rule owner notices and manual **Notify owners now** asks.
+Direct comment **@mentions still reach you** on a muted event.
+
+**Unwatch does not stop a rule that notifies owners, Mute does.** Unwatching
+drops your subscription row, while muting records that you do not want
+notifications about that event, event type or metric. To mute something you are
+not currently watching, press **Watch**, then **Mute**.
 
 ## What notifies you
 
@@ -87,6 +91,8 @@ do not want to lose the subscription tripl gave you as author.
 | **Open question** on an event | the event's author and its event type's owners |
 | **Signal** on an event, event type or metric | the people watching it; a signal on an event also reaches the watchers of its event type |
 | **Lifecycle finding** opened on an event | the people watching the event or its event type |
+| **Alert on something you own** (a rule that notifies owners) | owners of the matched event types or catalog metrics who have not muted the item and have not already been told about it |
+| **A colleague asks you to look at an incident or a signal** | the current owners of the incident's or signal's event type or catalog metric, unless they muted it or are the person asking |
 | **Branch review requested** | the reviewers you asked |
 | A **reminder** that a branch review is still waiting | a reviewer who was asked and has not approved: after the request has waited 3 days, then at most once every 3 days. Never for a branch that is merged, closed or back in draft, never to someone removed as a reviewer, no longer a member of the project, or a viewer of it, never for a demo project, and never for a muted branch. A reviewer whose approval went stale after the branch changed is not reminded (the branch page shows the stale approval) |
 | **Branch approved**, **branch merged** | the branch's author, its reviewers and everyone watching the branch |
@@ -106,8 +112,10 @@ Rules that apply to all of them:
   same check happens before every email.
 - **Signals are rate-limited.** You get one notification for each new signal on
   what you watch, and at most one signal notification per watched entity every
-  6 hours. A signal that is hidden, or already has a
-  [verdict](./anomaly-detection.md#signal-verdicts), never notifies anyone.
+  6 hours. A rule's notice and a signal notification about the same signal are
+  one, so you are not notified twice in either order. A signal that is hidden,
+  or already has a [verdict](./anomaly-detection.md#signal-verdicts), never
+  notifies anyone.
 
 Each notification has a short title and text and links to the place it is
 about: the event, the thread, the metric or the branch.
@@ -141,16 +149,17 @@ Notifications**:
 | Setting | Options | Default |
 |---------|---------|---------|
 | **Email frequency** | **Off** (in the app only), **Instantly** (one email per notification), **Daily digest**, **Weekly digest** | **Daily digest** |
-| **Email me when I am mentioned** | on / off | on |
+| **Email me when I am mentioned or asked to look at something** | on / off | on |
 
 - **Instantly** emails each notification on its own, within about a minute of
   it being created.
 - **Daily** and **Weekly** send one digest, grouping the notifications that
   are still unread and have not been emailed yet. A notification you have
   already read in the app is left out of the digest.
-- **Email me when I am mentioned** controls mentions separately from the
-  frequency, so you can keep a quiet digest and still hear about mentions by
-  email, or turn mention emails off entirely.
+- **Email me when I am mentioned or asked to look at something** controls email
+  for `@mentions` and manual **Notify owners now** asks separately from the
+  frequency, so you can keep a quiet digest and still hear about them by email,
+  or turn them off entirely. Alert-rule owner notices follow **Email frequency**.
 - **You were added to a project** is emailed like a mention: at once, whatever
   the email frequency says, and never when mention emails are off. It names the
   project and your role, says in one sentence what tripl is for, and links to

@@ -19,10 +19,8 @@ import tripl
 from tripl.core.analyzers.attribution import release_line
 from tripl.core.bucketing import optional_to_utc
 from tripl.core.metrics.windows import parse_task_datetime
-from tripl.models.alert_rule import AlertRule
 from tripl.schemas.scan_config import ScanMetricsReplayRequest
 from tripl.schemas.time_guards import require_future_instant
-from tripl.worker.tasks.alert_owner_notify import _rule_is_muted
 
 PLUS_TWO = timezone(timedelta(hours=2))
 TEN_UTC = datetime(2026, 9, 1, 10, tzinfo=UTC)
@@ -62,16 +60,6 @@ def test_a_future_instant_comes_back_in_utc() -> None:
 
     assert instant == ahead
     assert instant.tzinfo is UTC
-
-
-def test_the_owner_notifier_reads_a_naive_rule_mute_as_utc() -> None:
-    now = datetime.now(UTC)
-    later = (now + timedelta(hours=1)).replace(tzinfo=None)
-    earlier = (now - timedelta(hours=1)).replace(tzinfo=None)
-
-    assert _rule_is_muted(AlertRule(muted_until=later), now)
-    assert not _rule_is_muted(AlertRule(muted_until=earlier), now)
-    assert not _rule_is_muted(AlertRule(muted_until=None), now)
 
 
 def test_a_release_lead_is_measured_in_utc_and_garbage_drops_the_line() -> None:

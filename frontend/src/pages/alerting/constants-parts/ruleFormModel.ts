@@ -42,7 +42,7 @@ export type RuleFormState = {
   notify_on_spike: boolean
   notify_on_drop: boolean
   ai_explanation_enabled: boolean
-  // Also email the owners of each affected event type / metric (F07, #260).
+  // Also notify the owners of each affected event type / metric (F07, #260).
   notify_owners: boolean
   // The four numeric settings are held as the TEXT in their inputs and parsed
   // by `ruleFormToPayload`. Holding them as numbers made an emptied

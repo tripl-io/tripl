@@ -1,6 +1,6 @@
 """Entity subscriptions: auto-subscribe, manual watch/unwatch, and mute.
 
-``subscribe``, ``drop_reason`` and ``rekey_event_subscriptions`` never commit, so an
+``subscribe``, ``drop_reason``, ``move_owner`` and ``rekey_event_subscriptions`` never commit, so an
 auto-subscribe lands or rolls back with the write that caused it. Each wraps a sync
 core (``*_sync``) that workers can call. The Watch button functions (``watch``,
 ``unwatch``, ``set_muted``) are API-only and commit: do not call them inside a larger
@@ -10,8 +10,8 @@ transaction.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
-from typing import cast
+from collections.abc import Iterable, Mapping
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -45,6 +45,14 @@ _ENTITY_MODELS: dict[str, _EntityModel] = {
 }
 
 
+def as_uuid(value: object) -> uuid.UUID | None:
+    """The entity id in a free-form ``scope_ref``, or ``None`` when it holds none."""
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
 # ── sync cores (usable from a worker task's Session) ────────────────────────
 
 
@@ -76,19 +84,27 @@ def _insert_ignoring_duplicate(
     person commenting twice at once) into an IntegrityError that fails the
     comment itself; losing that race must be a no-op instead.
     """
-    values = {
-        "id": uuid.uuid4(),
-        "user_id": user_id,
-        "project_id": project_id,
-        "entity_type": entity_type,
-        "entity_id": entity_id,
-        "reasons": reasons,
-        "muted": muted,
-    }
+    _insert_ignoring_duplicates(
+        session,
+        [
+            {
+                "user_id": user_id,
+                "project_id": project_id,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "reasons": reasons,
+                "muted": muted,
+            }
+        ],
+    )
+
+
+def _insert_ignoring_duplicates(session: Session, rows: list[dict[str, Any]]) -> None:
     keys = ["user_id", "entity_type", "entity_id"]
     insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
     session.execute(
-        insert(Subscription).values(**values).on_conflict_do_nothing(index_elements=keys)
+        insert(Subscription).on_conflict_do_nothing(index_elements=keys),
+        [{"id": uuid.uuid4(), **row} for row in rows],
     )
 
 
@@ -143,13 +159,65 @@ def drop_reason_sync(
     system recorded.
     """
     row = _find_sync(session, user_id, entity_type, entity_id)
-    if row is None:
-        return
+    if row is not None:
+        _drop_row_reason(session, row, reason)
+
+
+def _drop_row_reason(session: Session, row: Subscription, reason: str) -> None:
     remaining = [r for r in (row.reasons or []) if r != reason]
     if not remaining and not row.muted:
         session.delete(row)
         return
     row.reasons = remaining
+
+
+def move_owner_sync(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    entity_type: str,
+    previous_owners: Mapping[uuid.UUID, uuid.UUID | None],
+    owner_id: uuid.UUID | None,
+) -> None:
+    """Move the ``owner`` reason from each entity's previous owner to ``owner_id``.
+
+    The set form of :func:`drop_reason_sync` plus :func:`subscribe_sync`, with their
+    rules: a person's own watch or mute stays. A fixed number of reads however many
+    entities change hands.
+    """
+    reason = SubscriptionReason.owner.value
+    changed = {entity: old for entity, old in previous_owners.items() if old != owner_id}
+    if not changed:
+        return
+    if owner_id is not None:
+        _insert_ignoring_duplicates(
+            session,
+            [
+                {
+                    "user_id": owner_id,
+                    "project_id": project_id,
+                    "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "reasons": [reason],
+                    "muted": False,
+                }
+                for entity_id in changed
+            ],
+        )
+    people = {person for person in (owner_id, *changed.values()) if person is not None}
+    rows = session.scalars(
+        select(Subscription).where(
+            Subscription.entity_type == entity_type,
+            Subscription.entity_id.in_(changed),
+            Subscription.user_id.in_(people),
+        )
+    ).all()
+    for row in rows:
+        if row.user_id == owner_id:
+            if reason not in (row.reasons or []):
+                row.reasons = [*(row.reasons or []), reason]
+        elif row.user_id == changed[row.entity_id]:
+            _drop_row_reason(session, row, reason)
 
 
 def subscriber_ids_sync(
@@ -280,6 +348,26 @@ async def drop_reason(
     await session.run_sync(
         lambda s: drop_reason_sync(
             s, user_id=user_id, entity_type=entity_type, entity_id=entity_id, reason=reason
+        )
+    )
+
+
+async def move_owner(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    entity_type: str,
+    previous_owners: Mapping[uuid.UUID, uuid.UUID | None],
+    owner_id: uuid.UUID | None,
+) -> None:
+    """Async :func:`move_owner_sync` (same transaction)."""
+    await session.run_sync(
+        lambda s: move_owner_sync(
+            s,
+            project_id=project_id,
+            entity_type=entity_type,
+            previous_owners=previous_owners,
+            owner_id=owner_id,
         )
     )
 

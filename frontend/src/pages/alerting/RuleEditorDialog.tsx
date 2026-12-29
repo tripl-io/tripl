@@ -806,14 +806,14 @@ export function RuleEditorDialog({
                     onCheckedChange={checked => setRuleForm(current => ({ ...current, notify_owners: !!checked }))}
                     aria-describedby="rule-owners-hint"
                   />
-                  Email the owners of affected events and metrics
+                  Notify the owners of affected events and metrics
                 </label>
               </div>
               <p id="rule-ai-hint" className="m-0 text-caption text-fg-subtle">
                 AI explanation adds a short LLM summary (needs AI enabled on the server).
               </p>
               <p id="rule-owners-hint" className="m-0 text-caption text-fg-subtle">
-                Owners get one email per delivery with only their items, besides this destination (needs SMTP on the server).
+                Each owner gets one notification per delivery with only their items. Email follows their own settings.
               </p>
             </section>
 

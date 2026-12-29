@@ -19,7 +19,7 @@ function wrap(ui: ReactNode, client = newClient()) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 }
 
-describe('OwnersNotify (F07, #260)', () => {
+describe('OwnersNotify', () => {
   it('renders nothing for an unowned scope', () => {
     wrap(<OwnersNotify owners={[]} scopeType="event_type" canNotify notify={vi.fn()} target="checkout" />)
     expect(screen.queryByTestId('owners-notify')).toBeNull()
@@ -36,16 +36,18 @@ describe('OwnersNotify (F07, #260)', () => {
     expect(screen.getByText('Owner: @anna')).toBeInTheDocument()
   })
 
-  it('emails the owners on click and says who got it', async () => {
+  it('notifies the owners on click and says who was told', async () => {
     const notify = vi.fn().mockResolvedValue([
-      { user_id: 'u-1', name: 'anna', email: 'anna@x.io', status: 'sent' },
-      { user_id: 'u-2', name: 'oleg', email: 'oleg@x.io', status: 'skipped', error: 'no email' },
+      { user_id: 'u-1', name: 'Anna', told: true },
+      { user_id: 'u-2', name: 'Oleg', told: false, reason: 'asked less than 10 minutes ago' },
     ])
     wrap(<OwnersNotify owners={OWNERS} scopeType="event_type" canNotify notify={notify} target="checkout" />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Email owners of checkout now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of checkout now' }))
 
-    expect(await screen.findByText('Emailed anna. Not sent to oleg (no email).')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Told Anna. Not told: Oleg (asked less than 10 minutes ago).'),
+    ).toBeInTheDocument()
     expect(notify).toHaveBeenCalledTimes(1)
   })
 
@@ -54,10 +56,9 @@ describe('OwnersNotify (F07, #260)', () => {
     const client = newClient()
     wrap(<OwnersNotify owners={OWNERS} scopeType="event_type" canNotify notify={notify} target="checkout" />, client)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Email owners of checkout now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of checkout now' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not notify owners: Forbidden')
-    // Shown here, so no toast repeats it.
     expect(client.getMutationCache().getAll()[0]?.options.meta).toEqual(SILENT_ERROR_META)
   })
 })

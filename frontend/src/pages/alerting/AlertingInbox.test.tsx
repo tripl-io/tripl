@@ -1519,18 +1519,18 @@ describe('AlertingInbox — the card leads with what broke and by how much', () 
   })
 })
 
-describe('AlertingInbox — owners (F07, #260)', () => {
+describe('AlertingInbox — owners', () => {
   const owners = [
     { user_id: 'u-1', name: 'anna' },
     { user_id: 'u-2', name: 'oleg' },
   ]
 
-  it('names the owners and offers an editor "Email owners now"', () => {
+  it('names the owners and offers an editor "Notify owners now"', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ owners })] }) })
 
     expect(screen.getByText('Event type owners: @anna, @oleg')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: `Email owners of ${TARGET} now` }),
+      screen.getByRole('button', { name: `Notify owners of ${TARGET} now` }),
     ).toBeInTheDocument()
   })
 
@@ -1538,7 +1538,7 @@ describe('AlertingInbox — owners (F07, #260)', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ owners })] }) }, 'viewer')
 
     expect(screen.getByText('Event type owners: @anna, @oleg')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Email owners/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
   })
 
   it('says nothing about owners on an unowned incident', () => {

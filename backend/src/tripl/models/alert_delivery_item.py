@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Float, ForeignKey, Index, Integer, String, Uuid
+from sqlalchemy import JSON, Float, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from tripl.models.base import Base, UUIDMixin
@@ -102,5 +102,8 @@ class AlertDeliveryItem(UUIDMixin, Base):
     span_to: Mapped[datetime | None] = mapped_column(nullable=True)
     anomalous_buckets: Mapped[int | None] = mapped_column(Integer, nullable=True)
     episodes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # User ids (strings) of the owners who know of this item: told by this
+    # delivery's notice, or by a notification before it.
+    told_user_ids: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
 
     delivery: Mapped[AlertDelivery] = relationship(back_populates="items")

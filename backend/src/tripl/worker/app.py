@@ -50,7 +50,6 @@ logger = logging.getLogger(__name__)
 TASK_MODULES: tuple[str, ...] = (
     "tripl.worker.tasks.alert_digest_send",
     "tripl.worker.tasks.alert_flush",
-    "tripl.worker.tasks.alert_owner_notify",
     "tripl.worker.tasks.alerts",
     "tripl.worker.tasks.demo_provision",
     "tripl.worker.tasks.demo_runtime",

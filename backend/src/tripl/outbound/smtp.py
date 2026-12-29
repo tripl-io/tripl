@@ -6,6 +6,7 @@ import smtplib
 from dataclasses import dataclass
 from email.message import EmailMessage
 
+from tripl.alerting_validation import validate_sender_address
 from tripl.config import SMTP_SECURITY_IMPLICIT_TLS, SMTP_SECURITY_STARTTLS
 from tripl.outbound import safe_smtp
 
@@ -47,6 +48,22 @@ def email_sender_for(override: str | None, email_config: EmailConfig) -> str:
     if override and email_config.from_override_allowed:
         return override
     return email_config.smtp_from_address
+
+
+class SenderUnavailable(ValueError):
+    """This organization cannot send mail: no relay, or no usable From: address."""
+
+
+def default_sender(config: EmailConfig) -> str:
+    """Return the validated Default From: address, or raise ``SenderUnavailable``."""
+    if not config.smtp_host:
+        raise SenderUnavailable("SMTP is not configured.")
+    if not config.smtp_from_address:
+        raise SenderUnavailable("SMTP_FROM_ADDRESS is unset.")
+    try:
+        return validate_sender_address(config.smtp_from_address)
+    except ValueError as exc:
+        raise SenderUnavailable("The Default From address is invalid.") from exc
 
 
 def single_line(value: str) -> str:

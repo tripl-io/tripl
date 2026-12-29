@@ -38,7 +38,9 @@ _SERVER: tuple[tuple[str, tuple[str, ...]], ...] = (
     # plain send the destination Test button uses.
     ("tripl.services.alerting.guards", ("assert_egress_allowed",)),
     ("tripl.outbound.plain", ("ChannelTarget", "PlainMessage", "send_plain_message")),
+    ("tripl.outbound.smtp", ("SenderUnavailable", "default_sender")),
     ("tripl.outbound.teams", ("build_teams_plain_message",)),
+    ("tripl.services.alerting.alert_owner_routing", ("display_name",)),
     (
         "tripl.outbound.pagerduty",
         ("PAGERDUTY_SOURCE", "PAGERDUTY_SUMMARY_MAX_CHARS", "first_app_link", "severity_of"),

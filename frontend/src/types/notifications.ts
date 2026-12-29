@@ -16,6 +16,8 @@ export type NotificationKind =
   | 'property_drift'
   /** Someone added the reader to a project. */
   | 'project_member_added'
+  /** An alert rule notified an owner of affected events or metrics. */
+  | 'owner_alert'
 
 export type SubscriptionEntityType = 'event' | 'event_type' | 'metric' | 'branch'
 /**

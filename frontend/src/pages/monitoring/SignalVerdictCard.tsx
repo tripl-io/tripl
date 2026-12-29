@@ -284,7 +284,7 @@ export function SignalVerdictCard({
       )}
 
       {/* Who owns what fired (F07, #260). A signal no rule routed reaches no
-          one on its own, so an editor can email its owners from here; a routed
+          one on its own, so an editor can notify its owners from here; a routed
           one is notified from its incident card, where the button lives. */}
       <OwnersNotify
         key={signal.bucket}

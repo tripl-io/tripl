@@ -76,6 +76,7 @@ from tripl.services.metrics.metrics_service import (
     _get_project_recent_signal_window,
     _signal_from_anomaly,
 )
+from tripl.services.notifications import subscription_service
 from tripl.services.projects.owner_membership import require_project_member_owners
 from tripl.services.projects.project_lookup import resolve_project_id
 from tripl.services.scans.data_source_scope import load_project_data_source
@@ -1093,6 +1094,13 @@ async def create_metric_definition(
     metric = MetricDefinition(project_id=project_id, **create_values)
     session.add(metric)
     await session.flush()
+    await subscription_service.move_owner(
+        session,
+        project_id=project_id,
+        entity_type=subscription_service.METRIC,
+        previous_owners={metric.id: None},
+        owner_id=metric.owner_id,
+    )
     await session.commit()
     await session.refresh(metric)
     await reindex_main_branch(session, project_id, slug=slug)
@@ -1339,7 +1347,8 @@ async def update_metric_definition(
     # explicitly sent. ``definition`` is applied separately below; ``name`` has no
     # update field and so can never be touched here.
     update_data = data.model_dump(exclude_unset=True, exclude={"definition"})
-    if "owner_id" in update_data and update_data["owner_id"] != metric.owner_id:
+    previous_owner_id = metric.owner_id
+    if "owner_id" in update_data and update_data["owner_id"] != previous_owner_id:
         await require_project_member_owners(session, metric.project_id, [update_data["owner_id"]])
     # The commit writes the metric row last. A scoring pass and a delete lock anomalies,
     # then rule states, then the row; an autoflush in between would take the row first
@@ -1367,6 +1376,14 @@ async def update_metric_definition(
                 )
             if not is_metric_monitored(metric):
                 metric.scoring_pending_since = None
+    if "owner_id" in update_data:
+        await subscription_service.move_owner(
+            session,
+            project_id=metric.project_id,
+            entity_type=subscription_service.METRIC,
+            previous_owners={metric.id: previous_owner_id},
+            owner_id=update_data["owner_id"],
+        )
     await session.commit()
     await session.refresh(metric)
     await reindex_main_branch(session, metric.project_id, slug=slug)
@@ -1730,6 +1747,15 @@ async def bulk_update_metric_definitions(
     # ``owner_id: null`` is included and unassigns the owner; fields the client
     # never sent are left untouched.
     update_values = data.model_dump(exclude={"metric_ids"}, exclude_unset=True)
+    previous_owners: dict[uuid.UUID, uuid.UUID | None] = {}
+    if "owner_id" in update_values:
+        owner_rows = await session.execute(
+            select(MetricDefinition.id, MetricDefinition.owner_id).where(
+                MetricDefinition.project_id == project_id,
+                MetricDefinition.id.in_(metric_ids),
+            )
+        )
+        previous_owners = {metric_id: owner_id for metric_id, owner_id in owner_rows}
     if (
         update_values.get("status", MetricStatus.active) != MetricStatus.active
         or update_values.get("anomaly_detection_enabled") is False
@@ -1744,6 +1770,14 @@ async def bulk_update_metric_definitions(
         )
         .values(**update_values)
     )
+    if "owner_id" in update_values:
+        await subscription_service.move_owner(
+            session,
+            project_id=project_id,
+            entity_type=subscription_service.METRIC,
+            previous_owners=previous_owners,
+            owner_id=update_values["owner_id"],
+        )
     await session.commit()
     await reindex_main_branch(session, project_id, slug=slug)
 

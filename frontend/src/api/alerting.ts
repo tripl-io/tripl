@@ -9,7 +9,6 @@ import type {
   AlertInboxListResponse,
   AlertInboxStatus,
   AlertDeliveryListResponse,
-  AlertOwnerNotification,
   AlertDestination,
   AlertDestinationDraftTestRequest,
   AlertDestinationTestResponse,
@@ -24,18 +23,6 @@ import type {
 } from '../types'
 
 type Schemas = components['schemas']
-
-/**
- * The owners a manual "Email owners now" tried (F07, #260). Accepts the bare list
- * as well as the `{ owners }` envelope, so the card reads the same rows
- * whichever of the two the route answers with.
- */
-function notifiedOwners(
-  body: NotifyOwnersResponse | AlertOwnerNotification[] | null | undefined,
-): AlertOwnerNotification[] {
-  if (Array.isArray(body)) return body
-  return body?.owners ?? []
-}
 
 /**
  * The largest selection {@link alertingApi.applyInboxBulkAction} may send.
@@ -356,27 +343,25 @@ export const alertingApi = {
     ),
 
   /**
-   * Email the owners of an incident's event type / metric once, now (F07,
-   * #260). Editor only. Resolves with one row per owner tried — a skipped or
-   * failed owner is an answer, not a thrown error.
+   * Ask the owners of an incident's event type / metric to look, now.
+   * Editor only. Resolves with one entry per owner.
    */
   notifyIncidentOwners: async (slug: string, correlationGroupId: string) =>
-    notifiedOwners(
-      await api.post<NotifyOwnersResponse | AlertOwnerNotification[]>(
+    (
+      await api.post<NotifyOwnersResponse>(
         `/projects/${slug}/alert-inbox/${correlationGroupId}/notify-owners`,
         undefined,
-      ),
-    ),
+      )
+    ).owners ?? [],
 
   /**
-   * The same for a signal no rule routed to an incident — the "Email owners now"
-   * on the drilldown's Signal card (F07, #260).
+   * Ask the owners of an unrouted signal's event type / metric to look, now.
    */
   notifySignalOwners: async (slug: string, scope: SignalTriageScope) =>
-    notifiedOwners(
-      await api.post<NotifyOwnersResponse | AlertOwnerNotification[]>(
+    (
+      await api.post<NotifyOwnersResponse>(
         `/projects/${slug}/signals/notify-owners`,
         scope,
-      ),
-    ),
+      )
+    ).owners ?? [],
 }

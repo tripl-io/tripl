@@ -29,7 +29,6 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
-from tripl.services.alerting.alert_owner_routing import OWNER_EMAIL_REASON, build_owner_email
 from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alert_digest_send
@@ -321,25 +320,6 @@ def test_split_telegram_parts_carry_the_footer_on_the_last_only() -> None:
 
 def test_a_combined_digest_without_a_footer_joins_as_before() -> None:
     assert alert_digest_send._join_sections(["a", "b"], "") == "a\n\nb"
-
-
-# ── the owner email ───────────────────────────────────────────────────────
-
-
-def test_the_owner_email_says_why_it_arrived_before_the_alerts() -> None:
-    _subject, body = build_owner_email(
-        project_name="Shop",
-        owner_name="Ann",
-        title="1 alert",
-        headline="checkout_completed dropped",
-        items_text="- checkout_completed: 12 vs 520",
-        link="https://tripl.example/o/acme/p/shop/alerting",
-    )
-
-    reason = body.index(OWNER_EMAIL_REASON)
-    assert body.startswith("Hi Ann,\n\n" + OWNER_EMAIL_REASON + " Project: Shop.")
-    assert reason < body.index("checkout_completed dropped")
-    assert body.rstrip().endswith("or ask an editor of the project to.")
 
 
 # ── the weekly summary ────────────────────────────────────────────────────

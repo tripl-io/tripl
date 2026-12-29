@@ -28,7 +28,7 @@ beforeEach(() => {
   setMuted.mockReset()
 })
 
-describe('WatchButton (#259)', () => {
+describe('WatchButton', () => {
   it('watches an entity the reader does not watch yet', async () => {
     get.mockResolvedValue({ watching: false, muted: false, reasons: [] })
     watch.mockResolvedValue({ watching: true, muted: false, reasons: ['manual'] })
@@ -38,21 +38,36 @@ describe('WatchButton (#259)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Watch' }))
 
     await waitFor(() => expect(watch).toHaveBeenCalledWith('demo', 'metric', 'm-1'))
-    expect(await screen.findByRole('button', { name: 'Unwatch' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Watching' })).toHaveAttribute(
       'title',
-      'Watching because you chose to watch it. Click to stop.',
+      'Watching because you chose to watch it. Click to mute or unwatch.',
     )
   })
 
-  it('unwatches an entity the reader watches as its author', async () => {
+  it('mutes an active watch from its menu', async () => {
+    get.mockResolvedValue({ watching: true, muted: false, reasons: ['owner'] })
+    setMuted.mockResolvedValue({ watching: true, muted: true, reasons: ['owner'] })
+
+    renderWithClient(<WatchButton slug="demo" entityType="metric" entityId="m-1" />)
+
+    const trigger = await screen.findByRole('button', { name: 'Watching' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Mute' }))
+
+    await waitFor(() => expect(setMuted).toHaveBeenCalledWith('demo', 'metric', 'm-1', true))
+    expect(await screen.findByRole('button', { name: 'Muted' })).toBeInTheDocument()
+  })
+
+  it('unwatches an entity the reader watches as its author from its menu', async () => {
     get.mockResolvedValue({ watching: true, muted: false, reasons: ['author'] })
     unwatch.mockResolvedValue({ watching: false, muted: false, reasons: [] })
 
     renderWithClient(<WatchButton slug="demo" entityType="event" entityId="e-1" />)
 
-    const button = await screen.findByRole('button', { name: 'Unwatch' })
-    expect(button).toHaveAttribute('title', 'Watching because you created it. Click to stop.')
-    fireEvent.click(button)
+    const trigger = await screen.findByRole('button', { name: 'Watching' })
+    expect(trigger).toHaveAttribute('title', 'Watching because you created it. Click to mute or unwatch.')
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unwatch' }))
 
     await waitFor(() => expect(unwatch).toHaveBeenCalledWith('demo', 'event', 'e-1'))
     expect(await screen.findByRole('button', { name: 'Watch' })).toBeInTheDocument()
@@ -65,12 +80,11 @@ describe('WatchButton (#259)', () => {
     renderWithClient(<WatchButton slug="demo" entityType="event_type" entityId="t-1" />)
 
     const trigger = await screen.findByRole('button', { name: 'Muted' })
-    expect(screen.queryByRole('button', { name: 'Unwatch' })).toBeNull()
     fireEvent.keyDown(trigger, { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Unmute' }))
 
     await waitFor(() => expect(setMuted).toHaveBeenCalledWith('demo', 'event_type', 't-1', false))
-    expect(await screen.findByRole('button', { name: 'Unwatch' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Watching' })).toBeInTheDocument()
   })
 
   it('unwatches a muted watch from its menu', async () => {
@@ -97,7 +111,7 @@ describe('WatchButton (#259)', () => {
   })
 })
 
-describe('ThreadMuteToggle (#259)', () => {
+describe('ThreadMuteToggle', () => {
   it('mutes and unmutes the event thread', async () => {
     get.mockResolvedValue({ watching: true, muted: false, reasons: ['commenter'] })
     setMuted.mockResolvedValue({ watching: true, muted: true, reasons: ['commenter'] })
@@ -136,7 +150,8 @@ describe('WatchButton in the demo scenario', () => {
     const notifyStepCompleted = vi.fn()
     renderWithNotify(notifyStepCompleted)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Unwatch' }))
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Watching' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unwatch' }))
 
     expect(await screen.findByRole('button', { name: 'Watch' })).toBeInTheDocument()
     expect(notifyStepCompleted).not.toHaveBeenCalled()

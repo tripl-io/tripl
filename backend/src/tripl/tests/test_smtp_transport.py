@@ -214,7 +214,7 @@ def test_a_display_name_sender_is_accepted_because_real_delivery_accepts_it() ->
     mattered — a diagnostic reporting success and the real send then failing.
     Its callers share this one helper, which checks only the address part:
     the alert send path (worker/tasks/alerts.py), the plain send of the digests and
-    the destination test (outbound/plain.py), the owner emails, the email
+    the destination test (outbound/plain.py), notification emails, the email
     test send (services/settings/email_test_send.py) and the settings schema that saves
     the value (schemas/app_settings.py).
 

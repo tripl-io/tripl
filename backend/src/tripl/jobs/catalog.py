@@ -6,7 +6,6 @@ from tripl.jobs.spec import TaskSpec
 
 SEND_ALERT_DIGEST = TaskSpec("tripl.worker.tasks.alert_digest_send.send_alert_digest")
 FLUSH_DUE_ALERT_DIGESTS = TaskSpec("tripl.worker.tasks.alert_flush.flush_due_alert_digests")
-NOTIFY_OWNERS = TaskSpec("tripl.worker.tasks.alert_owner_notify.notify_owners")
 SEND_ALERT_DELIVERY = TaskSpec("tripl.worker.tasks.alerts.send_alert_delivery")
 RESOLVE_PAGERDUTY_INCIDENTS = TaskSpec("tripl.worker.tasks.alerts.resolve_pagerduty_incidents")
 SEND_WEEKLY_PLAN_DIGEST = TaskSpec("tripl.worker.tasks.alerts.send_weekly_plan_digest")

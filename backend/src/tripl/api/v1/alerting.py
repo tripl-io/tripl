@@ -36,12 +36,12 @@ from tripl.schemas.alerting import (
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
 from tripl.services.alerting import (
-    alert_owner_notify_service,
     alerting_deliveries,
     alerting_destinations,
     alerting_monitors,
     alerting_service,
     alerting_test_send,
+    owner_ask_service,
 )
 
 router = APIRouter(prefix="/projects/{slug}", tags=["alerting"])
@@ -544,14 +544,13 @@ async def notify_alert_inbox_owners(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> NotifyOwnersResponse:
-    """Email owners of this incident's event type or metric once.
+    """Ask the owners to look, now.
 
-    Requires editor access. Returns one entry per owner, at most 20, or an empty
-    list when there are no owners. ``skipped`` and ``failed`` owners are entries,
-    not errors. An owner already emailed this way about this incident in the last
-    10 minutes is skipped.
+    Requires editor access. Writes a ``mention`` notification for each owner of
+    the incident's event type or metric who has not muted it and was not asked
+    about this incident in the last 10 minutes.
     """
-    result = await alert_owner_notify_service.notify_incident_owners(
+    result = await owner_ask_service.notify_incident_owners(
         session, slug, correlation_group_id, current_user
     )
     await audit(
@@ -562,7 +561,7 @@ async def notify_alert_inbox_owners(
         project=result.project,
         payload={
             "owners": [
-                {"user_id": str(owner.user_id) if owner.user_id else None, "status": owner.status}
+                {"user_id": str(owner.user_id), "told": owner.told}
                 for owner in result.response.owners
             ],
         },

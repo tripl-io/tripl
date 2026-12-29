@@ -108,8 +108,8 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
         default=False,
         server_default="false",
     )
-    # Email owners of affected event types and catalog metrics via
-    # ``worker.tasks.alert_owner_notify.notify_owners`` after delivery.
+    # Notify owners of affected event types and catalog metrics via
+    # ``services.alerting.owner_notices.tell_owners`` after delivery.
     # Failures there never fail the main delivery.
     notify_owners: Mapped[bool] = mapped_column(
         Boolean,
@@ -146,7 +146,7 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
     # (opposite of ``AlertCorrelationState.muted_until``; use ``enabled`` to
     # disable permanently). Checked in ``dispatch_candidates_for_rule``,
     # ``alert_flush._build_digest``, ``guards.assert_rule_still_active``,
-    # ``alert_owner_notify._rule_is_muted``, and ``alerting_monitors.is_rule_muted``.
+    # and ``alerting_monitors.is_rule_muted``.
     # Rule state updates still run before dispatch so firing scopes clear normally.
     muted_until: Mapped[datetime | None] = mapped_column(nullable=True)
 

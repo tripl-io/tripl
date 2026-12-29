@@ -362,7 +362,13 @@ def owner_lookups(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     def fake_resolve(_session: object, _project_id: uuid.UUID, scopes: list[object]):
         calls.append(len(scopes))
         return [
-            [OwnerContact(user_id=uuid.uuid4(), name=_HOSTILE, email="owner@example.com")]
+            [
+                OwnerContact(
+                    user_id=uuid.uuid4(),
+                    name=_HOSTILE,
+                    owned=("event_type", uuid.uuid4()),
+                )
+            ]
             for _ in scopes
         ]
 

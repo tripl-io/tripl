@@ -32,6 +32,7 @@ from tripl.schemas.activity import ActivityItemResponse
 from tripl.services.alerting.alerting_rendering import render_firings_message
 from tripl.services.audit import activity_service
 from tripl.services.events import event_photo_service
+from tripl.services.notifications.already_told import _url_forms
 from tripl.services.plan.dependency_model import url_for
 from tripl.services.projects.project_links import (
     legacy_project_path,
@@ -48,7 +49,6 @@ from tripl.worker.tasks.alerts_messages import (
     build_render_request,
 )
 from tripl.worker.tasks.metrics.urls import _build_alert_audit_url
-from tripl.worker.tasks.notification_producers import _url_forms
 
 ACME_ID = uuid.UUID("00000000-0000-0000-0000-0000000a8e01")
 ACME = "links-acme"

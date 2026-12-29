@@ -31,15 +31,15 @@ function watchTitle(entityType: SubscriptionEntityType, watching: boolean, reaso
   if (!watching) return `Get notified about comments, signals and changes on this ${noun}`
   const why = reasons.map(reason => REASON_LABEL[reason]).filter(Boolean)
   return why.length > 0
-    ? `Watching because ${why.join(', ')}. Click to stop.`
-    : `Watching this ${noun}. Click to stop.`
+    ? `Watching because ${why.join(', ')}. Click to mute or unwatch.`
+    : `Watching this ${noun}. Click to mute or unwatch.`
 }
 
 /**
- * Watch / Unwatch on an event, event type, metric or branch page (#259).
+ * Watch / Mute / Unwatch on an event, event type, metric or branch page.
  * Watching sends the reader notifications about the entity (comments, signals,
  * reviews); authors, owners, commenters and reviewers start out watching.
- * A muted watch reads "Muted", with Unmute and Unwatch behind it.
+ * While watching, a menu offers Mute / Unmute and Unwatch.
  * Hidden until the state is known, so it never flips under the pointer.
  */
 export function WatchButton({
@@ -57,9 +57,9 @@ export function WatchButton({
   const { notifyStepCompleted } = useDemoScenarioActions()
   if (!state) return null
   const watching = state.watching
-  // Still watching (the reasons stand) but muted: say so, and offer both ways
-  // out — hear it again, or stop watching it altogether.
-  if (watching && state.muted) {
+  if (watching) {
+    const muted = state.muted
+    const TriggerIcon = muted ? BellOff : Eye
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -67,18 +67,22 @@ export function WatchButton({
             type="button"
             variant="outline"
             size={size}
-            title={`Muted: this ${ENTITY_NOUN[entityType]} does not notify you. Mentions still do.`}
+            title={
+              muted
+                ? `Muted: this ${ENTITY_NOUN[entityType]} does not notify you. Comment mentions still do.`
+                : watchTitle(entityType, true, state.reasons)
+            }
             disabled={isPending}
           >
-            <BellOff aria-hidden="true" />
-            Muted
+            <TriggerIcon aria-hidden="true" />
+            {muted ? 'Muted' : 'Watching'}
             <ChevronDown aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => setMuted(false)}>
-            <Bell aria-hidden="true" />
-            Unmute
+          <DropdownMenuItem onSelect={() => setMuted(!muted)}>
+            {muted ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />}
+            {muted ? 'Unmute' : 'Mute'}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setWatching(false)}>
             <EyeOff aria-hidden="true" />
@@ -88,32 +92,27 @@ export function WatchButton({
       </DropdownMenu>
     )
   }
-  const Icon = watching ? EyeOff : Eye
   return (
     // The demo's "press Watch" step rings the button on an event page; it stays
     // quiet outside the demo and once the reader watches.
-    <ScenarioCoachMark step="added-to-project/watch" when={entityType === 'event' && !watching}>
+    <ScenarioCoachMark step="added-to-project/watch" when={entityType === 'event'}>
       <Button
         type="button"
         variant="outline"
         size={size}
-        title={watchTitle(entityType, watching, state.reasons)}
+        title={watchTitle(entityType, false, state.reasons)}
         disabled={isPending}
-        onClick={() =>
-          watching
-            ? setWatching(false)
-            : setWatching(true, () => notifyStepCompleted('added-to-project/watch'))
-        }
+        onClick={() => setWatching(true, () => notifyStepCompleted('added-to-project/watch'))}
       >
-        <Icon aria-hidden="true" />
-        {watching ? 'Unwatch' : 'Watch'}
+        <Eye aria-hidden="true" />
+        Watch
       </Button>
     </ScenarioCoachMark>
   )
 }
 
 /**
- * Mute on an event's discussion (#259): the thread stays visible, but its new
+ * Mute on an event's discussion: the thread stays visible, but its new
  * comments stop notifying the reader. Mentions still reach them.
  */
 export function ThreadMuteToggle({ slug, eventId }: { slug: string; eventId: string }) {

@@ -46,7 +46,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
-from tripl.services.notifications import notification_service, subscription_service
+from tripl.services.notifications import already_told, notification_service, subscription_service
 from tripl.tests._event_comments import _create_on_branch, _event_id
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
@@ -264,7 +264,7 @@ def test_event_signal_reaches_event_and_type_watchers_only(
         assert note.title == "Signal: drop on page_view"
         assert note.url == (
             f"/o/default/p/shop/monitoring/event/{world.event_id}"
-            f"?{notification_producers.SIGNAL_URL_PARAM}=2026-09-27T09:00:00Z"
+            f"?{already_told.SIGNAL_URL_PARAM}=2026-09-27T09:00:00Z"
         )
         assert note.emailed_at is None and note.read_at is None
 
@@ -334,9 +334,7 @@ def test_the_same_anomaly_is_announced_again_after_a_week(
         _produce_signals(session, world)
         session.execute(
             update(Notification).values(
-                created_at=datetime.now(UTC)
-                - notification_producers.ALREADY_TOLD_WINDOW
-                - timedelta(hours=1)
+                created_at=datetime.now(UTC) - already_told.ALREADY_TOLD_WINDOW - timedelta(hours=1)
             )
         )
         session.commit()

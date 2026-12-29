@@ -940,9 +940,9 @@ property drift, release regressions and lifecycle findings **bypass** thresholds
 those scopes, they fire regardless of the count thresholds.
 :::
 
-**Owners.** **Email the owners of affected events and metrics** —
-off by default — emails the owners of what a delivery matched, in addition to
-the rule's destination. See
+**Owners.** **Notify the owners of affected events and metrics** —
+off by default — sends each owner a notification in the notification centre
+with the matched items they own, in addition to the rule's destination. See
 [Notifying owners of the affected event type](#owner-notifications).
 
 ### Source freshness {#source-freshness}
@@ -1431,17 +1431,10 @@ directly on main, reverts and transfers are not announced.
 ## Notifying owners of the affected event type {#owner-notifications}
 
 A rule sends to one destination, usually a shared channel, so the person who
-owns the event type that moved may not see it. Switch on **Email the owners of
-affected events and metrics** in the rule editor (`notify_owners` in the
-API; off by default, and off for every rule saved before the option existed) and
-each delivery the rule sends also emails the owners of what it matched. The
-rule's own destination is unaffected: owners are notified **in addition to** it,
-never instead of it.
-
-**Email only, for now.** Owner notifications go by email to the owner's account
-email, through the same instance SMTP settings an **Email** destination uses (see
-[Email alerts (SMTP)](../run/configuration.md#email-alerts-smtp)). Per-user
-notification preferences and per-user Slack routing are not available yet.
+owns the event type or metric that moved may not see it. Switch on **Notify the
+owners of affected events and metrics** in the rule editor (`notify_owners` in
+the API; off by default) and each sent delivery also writes one notification per
+owner in the notification centre. The rule's own destination is unaffected.
 
 **Who counts as an owner.** For each matched item:
 
@@ -1454,68 +1447,38 @@ notification preferences and per-user Slack routing are not available yet.
 | Project total | Nobody |
 | Source freshness | Nobody |
 
-Event-type owners are the ones listed under **Owners** on the type's **Settings**
-tab on `main` (see [Event types](./feature-reference.md#event-types)); a branch's
-owner list does not count. An item on an event type with no owners, and a metric
-with no owner, notifies nobody beyond the rule's destination — exactly as before
-the option existed.
+Event-type owners come from **Owners** on the type's **Settings** tab on `main`.
+Only current **members** of the project are notified.
 
-**Members with an email only.** An owner is emailed only while they are a
-**member** of the project, since the email describes a project only its members
-can see. An owner who has left the project, or whose account has no email
-address, is not notified and does not appear in the list of owners notified.
+**One notification per owner per delivery.** After the delivery is sent, each
+owner receives one `owner_alert` notification listing up to ten plain-text item
+sentences they own (timed in the project's timezone) and linking to the delivery.
+On a digest destination, owners are notified when the digest goes out. A failed
+delivery notifies nobody, and any error writing owner notices never fails a sent
+delivery.
 
-**One email per owner per rule delivery.** An owner of several matched items
-gets one plain-text email listing just the items they own. The email uses the
-default plain-text item lines (the digest's lines for a digest), **not** the
-rule's custom message template. It goes out **after** the rule's own delivery
-is sent; a delivery that fails, or that is stopped because its rule was
-disabled or muted, notifies no owners. An owner already emailed for a delivery
-is never emailed for it again.
+**Muted items are left out.** If an owner muted the event, event type, or metric,
+that item is excluded; if nothing remains, no notice is written. **Unwatch** does
+not stop rule notices; **Mute** does.
 
-**Digests.** On a rule whose destination collects matches into a
-[digest](#delivery-schedule), owners are emailed when the digest is sent, each
-with the digest's items they own — not once per match. Owner emails are sent
-per **rule delivery**, so a digest that batches two rules can send an owner two
-emails, one for each rule.
+**Already told: not told again.** An owner already told about the same finding
+(overlapping buckets, the same property drift, or the same lifecycle event) — or
+for a signal, told by the notification centre within the last 6 hours — does not
+get a second notice, in either order.
 
-**Times.** Every owner email, including a manual notify, writes times as the
-channel message does: in the project's timezone, with the bucket interval, under
-a `Times are in <zone>.` line, since the email has no window line to say so.
+**Email follows your settings.** Owner notices are emailed according to each
+person's **Profile › Notifications** setting (`off`, `instant`, `daily` digest
+by default, or `weekly` digest), with no special case.
 
-**When email is unavailable.** If the organization's email settings (its own, or the platform's it inherits) have no SMTP server or no
-**Default From** address, or the project is a demo project, owner notification
-is recorded as **skipped**; it never fails the rule's own delivery. A send the
-mail server rejects is recorded as **failed** with its error, the other owners
-are still emailed, and the rule's delivery still counts as **sent**. Retrying
-the delivery re-attempts its **skipped** and **failed** owners — so once SMTP is
-set up, a retry reaches the owners that were skipped.
+**Owners told.** A delivery's detail lists `Owners told: Anna, Oleg` — names
+only, never email addresses.
 
-**Who was notified.** A delivery's detail lists its owner notifications — each
-owner's name, the address used and its status — so "did Anna get this?" has an
-answer on the delivery itself:
-
-- **sent** — the email went out;
-- **failed** — the mail server rejected it (the error is shown);
-- **skipped** — email was unavailable (see above), or, for a manual notify, the
-  owner was already notified by hand in the last 10 minutes;
-- **pending** — the send is in progress. This is a short-lived claim; one left
-  over from an interrupted send is reclaimed after 15 minutes.
-
-**Notifying owners by hand.** An incident card and a scope's drilldown
-**Signal** card show who owns the affected scope (**Event type owners: @anna,
-@oleg**, or **Owner: @anna** for a catalog metric) and,
-for editors, an **Email owners now** button. On an incident it sends a one-off email
-about that incident to its current owners, whether or not the rule has the
-option on. On a signal that no rule routed — the card reads **Not routed** — it
-is the only way to reach them; on a routed signal the button is on its incident
-card instead. Both report which owners were emailed and which were skipped. The
-same member, email and SMTP conditions apply, and two more limits:
-
-- **10-minute cooldown.** An owner already notified by hand about the same
-  incident (or signal) in the last 10 minutes is skipped, with a reason such as
-  *notified 4 minutes ago*.
-- **At most 20 owners** are notified per click.
+**Notifying owners by hand.** An incident card and an unrouted drilldown
+**Signal** card show the current owners and, for editors, a **Notify owners now**
+button. Pressing it writes a `mention` notification from you to each current
+owner who has not muted the item (and is not you), with a **10-minute cooldown**
+per incident or signal. Email for manual asks follows the owner's mention email
+setting.
 
 ## Message templates
 
@@ -1590,7 +1553,7 @@ In the rule editor, **Placeholders** lists the ones each template accepts.
   rise, an event that stopped arriving, a scope with no baseline yet, a metric
   (in points when its unit is a percentage), a release regression, a late
   source, a lifecycle finding and each drift. The owner is the one set on the
-  event itself; without one, the people an owner notification would email. The
+  event itself; without one, the people an owner notification would reach. The
   sentence names two and counts the rest.
   The default immediate item templates lead with it, on its own line above the
   numbers line:
@@ -1948,7 +1911,7 @@ positive.
 
 A card whose scope has owners also shows them (**Event type owners: @anna,
 @oleg**) with a
-**Email owners now** button (editors) that emails them about the incident — see
+**Notify owners now** button (editors) that asks them to look at the incident — see
 [Notifying owners by hand](#owner-notifications).
 
 A card is titled with the scope of the incident's newest firing, the one its

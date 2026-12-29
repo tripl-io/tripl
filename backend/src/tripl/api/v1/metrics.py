@@ -40,7 +40,7 @@ from tripl.schemas.event_metric import (
     TopMoverItem,
 )
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services.alerting import alert_owner_notify_service, alerting_deliveries
+from tripl.services.alerting import alerting_deliveries, owner_ask_service
 from tripl.services.metrics import metrics_insights_service, metrics_service
 from tripl.services.signals import (
     anomaly_attribution_service,
@@ -455,16 +455,13 @@ async def notify_signal_owners(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> NotifyOwnersResponse:
-    """Email the owners of a signal's event type or metric now (editor required).
+    """Ask the owners to look, now.
 
-    Meant for a signal that no alert rule routed to an incident. Returns one status entry
-    per owner, up to 20, or an empty list when there are no owners. An owner already
-    emailed about this signal in the last 10 minutes is ``skipped``.
-    Returns 404 for an unknown signal.
+    Requires editor access. Writes a ``mention`` notification for each owner of
+    the signal's event type or metric who has not muted it and was not asked
+    about this signal in the last 10 minutes. Returns 404 for an unknown signal.
     """
-    result = await alert_owner_notify_service.notify_signal_owners(
-        session, slug, data, current_user
-    )
+    result = await owner_ask_service.notify_signal_owners(session, slug, data, current_user)
     await audit(
         "signal.notify_owners",
         target_name=_signal_audit_name(data.scope_type, data.scope_ref),
@@ -473,7 +470,7 @@ async def notify_signal_owners(
             "bucket": data.bucket.isoformat(),
             "scan_config_id": str(data.scan_config_id) if data.scan_config_id else None,
             "owners": [
-                {"user_id": str(owner.user_id) if owner.user_id else None, "status": owner.status}
+                {"user_id": str(owner.user_id), "told": owner.told}
                 for owner in result.response.owners
             ],
         },
