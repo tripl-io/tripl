@@ -61080,8 +61080,7 @@
                   "main",
                   "branch_ended",
                   "no_base",
-                  "incomplete_base",
-                  "update_blocked"
+                  "incomplete_base"
                 ]
               },
               {
@@ -61136,7 +61135,7 @@
           "used"
         ],
         "title": "PlanMergedWithMain",
-        "description": "Status of ``?merge_with_main=true`` validation or export.\n\nWhen ``used`` is false, the plan was read as it stands and ``unavailable`` says\nwhy: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or\n``incomplete_base`` (no usable base to compare with main), ``update_blocked``\n(main changed or refers to a row whose name several branch rows share).\n``behind_main``: main changed since the branch's base; ``None`` if unknown."
+        "description": "Status of ``?merge_with_main=true`` validation or export.\n\nWhen ``used`` is false, the plan was read as it stands and ``unavailable`` says\nwhy: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or\n``incomplete_base`` (no usable base to compare with main).\n``behind_main``: main changed since the branch's base; ``None`` if unknown."
       },
       "PlanRevisionCreate": {
         "properties": {
@@ -71188,7 +71187,6 @@
             "type": "string",
             "enum": [
               "incomplete_base_snapshot",
-              "ambiguous",
               "identity_clash"
             ],
             "title": "Kind"
@@ -71234,7 +71232,7 @@
           "message"
         ],
         "title": "UpdateBlocker",
-        "description": "Reason an update from main cannot run, whatever choices are made.\n\n``incomplete_base_snapshot``: the branch's base is too old to compare with main.\n``ambiguous``: main changed or refers to a row whose name several rows on this\nbranch share. ``identity_clash``: a row from main and one the branch added or\nrenamed would share a name or ``source_name``; rename the branch's row."
+        "description": "Reason an update from main cannot run, whatever choices are made.\n\n``incomplete_base_snapshot``: the branch's base is too old to compare with main.\n``identity_clash``: a row from main and one the branch added or\nrenamed would share a name or ``source_name``; rename the branch's row."
       },
       "UpdateFromMainPreview": {
         "properties": {

@@ -17,9 +17,9 @@ from tripl.tests._branch_conflicts import _event, _sides
 
 
 def _ops(
-    base: dict[str, Any], main: dict[str, Any], branch: dict[str, Any], *, complete: bool = True
+    base: dict[str, Any], main: dict[str, Any], branch: dict[str, Any]
 ) -> list[tuple[str, str, tuple[str, ...]]]:
-    ops = plan_merge(base, main, branch, origins_complete=complete).ops
+    ops = plan_merge(base, main, branch).ops
     return [(op.kind, op.entity_type, op.fields) for op in ops]
 
 
@@ -40,7 +40,7 @@ def test_only_what_the_branch_changed_lands() -> None:
 def test_a_write_goes_from_the_branch_item_to_mains_row() -> None:
     base, main, branch = _sides()
     branch["events"][0]["description"] = "branch"
-    [op] = plan_merge(base, main, branch, origins_complete=True).ops
+    [op] = plan_merge(base, main, branch).ops
     assert op.branch is main["events"][0]
     assert op.main is branch["events"][0]
 
@@ -87,19 +87,7 @@ def test_a_rename_without_origin_ids_stays_one_row() -> None:
         side["events"][0]["source_name"] = "S"
     branch["events"][0].pop("origin_id", None)
     branch["events"][0]["name"] = "bought"
-    assert _ops(base, main, branch, complete=False) == [("write", "event", ("name",))]
-
-
-def test_of_namesakes_without_origin_ids_the_last_one_lands() -> None:
-    base, main, branch = _sides()
-    for side, prefix in ((base, "ev"), (main, "ev"), (branch, "copy")):
-        side["events"] = [_event(f"{prefix}-{index}", "purchase") for index in (1, 2)]
-    branch["events"][0]["description"] = "first"
-    branch["events"][1]["description"] = "last"
-    [op] = plan_merge(base, main, branch, origins_complete=False).ops
-    assert op.kind == "write"
-    assert op.branch is main["events"][1]
-    assert op.main is branch["events"][1]
+    assert _ops(base, main, branch) == [("write", "event", ("name",))]
 
 
 def test_a_row_may_not_take_the_identity_of_one_the_merge_deletes() -> None:
@@ -129,7 +117,7 @@ def test_values_land_naming_variables_as_main_holds_them() -> None:
     branch["events"][0]["field_values"] = value
     branch["events"].append(_event("b-new", "refund", meta_values=copy.deepcopy(value)))
 
-    ops = plan_merge(base, main, branch, origins_complete=True).ops
+    ops = plan_merge(base, main, branch).ops
 
     landed = [(op.kind, op.main) for op in ops if op.entity_type == "event"]
     expected = [{"field_name": "name", "value": "${amount}-${currency}-${other}"}]

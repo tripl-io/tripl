@@ -89,45 +89,20 @@ def _sides_of(slot: Slot) -> list[Snapshot]:
     return [side for side in (slot.branch, slot.main, slot.base) if side is not None]
 
 
-def _unplaced(rows: list[Snapshot], slots: list[Slot], side: str) -> list[Snapshot]:
-    placed = {id(getattr(slot, side)) for slot in slots}
-    return [row for row in rows if id(row) not in placed]
-
-
-def _resolve(
-    slots: list[Slot], base: Snapshot, main: Snapshot, branch: Snapshot, target: EventTarget
-) -> Slot:
-    """The slot of ``target``. A base or branch row in no slot is a namesake nothing places."""
-    # The merge leaves main's own row alone under a name it cannot place.
-    slots = slots + [
-        Slot("event", None, main=row) for row in _unplaced(main.get("events", []), slots, "main")
-    ]
+def _resolve(slots: list[Slot], target: EventTarget) -> Slot:
+    """Return the slot matching ``target`` (by id or ``(type, name)``)."""
 
     def match(side: Snapshot | None) -> bool:
         if side is None:
             return False
         return str(side.get("id")) == target.id if target.id else _event_key(side) == target.key
 
-    if any(match(row) for row in _unplaced(branch.get("events", []), slots, "branch")):
-        raise AmbiguousEvent(
-            "This event is one of several with the same type and name, and the "
-            "merge cannot tell which main event it lands on. Rename one of them "
-            "to see it as merged."
-        )
-    lost_base = [row for row in _unplaced(base.get("events", []), slots, "base") if match(row)]
     for side in ("branch", "base", "main"):
         hits = [slot for slot in slots if match(getattr(slot, side))]
-        lost = lost_base if side == "base" else []
-        if len(hits) + len(lost) > 1:
+        if len(hits) > 1:
             raise AmbiguousEvent(
                 "Several events share this type and name, so this view cannot tell "
                 "them apart. Open it from the event's own row in the diff."
-            )
-        if lost:
-            raise AmbiguousEvent(
-                "This event is one of several with the same type and name on a "
-                "branch opened before origin ids, and the merge leaves it as it "
-                "is on main without telling which copy is which."
             )
         if hits:
             return hits[0]
@@ -332,7 +307,6 @@ def project_merged_event(  # noqa: C901, PLR0915
     branch: Snapshot,
     *,
     target: EventTarget,
-    origins_complete: bool,
     blocking: list[dict[str, Any]],
 ) -> MergedEventProjection:
     """``target`` as main holds it after merging ``branch`` — see the module docstring.
@@ -341,9 +315,9 @@ def project_merged_event(  # noqa: C901, PLR0915
     ``blocking`` the entities the merge refuses for these sides.
     Raises ``EventNotFound`` and ``AmbiguousEvent``.
     """
-    landing = plan_merge(base, main, branch, origins_complete=origins_complete)
+    landing = plan_merge(base, main, branch)
     after = apply_ops(main, branch, landing.ops, placed=landing.placed)
-    event = _resolve(landing.slots["event"], base, main, branch, target)
+    event = _resolve(landing.slots["event"], target)
     base_ev, main_ev, branch_ev = event.base, event.main, event.branch
     after_ev = _after({row["id"]: row for row in after["events"]}, event)
     notes: list[str] = []

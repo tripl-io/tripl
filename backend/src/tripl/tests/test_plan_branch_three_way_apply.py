@@ -73,17 +73,15 @@ async def _predicted_and_rows(slug: str, branch_id: str) -> tuple[dict[str, Any]
         branch = await session.get(PlanBranch, uuid.UUID(branch_id))
         assert branch is not None
         sides = await read_sides(session, project_id, branch, main_id)
-        origins_complete = branch.origin_ids_complete
     assert sides.base is not None
     three = plan_three_way(
         sides.base,
         sides.main,
         sides.branch,
-        origins_complete=origins_complete,
         default_choice="theirs",
     )
     assert not three.unresolved
-    predicted = apply_ops(sides.branch, sides.main, three.ops, origins_complete=origins_complete)
+    predicted = apply_ops(sides.branch, sides.main, three.ops)
     return predicted, three.rows
 
 
@@ -316,7 +314,7 @@ async def test_a_merges_own_ops_predict_main(client: AsyncClient) -> None:
         assert branch is not None
         sides = await read_sides(session, project_id, branch, main_id)
     assert sides.base is not None
-    landing = plan_merge(sides.base, sides.main, sides.branch, origins_complete=True)
+    landing = plan_merge(sides.base, sides.main, sides.branch)
     predicted = apply_ops(sides.main, sides.branch, landing.ops, placed=landing.placed)
     merged = await _approve_and_merge(client, slug, branch_id)
     assert merged.status_code == 200, merged.text
@@ -543,8 +541,8 @@ def test_plan_three_way_default_choice_settles_every_row() -> None:
         **base,
         "variables": [{**base["variables"][0], "id": "v2", "allowed_values": ["z"]}],
     }
-    open_rows = plan_three_way(base, main, branch, origins_complete=True)
-    settled = plan_three_way(base, main, branch, origins_complete=True, default_choice="theirs")
+    open_rows = plan_three_way(base, main, branch)
+    settled = plan_three_way(base, main, branch, default_choice="theirs")
     assert [r["field"] for r in open_rows.unresolved] == ["allowed_values"]
     assert settled.unresolved == []
     assert settled.rows == open_rows.rows

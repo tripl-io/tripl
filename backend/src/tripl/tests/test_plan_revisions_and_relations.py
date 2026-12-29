@@ -26,7 +26,6 @@ from tripl.models import Base
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
 from tripl.services.plan.plan_revision_service import (
-    _UNATTRIBUTABLE_CHANGE_WARNING,
     compute_plan_diff_entries,
     list_revisions,
 )
@@ -45,57 +44,37 @@ _SHARED_KEY_ROWS = [
 
 
 @pytest.mark.parametrize(("collection", "row"), _SHARED_KEY_ROWS)
-def test_deleting_the_namesake_that_is_not_listed_last_still_shows_on_the_diff(
+def test_deleting_one_namesake_shows_its_removal_when_paired_by_origin(
     collection: str, row: Callable[[str], dict[str, Any]]
 ) -> None:
-    """The silent half of the collapse, and the worst half.
-
-    Each side keeps one row per key — the last one listed — so when the row
-    that went is NOT the one listed last, the survivor sits in the slot the
-    pair shared and the two representatives compare equal. The deletion then
-    produced no entry, the branch read as ahead by nothing, and the
-    shared-key warning went with it, since it rides on an entry.
-
-    Reverting the fix drops the stand-in entry and this diff is empty again, so
-    the unpacking below raises.
-    """
     doomed, survivor = row("doomed"), row("survivor")
 
     (entry,) = compute_plan_diff_entries(
         _payload(**{collection: [doomed, survivor]}),
-        _payload(**{collection: [_copy(survivor)]}),
+        _payload(**{collection: [_copy(survivor, origin_id=survivor["id"])]}),
     )
 
-    assert entry.kind == "changed"
-    # It stands in for the change; it does not claim to be it. The row that was
-    # matched is not the row that went, so there is no field change to name.
-    assert entry.changes == []
-    assert entry.field_changes == []
-    assert entry.before == entry.after
-    assert _UNATTRIBUTABLE_CHANGE_WARNING in entry.warnings
-    assert any(warning.startswith("More than one") for warning in entry.warnings)
+    assert entry.kind == "removed"
+    assert entry.entity_id == doomed["id"]
 
 
 @pytest.mark.parametrize(("collection", "row"), _SHARED_KEY_ROWS)
 def test_namesakes_neither_side_touched_are_not_a_change_however_they_are_ordered(
     collection: str, row: Callable[[str], dict[str, Any]]
 ) -> None:
-    """The other half: which namesake is the representative is not stable.
-
-    ``build_plan_snapshot`` orders events by name alone, so two snapshots of
-    the SAME two rows can list them in either order — and comparing the
-    representatives then reads one namesake as an edit of the other. A project
-    that merely HAS namesakes was ahead of, and behind, everything for ever.
-
-    Reverting the fix compares 'second' against 'first' again and this diff
-    carries a phantom ``changed`` entry.
-    """
     first, second = row("first"), row("second")
 
     assert (
         compute_plan_diff_entries(
             _payload(**{collection: [first, second]}),
-            _payload(**{collection: [_copy(second), _copy(first)]}),
+            _payload(
+                **{
+                    collection: [
+                        _copy(second, origin_id=second["id"]),
+                        _copy(first, origin_id=first["id"]),
+                    ]
+                }
+            ),
         )
         == []
     )

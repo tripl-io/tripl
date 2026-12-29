@@ -54,7 +54,6 @@ FIELD_STATUS = "status"
 UNAVAILABLE_MAIN = "main"
 UNAVAILABLE_NO_BASE = "no_base"
 UNAVAILABLE_INCOMPLETE_BASE = "incomplete_base"
-UNAVAILABLE_UPDATE_BLOCKED = "update_blocked"
 
 UPDATE_FROM_MAIN = '"Update from main"'
 
@@ -237,10 +236,6 @@ def why_not_merged(merged: MergedWithMain, fresh: str = "checked against current
         UNAVAILABLE_INCOMPLETE_BASE: (
             "it was opened before tripl kept a complete copy of the main it started from; "
             f"a new branch with the same changes is {fresh}"
-        ),
-        UNAVAILABLE_UPDATE_BLOCKED: (
-            "main changed a row the branch holds more than once under one name; resolve "
-            f"that in {UPDATE_FROM_MAIN}"
         ),
     }.get(merged.unavailable or "")
     if why is None:

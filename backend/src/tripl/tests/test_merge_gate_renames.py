@@ -161,19 +161,6 @@ def test_an_event_renamed_onto_a_name_taken_under_another_type_does_not_block() 
     assert _blocking(base, main, branch) == []
 
 
-def test_a_main_edit_of_a_namesake_nothing_places_blocks() -> None:
-    base, main, branch = _sides()
-    for side in (base, main):
-        side["events"].append(_event("ev-2", "purchase"))
-    branch["events"].append(_event("b-ev-2", "purchase"))
-    for item in branch["events"]:
-        item.pop("origin_id", None)
-    assert _blocking(base, main, branch, origins_complete=False) == []
-
-    main["events"][0]["description"] = "main"
-    assert _blocking(base, main, branch, origins_complete=False) == [("event", "track.purchase")]
-
-
 # --- the merge ---------------------------------------------------------------
 
 

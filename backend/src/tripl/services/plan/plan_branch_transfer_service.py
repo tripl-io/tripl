@@ -542,10 +542,8 @@ async def transfer_changes(
     mode = data.mode
     dry_run = data.dry_run
     source_name = source.name
-    source_origins_complete = source.origin_ids_complete
     target_id: uuid.UUID | None = target.id if target is not None else None
     target_name = target.name if target is not None else None
-    target_origins_complete = target.origin_ids_complete if target is not None else True
 
     base_source = await base_payload_for(session, source)
     main_branch_id = await ensure_main_branch_id(session, project_id)
@@ -555,7 +553,7 @@ async def transfer_changes(
     else:
         main_now = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
         base_target = with_snapshot_defaults(main_now)
-    if compute_plan_diff_entries(base_source, base_target, origins_complete=True):
+    if compute_plan_diff_entries(base_source, base_target):
         raise await _refuse_base_mismatch(
             session,
             project_id,
@@ -585,8 +583,6 @@ async def transfer_changes(
             source=source_payload,
             base=base_source,
             target=target_payload,
-            source_origins_complete=source_origins_complete,
-            target_origins_complete=target_origins_complete,
             target_name=shown_target,
             source_name=source_name,
         )
@@ -635,8 +631,6 @@ async def transfer_changes(
             target_id,
             source_payload,
             source_branch_id=source_id,
-            target_origins_complete=target_origins_complete,
-            source_origins_complete=source_origins_complete,
             target_name=shown_target,
         )
         counts = await _apply(
@@ -645,7 +639,6 @@ async def transfer_changes(
             target_id,
             plan.ops,
             source_payload,
-            origins_complete=target_origins_complete,
             applier=applier,
         )
         if mode == "move":

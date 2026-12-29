@@ -67,8 +67,6 @@ class Sides:
     source: dict[str, Any]
     base: dict[str, Any]
     target: dict[str, Any]
-    source_origins_complete: bool = True
-    target_origins_complete: bool = True
     target_name: str = "the target"
     source_name: str = "the source"
 
@@ -309,9 +307,7 @@ def _target_for(
 ) -> tuple[dict[str, Any] | None, bool]:
     """Find the target branch's copy of ``base_item``, returning ``(row, ambiguous)``.
 
-    Events and relations match by ``origin_id`` first, falling back to unique
-    unclaimed namesakes only if either branch lacks complete origin ids. Other
-    types match by unique natural key.
+    Events and relations match by ``origin_id``. Other types match by unique natural key.
     """
     target_items = flat_items(sides.target, entity_type)
     if entity_type in ("event", "relation"):
@@ -321,17 +317,7 @@ def _target_for(
             return copies[0], False
         if copies:
             return None, True
-        if sides.source_origins_complete and sides.target_origins_complete:
-            return None, False
-        key = entity_key(entity_type, base_item)
-        namesakes = [
-            item
-            for item in target_items
-            if item.get("origin_id") is None and entity_key(entity_type, item) == key
-        ]
-        if len(namesakes) > 1:
-            return None, True
-        return (namesakes[0] if namesakes else None), False
+        return None, False
     key = entity_key(entity_type, base_item)
     same = [item for item in target_items if entity_key(entity_type, item) == key]
     return (same[0] if same else None), False
@@ -859,8 +845,8 @@ def _ambiguous_on_target(unit: Unit, target: str) -> dict[str, Any]:
     return _conflict(
         unit,
         "target_missing",
-        f"'{target}' holds '{unit.label}' more than once and predates origin tracking, so "
-        "there is no telling which copy this change belongs to. Rename one of them there.",
+        f"'{target}' holds more than one copy of '{unit.label}', so there is no telling "
+        "which copy this change belongs to. Rename one of them there.",
     )
 
 

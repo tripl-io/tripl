@@ -153,8 +153,6 @@ def _branch_changes(
     base: dict[str, Any] | None,
     main: dict[str, Any],
     branch: dict[str, Any],
-    *,
-    origins_complete: bool,
 ) -> _BranchChanges:
     """What the branch authored, the renames in it, and whether main moved on.
 
@@ -165,10 +163,8 @@ def _branch_changes(
         entries = compute_plan_diff_entries(main, branch)
         mark_housekeeping(entries, main_payload=main)
         return _BranchChanges(entries, [], False)
-    entries = compute_plan_diff_entries(
-        base, branch, key_collisions_from=main, origins_complete=origins_complete
-    )
-    behind_entries = compute_plan_diff_entries(base, main, origins_complete=True)
+    entries = compute_plan_diff_entries(base, branch)
+    behind_entries = compute_plan_diff_entries(base, main)
     mark_housekeeping(entries, behind_entries=behind_entries, main_payload=main)
     # The merge's own pairing, so a rename reads as the one change it lands as.
     renames = snapshot_rename_pairs(base, main, branch)
@@ -203,7 +199,6 @@ async def _diff_counts_for_branches(
             await read_base(session, branch),
             main_snapshot,
             branch_snapshot,
-            origins_complete=branch.origin_ids_complete,
         )
         # Each pair is one added + one removed reviewable entry, so this cannot
         # go below zero; ``max`` only guards a pairing that ever disagrees.
@@ -1131,7 +1126,6 @@ async def diff_branch(session: AsyncSession, slug: str, branch_id: uuid.UUID) ->
         await read_base(session, branch),
         main_snapshot,
         branch_snapshot,
-        origins_complete=branch.origin_ids_complete,
     )
 
     await attach_identity_warnings(

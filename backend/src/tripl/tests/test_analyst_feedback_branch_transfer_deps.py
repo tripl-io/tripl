@@ -31,7 +31,7 @@ from tripl.tests._branch_transfer import _copy, _et, _ev, _fd, _mf, _names, _pic
 
 
 def _units(base: dict[str, Any], source: dict[str, Any], target: dict[str, Any], **sides: Any):
-    entries = compute_plan_diff_entries(base, source, origins_complete=True)
+    entries = compute_plan_diff_entries(base, source)
     the_sides = Sides(source=source, base=base, target=target, target_name="TASK-2", **sides)
     return entries, build_units(entries, [], the_sides), the_sides
 
@@ -242,16 +242,12 @@ def test_a_value_change_the_target_already_made_is_skipped() -> None:
     assert len(plan.skipped) == 1
 
 
-def test_pairing_falls_back_by_name_when_only_the_source_is_legacy() -> None:
+def test_target_event_without_matching_origin_is_reported_missing() -> None:
     base = _plan(event_types=[_et("track")], events=[_ev("buy", description="old")])
     source = _copy(base, "s")
     source["events"][0]["description"] = "new"
     target = _copy(base, "t")
     del target["events"][0]["origin_id"]
-    _, units, sides = _units(base, source, target, source_origins_complete=False)
-    plan = plan_transfer([_pick(units, "event", "buy")], units, sides, mode="copy")
-    assert [op.kind for op in plan.ops] == ["write"]
-
     _, units, sides = _units(base, source, target)
     plan = plan_transfer([_pick(units, "event", "buy")], units, sides, mode="copy")
     assert [c["reason"] for c in plan.conflicts] == ["target_missing"]

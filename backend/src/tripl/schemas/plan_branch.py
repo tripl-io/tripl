@@ -314,12 +314,11 @@ class UpdateBlocker(BaseModel):
     """Reason an update from main cannot run, whatever choices are made.
 
     ``incomplete_base_snapshot``: the branch's base is too old to compare with main.
-    ``ambiguous``: main changed or refers to a row whose name several rows on this
-    branch share. ``identity_clash``: a row from main and one the branch added or
+    ``identity_clash``: a row from main and one the branch added or
     renamed would share a name or ``source_name``; rename the branch's row.
     """
 
-    kind: Literal["incomplete_base_snapshot", "ambiguous", "identity_clash"]
+    kind: Literal["incomplete_base_snapshot", "identity_clash"]
     entity_type: PlanEntityType | None = None
     name: str | None = None
     message: str

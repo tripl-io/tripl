@@ -442,7 +442,7 @@ CHOSEN = {
         lands={"login/title": "b"},
     ),
     "the branch's description beside main's own references": Case(
-        branch=(forget_origins, BOTH_DESCRIBE["branch"]),
+        branch=(BOTH_DESCRIBE["branch"],),
         main=(
             BOTH_DESCRIBE["main"],
             add("late"),

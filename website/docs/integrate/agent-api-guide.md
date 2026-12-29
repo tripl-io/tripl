@@ -555,7 +555,7 @@ The diff returns one entry per changed entity, each carrying `entity_type`, `kin
 
 To read what changed between two stored revisions of main as Markdown, call `GET /api/v1/projects/{slug}/revisions/{revision_id}/changelog?compare_to={older_revision_id}`. It answers the same comparison as `/diff` in a fixed order (renamed, deprecated, removed, added, changed) with `summary`, `items` and a ready-to-post `markdown`; free text such as descriptions is named but never quoted, and the Markdown escapes every name. Readers with read scope can call it.
 
-Names are not always unique: two events can share a type and name, and two relations can link the same two fields. Each branch copy records the `main` row it was made from, so the diff, the merge and a revert pair such rows one by one: each gets its own entry, and an entry's `entity_id` (the branch row, or the base row for a removal) tells them apart. Only on a branch opened before copies recorded their origin can a name still stand for several rows the server cannot tell apart; an entry for such a name carries a warning in `warnings` telling you to rename one of the events, or remove one of the relations, before changing either.
+Names are not always unique: two events can share a type and name, and two relations can link the same two fields. Each branch copy records the `main` row it was made from, so the diff, the merge and a revert pair such rows one by one: each gets its own entry, and an entry's `entity_id` (the branch row, or the base row for a removal) tells them apart. Branches opened before copies recorded their origin were linked during an upgrade, by likeness where several rows shared a name.
 
 Read the response's `renames` list before interpreting those entries. Entities are keyed by name, so a rename arrives split in two — a removal of the old name beside an addition of the new one — which reads as a deletion your agent never made. Each `renames` element (`entity_type`, `parent`, `removed_name`, `added_name`) names the two entries the merge will treat as **one** renamed row, keeping the entity's id and everything hanging off it. The pairing is stated by the server because it also depends on `main`, which the diff you are holding does not show.
 
@@ -649,7 +649,7 @@ On success the answer is `200` with `updated`, the branch, `applied` counts and 
 | `detail` | Meaning |
 |---|---|
 | `unresolved_conflicts` (with `conflicts`) | Some overlapping field has no choice yet. Resolve them and post again. |
-| `update_blocked` | One of the preview's `blockers`: `ambiguous` (main changed a row the branch holds twice under one name, on a branch cut before origin tracking; copy your changes to a new branch) or `identity_clash` (a row of main's and one of the branch's own would share a name or `source_name`; rename the branch's one). |
+| `update_blocked` | One of the preview's `blockers`: `identity_clash` (a row of main's and one of the branch's own would share a name or `source_name`; rename the branch's one). |
 | `main_moved` | Main changed after the preview that produced `expected_main_hash`, or an inline choice's `main_value_hash` no longer matches main's current value. Preview again and review the new changes. |
 | `incomplete_base_snapshot` | The branch predates complete merge baselines and cannot be updated. `updatable` is already `false` in the preview and in `/conflicts`. Copy your changes to a new branch. |
 | `update_constraint_violation` | The database refused a uniqueness rule the preview could not foresee. |
@@ -2399,7 +2399,7 @@ than this parameter:
 | Key | Meaning |
 |-----|---------|
 | `used` | `true`: the calls were judged against the branch merged with main. `false`: against the branch as it stands, for the reason in `unavailable`. |
-| `unavailable` | `main` (the plan checked is main), `branch_ended` (the branch is merged or closed and is read as it ended), `no_base` or `incomplete_base` (the branch has no base, or one from before complete merge baselines, so main's changes since it opened cannot be told apart), `update_blocked` (main changed a row the branch holds more than once under one name, on a branch opened before origin ids). `null` when `used`. |
+| `unavailable` | `main` (the plan checked is main), `branch_ended` (the branch is merged or closed and is read as it ended), `no_base` or `incomplete_base` (the branch has no base, or one from before complete merge baselines, so main's changes since it opened cannot be told apart). `null` when `used`. |
 | `message` | The reason in words, or `null`. |
 | `behind_main` | `true` when main changed since the branch opened or was last updated from main. `null` when that is unknown (`main`, `branch_ended`, `no_base`). |
 | `main_hash` | A hash of main's plan the merge read. Two batches of one run that name different hashes were judged against different versions of main. |

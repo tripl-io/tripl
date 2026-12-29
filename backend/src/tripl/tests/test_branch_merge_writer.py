@@ -15,18 +15,16 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.variable import Variable
-from tripl.services.plan import plan_branch_merge_preview_service, plan_branch_merge_service
+from tripl.services.plan import plan_branch_merge_service
 from tripl.services.plan.plan_branch_three_way_model import Op
 from tripl.services.plan.plan_branch_update_apply import apply_update_plan
 from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_update import EVENT, _approve_and_merge, _edit, _ids, _one, _seed
 from tripl.tests._merge_world import (
-    Side,
     Step,
     World,
     drop,
     edit,
-    forget_origins,
     rename_variable,
 )
 from tripl.tests.conftest import TestSessionLocal, engine
@@ -296,86 +294,3 @@ async def test_a_merge_holds_the_variables_it_writes_before_any_write(
     assert held == [([variable_id], moves_keys)]
     assert steps[0] == "hold"
     assert "DELETE events" in steps
-
-
-HIGH, LOW = uuid.UUID(int=2**128 - 1), uuid.UUID(int=1)
-
-
-def _namesake(event_id: uuid.UUID, description: str) -> Step:
-    """An event ``dup`` under ``track``, one of several."""
-
-    async def step(side: Side) -> None:
-        side.session.add(
-            Event(
-                id=event_id,
-                **side.scope,
-                event_type_id=(await side.get("@track")).id,
-                name="dup",
-                description=description,
-            )
-        )
-
-    return step
-
-
-async def _world_with_namesakes(client: AsyncClient, *main: Step) -> World:
-    """A branch without origin ids whose two ``dup`` are stored against their id order."""
-    world = World(client, "namesakes")
-    await world.start(
-        seed=(_namesake(uuid.uuid4(), "one"), _namesake(uuid.uuid4(), "two")),
-        branch=(
-            drop("dup"),
-            drop("dup"),
-            _namesake(HIGH, "stored first"),
-            _namesake(LOW, "stored last"),
-            edit("login", description="b"),
-            forget_origins,
-        ),
-        main=main,
-    )
-    return world
-
-
-@pytest.mark.parametrize("take", [None, "ours", "theirs"])
-async def test_the_preview_lands_the_namesake_the_merge_lands(
-    client: AsyncClient, take: str | None
-) -> None:
-    settled = (edit("login", description="m"),) if take else ()
-    world = await _world_with_namesakes(client, *settled)
-    await world.settle(take)
-    url = f"/api/v1/projects/{world.slug}/branches/{world.branch_id}/merge-preview/event"
-
-    left_alone = await client.get(url, params={"event_id": str(HIGH)})
-    landing = await client.get(url, params={"event_id": str(LOW)})
-
-    assert left_alone.status_code == 409, left_alone.text
-    assert left_alone.json()["detail"]["ambiguous_event"] is True
-    assert landing.status_code == 200, landing.text
-    merged = await world.land()
-    assert merged.status_code == 200, merged.text
-    async with TestSessionLocal() as session:
-        dups = await session.scalars(
-            select(Event).where(Event.branch_id == world.main_id, Event.name == "dup")
-        )
-        changed = [str(event.id) for event in dups if event.description == "stored last"]
-    assert changed == [landing.json()["main_event_id"]]
-
-
-async def test_the_preview_answers_while_a_row_it_read_is_deleted(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    world = await _world_with_namesakes(client)
-    read_places = plan_branch_merge_preview_service.row_places
-
-    async def delete_then_read(session: AsyncSession, *scope: Any) -> dict[str, int]:
-        await session.delete(await session.get(Event, HIGH))
-        await session.flush()
-        return await read_places(session, *scope)
-
-    monkeypatch.setattr(plan_branch_merge_preview_service, "row_places", delete_then_read)
-    shown = await client.get(
-        f"/api/v1/projects/{world.slug}/branches/{world.branch_id}/merge-preview/event",
-        params={"event_type": "track", "event_name": "login"},
-    )
-
-    assert shown.status_code == 200, shown.text

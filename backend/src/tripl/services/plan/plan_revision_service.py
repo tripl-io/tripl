@@ -12,8 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from fastapi import HTTPException
@@ -849,44 +848,6 @@ def _entity_id(item: dict[str, Any]) -> str | None:
     return None if value is None else str(value)
 
 
-# Entity types whose natural key nothing makes unique: an event's type and name,
-# and the two fields a relation links. Event types, fields, variables and meta
-# fields carry a unique constraint on theirs.
-_SHARED_KEY_TYPES = ("event", "relation")
-
-
-def _shared_key_warning(entity_type: str, name: str, parent: str | None) -> str:
-    """Build a warning for an entry whose natural key is shared by multiple unplaced rows.
-
-    Only emitted when id pairing leaves ambiguous namesakes that fall back to
-    name matching. Does not claim the merge refuses: merging a branch is how
-    analysts clean up duplicate namesakes.
-    """
-    if entity_type == "event":
-        return (
-            f"More than one event is named '{name}' in '{parent}'. This diff, the "
-            "merge and a revert all match rows by name, so a change to one of them "
-            "can show on, or land on, the other. Rename one of them before changing "
-            "either."
-        )
-    return (
-        f"More than one relation links the same two fields ({name}). This diff and a "
-        "revert match relations by those fields, so a change to one of them can show "
-        "on, or land on, the other. Remove one of them before changing either."
-    )
-
-
-# Said on the stand-in entry for a shared key whose two sides do not hold the
-# same rows. The entry carries no field changes of its own because there is no
-# honest way to name them: one row per key is matched, and the row the change
-# was made to may not be the row that was matched.
-_UNATTRIBUTABLE_CHANGE_WARNING = (
-    "The two sides do not hold the same rows under this key. Rows are matched one per "
-    "key, so this diff cannot say which of them was added, removed or edited — read "
-    "both sides in full."
-)
-
-
 def _diff_set(
     *,
     entity_type: str,
@@ -897,16 +858,10 @@ def _diff_set(
     parent_of: Callable[[dict[str, Any]], str] | None = None,
     change_keys: Iterable[str],
     old_is_current_version: bool,
-    collision_items: Sequence[dict[str, Any]] = (),
     pair_by_origin: bool = False,
-    origins_complete: bool = False,
 ) -> list[PlanDiffEntry]:
-    placed: list[PlanDiffEntry] = []
     if pair_by_origin:
-        # Rows the ids place are entered here, one entry per row, and only the
-        # keys the ids leave ambiguous go on to the one-row-per-key matching
-        # below, warnings and all.
-        placed, old_items, new_items = _placed_entries(
+        return _placed_entries(
             entity_type=entity_type,
             old_items=old_items,
             new_items=new_items,
@@ -915,22 +870,17 @@ def _diff_set(
             parent_of=parent_of,
             change_keys=change_keys,
             old_is_current_version=old_is_current_version,
-            origins_complete=origins_complete,
         )
-    return [
-        *placed,
-        *_diff_by_key(
-            entity_type=entity_type,
-            old_items=old_items,
-            new_items=new_items,
-            key_of=key_of,
-            name_of=name_of,
-            parent_of=parent_of,
-            change_keys=change_keys,
-            old_is_current_version=old_is_current_version,
-            collision_items=collision_items,
-        ),
-    ]
+    return _diff_by_key(
+        entity_type=entity_type,
+        old_items=old_items,
+        new_items=new_items,
+        key_of=key_of,
+        name_of=name_of,
+        parent_of=parent_of,
+        change_keys=change_keys,
+        old_is_current_version=old_is_current_version,
+    )
 
 
 def _placed_entries(
@@ -943,14 +893,8 @@ def _placed_entries(
     parent_of: Callable[[dict[str, Any]], str] | None,
     change_keys: Iterable[str],
     old_is_current_version: bool,
-    origins_complete: bool,
-) -> tuple[list[PlanDiffEntry], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Emit diff entries for rows placed by ``pair_rows`` and return remaining ambiguous rows.
-
-    Pairs by origin id or unique natural key, splitting renames into removed
-    plus added entries. Ambiguous keys (such as namesakes on branches without
-    complete origin ids) return for ``_diff_by_key`` to handle.
-    """
+) -> list[PlanDiffEntry]:
+    """Emit diff entries for rows paired by ``pair_rows``, splitting renames."""
     change_keys = tuple(change_keys)
     pairing = pair_rows(
         old_items,
@@ -959,7 +903,6 @@ def _placed_entries(
         key_of_new=key_of,
         id_of_old=snapshot_id,
         ref_of_new=snapshot_ref,
-        unplaced_are_new=origins_complete,
     )
     new_position = {id(item): index for index, item in enumerate(new_items)}
     old_position = {id(item): index for index, item in enumerate(old_items)}
@@ -1012,12 +955,10 @@ def _placed_entries(
                 after=_public_state(new_item),
             )
         )
-    left_old = [item for olds, _ in pairing.ambiguous.values() for item in olds]
-    left_new = [item for _, news in pairing.ambiguous.values() for item in news]
-    return entries, left_old, left_new
+    return entries
 
 
-def _diff_by_key(  # noqa: C901
+def _diff_by_key(
     *,
     entity_type: str,
     old_items: list[dict[str, Any]],
@@ -1027,61 +968,14 @@ def _diff_by_key(  # noqa: C901
     parent_of: Callable[[dict[str, Any]], str] | None,
     change_keys: Iterable[str],
     old_is_current_version: bool,
-    collision_items: Sequence[dict[str, Any]],
 ) -> list[PlanDiffEntry]:
     change_keys = tuple(change_keys)
     old_by_key = {key_of(item): item for item in old_items}
     new_by_key = {key_of(item): item for item in new_items}
     entries: list[PlanDiffEntry] = []
 
-    # Events and relations reach this function only under a key that one diffed
-    # side holds more than once, so ``collision_items`` (current main) adds no
-    # warning of its own. A key that only main holds twice needs none: the merge
-    # pairs main's rows with the base by id.
-    shared_keys: set[object] = set()
-    if entity_type in _SHARED_KEY_TYPES:
-        for items in (old_items, new_items, collision_items):
-            held = Counter(key_of(item) for item in items)
-            shared_keys.update(key for key, count in held.items() if count > 1)
-
-    def warnings_for(key: object, item: dict[str, Any]) -> list[str]:
-        if key not in shared_keys:
-            return []
-        parent = parent_of(item) if parent_of else None
-        return [_shared_key_warning(entity_type, name_of(item), parent)]
-
-    def sides_hold_the_same_rows(key: object) -> bool:
-        """Return True if old and new hold the same multiset of rows under ``key``.
-
-        Compares unordered rows via ``_field_changes_between`` so unchanged
-        namesake sets do not emit spurious diffs or hide real differences.
-        """
-        old_rows = [item for item in old_items if key_of(item) == key]
-        new_rows = [item for item in new_items if key_of(item) == key]
-        if len(old_rows) != len(new_rows):
-            return False
-        unpaired = list(new_rows)
-        for old_row in old_rows:
-            for index, candidate in enumerate(unpaired):
-                if not _field_changes_between(
-                    old_row,
-                    candidate,
-                    change_keys,
-                    old_is_current_version=old_is_current_version,
-                ):
-                    del unpaired[index]
-                    break
-            else:
-                return False
-        return True
-
-    # Keys an entry was raised for, so the stand-in pass below adds one only
-    # where the collapse left the reviewer with nothing at all.
-    entered: set[object] = set()
-
     for key, item in new_by_key.items():
         if key not in old_by_key:
-            entered.add(key)
             entries.append(
                 PlanDiffEntry(
                     entity_type=entity_type,
@@ -1090,12 +984,10 @@ def _diff_by_key(  # noqa: C901
                     parent=parent_of(item) if parent_of else None,
                     entity_id=_entity_id(item),
                     after=_public_state(item),
-                    warnings=warnings_for(key, item),
                 )
             )
     for key, item in old_by_key.items():
         if key not in new_by_key:
-            entered.add(key)
             entries.append(
                 PlanDiffEntry(
                     entity_type=entity_type,
@@ -1106,17 +998,11 @@ def _diff_by_key(  # noqa: C901
                     # resolves is the old one.
                     entity_id=_entity_id(item),
                     before=_public_state(item),
-                    warnings=warnings_for(key, item),
                 )
             )
     for key, new_item in new_by_key.items():
         old_item = old_by_key.get(key)
         if old_item is None:
-            continue
-        # Branch copies have independent UUIDs, so ``old_by_key`` and
-        # ``new_by_key`` can pick different namesake representatives; skip when
-        # both sides hold the same unordered set of rows.
-        if key in shared_keys and sides_hold_the_same_rows(key):
             continue
         field_changes = _field_changes_between(
             old_item,
@@ -1125,7 +1011,6 @@ def _diff_by_key(  # noqa: C901
             old_is_current_version=old_is_current_version,
         )
         if field_changes:
-            entered.add(key)
             entries.append(
                 PlanDiffEntry(
                     entity_type=entity_type,
@@ -1137,55 +1022,18 @@ def _diff_by_key(  # noqa: C901
                     field_changes=field_changes,
                     before=_public_state(old_item),
                     after=_public_state(new_item),
-                    warnings=warnings_for(key, new_item),
                 )
             )
-
-    # Emit a stand-in entry when a shared key differs across sides but the
-    # collapsed last-row representatives happened to compare equal (for example
-    # deleting a non-last namesake), so the change and warning stay visible.
-    for key, new_item in new_by_key.items():
-        old_item = old_by_key.get(key)
-        if old_item is None or key in entered or key not in shared_keys:
-            continue
-        if sides_hold_the_same_rows(key):
-            continue
-        entries.append(
-            PlanDiffEntry(
-                entity_type=entity_type,
-                kind="changed",
-                name=name_of(new_item),
-                parent=parent_of(new_item) if parent_of else None,
-                entity_id=_entity_id(new_item),
-                before=_public_state(old_item),
-                after=_public_state(new_item),
-                warnings=[
-                    *warnings_for(key, new_item),
-                    _UNATTRIBUTABLE_CHANGE_WARNING,
-                ],
-            )
-        )
     return entries
 
 
 def compute_plan_diff_entries(
     old_payload: dict[str, Any],
     new_payload: dict[str, Any],
-    *,
-    key_collisions_from: dict[str, Any] | None = None,
-    origins_complete: bool = False,
 ) -> list[PlanDiffEntry]:
-    """Compute flat diff entries between ``old_payload`` and ``new_payload``.
-
-    ``key_collisions_from`` (current main) is read only to count shared keys. A key that
-    only it holds twice gets no warning.
-    Pass ``origins_complete=True`` only when the new side is main or a branch with
-    ``origin_ids_complete``: namesakes the ids do not place are then entered as
-    removed and added, without the shared-key warning.
-    """
+    """Compute flat diff entries between ``old_payload`` and ``new_payload``."""
     old_payload = with_snapshot_defaults(old_payload)
     new_payload = with_snapshot_defaults(new_payload)
-    collisions = with_snapshot_defaults(key_collisions_from) if key_collisions_from else {}
     entries: list[PlanDiffEntry] = []
 
     # Only the OLD payload's version governs skip-absent-key tolerance: a v1
@@ -1240,9 +1088,7 @@ def compute_plan_diff_entries(
             parent_of=lambda item: item["event_type_name"],
             change_keys=DIFF_KEYS["event"],
             old_is_current_version=old_is_current_version,
-            collision_items=collisions.get("events", []),
             pair_by_origin=True,
-            origins_complete=origins_complete,
         )
     )
 
@@ -1290,9 +1136,7 @@ def compute_plan_diff_entries(
             ),
             change_keys=DIFF_KEYS["relation"],
             old_is_current_version=old_is_current_version,
-            collision_items=collisions.get("relations", []),
             pair_by_origin=True,
-            origins_complete=origins_complete,
         )
     )
 
@@ -1424,9 +1268,7 @@ async def diff_revisions(
     new_rev = await _get_revision(session, project.id, revision_id)
     old_rev = await _get_revision(session, project.id, compare_to)
     # Both are snapshots of main, whose rows are their own origin.
-    entries = compute_plan_diff_entries(
-        old_rev.payload or {}, new_rev.payload or {}, origins_complete=True
-    )
+    entries = compute_plan_diff_entries(old_rev.payload or {}, new_rev.payload or {})
     return PlanDiff(
         revision_id=new_rev.id,
         compare_to=old_rev.id,

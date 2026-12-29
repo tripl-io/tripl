@@ -34,7 +34,6 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
-from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
@@ -339,14 +338,11 @@ def repoint(relation: str, to: str) -> Step:
 
 
 async def forget_origins(side: Side) -> None:
-    """The branch as one cut before the copies named the rows they came from."""
+    """The branch with no copy linked to its main row, so rows pair by name or scan identity."""
     for model in (Event, EventTypeRelation):
         await side.session.execute(
             update(model).where(model.branch_id == side.branch_id).values(origin_id=None)
         )
-    await side.session.execute(
-        update(PlanBranch).where(PlanBranch.id == side.branch_id).values(origin_ids_complete=False)
-    )
 
 
 _MAIN: tuple[Step, ...] = (

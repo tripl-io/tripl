@@ -14,13 +14,11 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from functools import partial
 from typing import Any
 
-from fastapi import HTTPException
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute, aliased, lazyload
+from sqlalchemy.orm import InstrumentedAttribute, lazyload
 
 from tripl.core.id_chunks import chunked
 from tripl.models.event import Event
@@ -114,13 +112,11 @@ class _Applier:
         project_id: uuid.UUID,
         branch_id: uuid.UUID,
         main_payload: dict[str, Any],
-        origins_complete: bool = True,
     ) -> None:
         self.session = session
         self.project_id = project_id
         self.branch_id = branch_id
         self.main_payload = main_payload
-        self.origins_complete = origins_complete
         self.counts: dict[str, dict[str, int]] = {}
         self._held: dict[tuple[str, uuid.UUID], Any] = {}
         self._definitions: _Definitions | None = None
@@ -369,7 +365,7 @@ class _Applier:
             self.project_id,
             self.branch_id,
             created,
-            partial(self.branch_events_for, skip_ambiguous=True),
+            self.branch_events_for,
         )
 
     async def copy_photos(self, target_event_id: uuid.UUID, source_event_id: uuid.UUID) -> None:
@@ -447,40 +443,11 @@ class _Applier:
     # shared by namesakes on the branch.
 
     async def branch_events_for(
-        self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False
+        self, main_event_ids: Iterable[uuid.UUID]
     ) -> dict[uuid.UUID, uuid.UUID]:
-        """Map main event ids to branch copy ids, omitting events absent on the branch.
-
-        Matches by ``origin_id`` first, falling back to unique unclaimed namesakes
-        only when ``origins_complete`` is false. Raises 409 on ambiguous namesakes
-        unless ``skip_ambiguous`` is true.
-        """
-        wanted = set(main_event_ids)
-        copies = await self.copies_by_origin(wanted)
-        found = {main_id: rows[0] for main_id, rows in copies.items() if len(rows) == 1}
-        if self.origins_complete:
-            return found
-        for main_id, rows in (await self.unclaimed_namesakes(wanted - copies.keys())).items():
-            if len(rows) == 1:
-                found[main_id] = rows[0]
-            elif not skip_ambiguous:
-                type_name, name = (
-                    await self.session.execute(
-                        select(EventType.name, Event.name)
-                        .join(EventType, EventType.id == Event.event_type_id)
-                        .where(Event.id == main_id)
-                    )
-                ).one()
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"Main points at the event '{type_name}.{name}', which this "
-                        "branch holds more than once under that name. The branch predates origin "
-                        "tracking, so there is no telling which copy is meant. Rename one of them "
-                        "on the branch, then update from main again."
-                    ),
-                )
-        return found
+        """Map main event ids to branch copy ids by ``origin_id``, omitting absent events."""
+        copies = await self.copies_by_origin(set(main_event_ids))
+        return {main_id: rows[0] for main_id, rows in copies.items() if len(rows) == 1}
 
     async def copies_by_origin(
         self, origin_ids: Collection[uuid.UUID]
@@ -498,33 +465,6 @@ class _Applier:
             if origin_id is not None:
                 copies.setdefault(origin_id, []).append(event_id)
         return copies
-
-    async def unclaimed_namesakes(
-        self, event_ids: Collection[uuid.UUID]
-    ) -> dict[uuid.UUID, list[uuid.UUID]]:
-        """The branch's events without an origin that share type and name with each event."""
-        namesakes: dict[uuid.UUID, list[uuid.UUID]] = {}
-        if not event_ids:
-            return namesakes
-        other, other_type = aliased(Event), aliased(EventType)
-        rows = await self.session.execute(
-            select(other.id, Event.id)
-            .select_from(other)
-            .join(other_type, other_type.id == other.event_type_id)
-            .join(Event, Event.name == other.name)
-            .join(
-                EventType,
-                and_(EventType.id == Event.event_type_id, EventType.name == other_type.name),
-            )
-            .where(
-                other.id.in_(event_ids),
-                Event.branch_id == self.branch_id,
-                Event.origin_id.is_(None),
-            )
-        )
-        for other_id, event_id in rows.all():
-            namesakes.setdefault(other_id, []).append(event_id)
-        return namesakes
 
     async def write_successor(self, event: Event, item: dict[str, Any]) -> None:
         """Point the branch ``event`` at the copy of main's successor for ``item``."""
@@ -688,7 +628,6 @@ async def apply_update_plan(  # noqa: C901
     ops: list[Op],
     main_payload: dict[str, Any],
     *,
-    origins_complete: bool = True,
     applier: _Applier | None = None,
 ) -> list[EntityChangeCount]:
     """Apply ``ops`` onto ``branch_id`` without committing, returning per-type counts.
@@ -699,7 +638,7 @@ async def apply_update_plan(  # noqa: C901
     ``source_name`` that main moved to another row.
     """
     if applier is None:
-        applier = _Applier(session, project_id, branch_id, main_payload, origins_complete)
+        applier = _Applier(session, project_id, branch_id, main_payload)
 
     # 1. Deletions, children first.
     for entity_type in (

@@ -10,7 +10,6 @@ import uuid
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import event as sa_event
 from sqlalchemy import select, update
@@ -112,24 +111,21 @@ def _applier(
     target_id: uuid.UUID,
     owner_id: uuid.UUID,
     payload: dict[str, Any],
-    origins_complete: bool,
 ) -> _Applier:
     if writer == "update":
-        return _Applier(session, project_id, target_id, payload, origins_complete)
+        return _Applier(session, project_id, target_id, payload)
     return _TransferApplier(
         session,
         project_id,
         target_id,
         payload,
         source_branch_id=owner_id,
-        target_origins_complete=origins_complete,
-        source_origins_complete=True,
         target_name="task-2",
     )
 
 
 async def _create_new(
-    client: AsyncClient, slug: str, writer: str, created: str, origins_complete: bool, count: int
+    client: AsyncClient, slug: str, writer: str, created: str, count: int
 ) -> tuple[int, set[tuple[str, str]], set[str]]:
     """Writes ``new`` onto a branch: the SELECTs it took, its contexts, its overrides."""
     source = await _seed(client, slug, _others(created, count))
@@ -138,11 +134,6 @@ async def _create_new(
     owner_id = main_id if writer == "update" else uuid.UUID(source)
     await _add_observed(project_id, owner_id, created, count)
     async with TestSessionLocal() as session:
-        if not origins_complete:
-            await session.execute(
-                update(Event).where(Event.branch_id == target_id).values(origin_id=None)
-            )
-            await session.commit()
         payload = await build_plan_snapshot(session, project_id, branch_id=owner_id)
     [item] = [item for item in payload[f"{created}s"] if item["name"] == "new"]
 
@@ -161,10 +152,7 @@ async def _create_new(
                 target_id,
                 [Op("create", created, main=item)],
                 payload,
-                origins_complete=origins_complete,
-                applier=_applier(
-                    writer, session, project_id, target_id, owner_id, payload, origins_complete
-                ),
+                applier=_applier(writer, session, project_id, target_id, owner_id, payload),
             )
         finally:
             sa_event.remove(engine.sync_engine, "before_cursor_execute", record)
@@ -192,17 +180,14 @@ async def _create_new(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("origins_complete", [True, False], ids=["origins", "names"])
 @pytest.mark.parametrize("created", ["variable", "event"])
 @pytest.mark.parametrize("writer", ["update", "transfer"])
 async def test_lookups_do_not_grow_with_the_contexts_and_overrides(
-    client: AsyncClient, writer: str, created: str, origins_complete: bool
+    client: AsyncClient, writer: str, created: str
 ) -> None:
-    slug = f"batched-{writer}-{created}-{'o' if origins_complete else 'n'}"
-    few, _, _ = await _create_new(client, f"{slug}-1", writer, created, origins_complete, 2)
-    many, contexts, overrides = await _create_new(
-        client, f"{slug}-2", writer, created, origins_complete, 6
-    )
+    slug = f"batched-{writer}-{created}"
+    few, _, _ = await _create_new(client, f"{slug}-1", writer, created, 2)
+    many, contexts, overrides = await _create_new(client, f"{slug}-2", writer, created, 6)
     others = {f"o{index}" for index in range(6)}
     if created == "variable":
         assert contexts == {("new", other) for other in others}
@@ -213,18 +198,17 @@ async def test_lookups_do_not_grow_with_the_contexts_and_overrides(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("writer", ["update", "transfer"])
-async def test_only_the_update_refuses_an_event_it_cannot_tell_from_its_namesake(
-    client: AsyncClient, writer: str
+async def test_transfer_falls_back_to_unique_unclaimed_namesakes_for_branch_new_events(
+    client: AsyncClient,
 ) -> None:
-    slug = f"batched-namesake-{writer}"
+    slug = "batched-namesake-transfer"
     source = await _seed(client, slug, _others("variable", 2))
     target_id = uuid.UUID(await _branch(client, slug, "task-2"))
-    project_id, main_id = await _ids(slug)
-    owner_id = main_id if writer == "update" else uuid.UUID(source)
+    project_id, _main_id = await _ids(slug)
+    source_id = uuid.UUID(source)
     async with TestSessionLocal() as session:
         await session.execute(
-            update(Event).where(Event.branch_id == target_id).values(origin_id=None)
+            update(Event).where(Event.branch_id.in_([source_id, target_id])).values(origin_id=None)
         )
         track = await _track(session, target_id)
         session.add(
@@ -240,14 +224,6 @@ async def test_only_the_update_refuses_an_event_it_cannot_tell_from_its_namesake
             )
             return {name: event_id for name, event_id in rows.all()}
 
-        theirs, held = await ids(owner_id), await ids(target_id)
-        applier = _applier(writer, session, project_id, target_id, owner_id, {}, False)
-        placed = {theirs["o1"]: held["o1"]}
-        assert await applier.branch_events_for(theirs.values(), skip_ambiguous=True) == placed
-        if writer == "transfer":
-            assert await applier.branch_events_for(theirs.values()) == placed
-            return
-        with pytest.raises(HTTPException) as refused:
-            await applier.branch_events_for(theirs.values())
-        assert refused.value.status_code == 409
-        assert "track.o0" in str(refused.value.detail)
+        theirs, held = await ids(source_id), await ids(target_id)
+        applier = _applier("transfer", session, project_id, target_id, source_id, {})
+        assert await applier.branch_events_for(theirs.values()) == {theirs["o1"]: held["o1"]}

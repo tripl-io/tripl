@@ -1,27 +1,7 @@
-"""The branch copy and the merge, repaired after review.
+"""Branch copy and merge scoping checks.
 
-Second half of the event-scoping fix — the first half closed the write door for an event
-pointing outside its own branch (``event_service`` now scopes both the event
-type and the meta-field definitions it accepts) and taught the RELATION copy in
-``deep_copy_plan_to_branch`` to answer 409 for the rows stored before that
-refusal. The event children in the same function kept their unqualified
-subscripts, so one such row still made "create a branch" a bare 500 naming
-nothing, and the merge's event values made the merge one too. Both refuse by
-name.
-
-The ambiguous-natural-key refusal is deliberately NOT covered here any more. This file used to hold
-the base arm of an ambiguous-natural-key refusal — ``_ambiguous_keys``,
-``_reject_ambiguous_keys`` and the call in ``merge_branch`` — and that whole
-refusal was removed after review, so the test went with it. No coverage was
-lost: a branch is how an analyst CLEANS UP a pair of namesakes (delete both
-copies, author one row in their place), and refusing that merge took away the
-only door out of the very state it complained about, which is the workflow two
-tests in ``test_event_comment_main_twin`` already pin. The diff still warns
-on the row — ``plan_revision_service._shared_key_warning``, held by
-``test_plan_diff_and_snapshots`` — and the merge's half of the work waits on
-an origin id on branch copies, which is the one thing that lets
-rows sharing a key be paired instead of refused.
-
+Verifies that branch creation refuses events or relations pointing outside the
+copied branch, and that merge refuses values pointing at foreign definitions.
 A relation whose ends belong to another branch is spelled by name in the
 snapshot, and the merge treats it as any other.
 """

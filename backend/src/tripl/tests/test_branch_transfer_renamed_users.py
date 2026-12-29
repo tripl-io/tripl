@@ -97,7 +97,7 @@ def _units_with_rename(moved: str, user: str, use: dict[str, Any]) -> list[Unit]
         source["variables"].append(_var("moved", side="s"))
     row = source[f"{user}s"][0]
     row.update({"name": "new", **copy.deepcopy(use)})
-    entries = compute_plan_diff_entries(base, source, origins_complete=True)
+    entries = compute_plan_diff_entries(base, source)
     [removed] = [i for i, e in enumerate(entries) if (e.entity_type, e.name) == (user, "old")]
     [added] = [i for i, e in enumerate(entries) if (e.entity_type, e.name) == (user, "new")]
     sides = Sides(source=source, base=base, target=_copy(base, "t"))

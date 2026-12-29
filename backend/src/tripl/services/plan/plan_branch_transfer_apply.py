@@ -14,13 +14,15 @@ Nothing here commits, like the writer it extends.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from tripl.models.event import Event
+from tripl.models.event_type import EventType
 from tripl.services.plan.plan_branch_three_way_model import Op
 from tripl.services.plan.plan_branch_update_apply import _Applier
 
@@ -78,15 +80,10 @@ class _TransferApplier(_Applier):
         source_payload: dict[str, Any],
         *,
         source_branch_id: uuid.UUID,
-        target_origins_complete: bool,
-        source_origins_complete: bool,
         target_name: str,
     ) -> None:
-        super().__init__(
-            session, project_id, target_branch_id, source_payload, target_origins_complete
-        )
+        super().__init__(session, project_id, target_branch_id, source_payload)
         self.source_branch_id = source_branch_id
-        self.source_origins_complete = source_origins_complete
         self.target_name = target_name
         self.created: dict[uuid.UUID, Event] = {}
         self._creating: Op | None = None
@@ -143,14 +140,13 @@ class _TransferApplier(_Applier):
         return fitted
 
     async def branch_events_for(
-        self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False
+        self, main_event_ids: Iterable[uuid.UUID]
     ) -> dict[uuid.UUID, uuid.UUID]:
         """Map source event ids (named ``main_event_ids`` per base signature) to target event ids.
 
         Checks rows created by this transfer first, then target copies with the source
-        row's ``origin_id``. If no copy has it, uses a unique unclaimed namesake, but
-        only when the source row has no origin or either branch lacks complete origin
-        ids. Omits unplaceable ids, whatever ``skip_ambiguous`` says.
+        row's ``origin_id``. For branch-new source rows (no ``origin_id``), falls back
+        to a unique unclaimed namesake on the target. Omits unplaceable ids.
         """
         wanted = set(main_event_ids)
         found = {key: self.created[key].id for key in wanted & self.created.keys()}
@@ -173,11 +169,36 @@ class _TransferApplier(_Applier):
             held = copies.get(origin_id, []) if origin_id is not None else []
             if len(held) == 1:
                 found[source_id] = held[0]
-            elif not held and not (
-                origin_id is not None and self.origins_complete and self.source_origins_complete
-            ):
+            elif origin_id is None:
                 by_name.add(source_id)
         for source_id, rows in (await self.unclaimed_namesakes(by_name)).items():
             if len(rows) == 1:
                 found[source_id] = rows[0]
         return found
+
+    async def unclaimed_namesakes(
+        self, event_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """Target events without an origin that share type and name with each source event."""
+        namesakes: dict[uuid.UUID, list[uuid.UUID]] = {}
+        if not event_ids:
+            return namesakes
+        other, other_type = aliased(Event), aliased(EventType)
+        rows = await self.session.execute(
+            select(other.id, Event.id)
+            .select_from(other)
+            .join(other_type, other_type.id == other.event_type_id)
+            .join(Event, Event.name == other.name)
+            .join(
+                EventType,
+                and_(EventType.id == Event.event_type_id, EventType.name == other_type.name),
+            )
+            .where(
+                other.id.in_(event_ids),
+                Event.branch_id == self.branch_id,
+                Event.origin_id.is_(None),
+            )
+        )
+        for other_id, event_id in rows.all():
+            namesakes.setdefault(other_id, []).append(event_id)
+        return namesakes

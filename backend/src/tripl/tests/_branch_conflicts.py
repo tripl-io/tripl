@@ -150,21 +150,19 @@ def _sides() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
 
 
 def detect_field_conflicts(
-    base: dict[str, Any], main: dict[str, Any], branch: dict[str, Any], *, origins_complete: bool
+    base: dict[str, Any], main: dict[str, Any], branch: dict[str, Any]
 ) -> list[dict[str, Any]]:
     """Every conflict row of the three sides while nothing is chosen."""
-    return plan_three_way(base, main, branch, origins_complete=origins_complete).rows
+    return plan_three_way(base, main, branch).rows
 
 
 def _refused(
     base: dict[str, Any],
     main: dict[str, Any],
     branch: dict[str, Any],
-    *,
-    origins_complete: bool = True,
 ) -> list[dict[str, Any]]:
     """Every entity that stops the merge while nothing is chosen."""
-    plan = plan_three_way(base, main, branch, origins_complete=origins_complete)
+    plan = plan_three_way(base, main, branch)
     found = [*plan.unresolved, *merge_refusals(plan)]
     keys = dict.fromkeys((row["entity_type"], row["name"]) for row in found)
     return [{"entity_type": entity_type, "name": name} for entity_type, name in keys]

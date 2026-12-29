@@ -1120,9 +1120,9 @@ two such events on a branch deletes exactly that one from `main` when the
 branch merges, an edit lands on the row it was made to, and a branch that
 deletes both copies and authors one event in their place leaves `main` with
 just that event. Rows created on the branch are matched to `main` by name, as
-before. A branch opened before this was tracked may still hold namesakes it
-cannot tell apart; its diff row for such a name carries a warning to rename one
-of the events, or remove one of the relations, before changing either. A property renamed on the branch onto the name of a property the branch deleted merges as
+before. Branches opened before this was tracked were linked to their `main` rows
+[during an upgrade](../run/release.md#rollback--upgrade-path), by likeness where
+several rows shared a name. A property renamed on the branch onto the name of a property the branch deleted merges as
 that rename: the deleted property goes, and the renamed one keeps its id, its scan identity
 and its observed values. When the deleted property has no scan identity, or `main` changed
 it after the branch was cut, the merge cannot tell the rename from an edit of that property

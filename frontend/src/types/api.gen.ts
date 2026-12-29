@@ -15441,8 +15441,7 @@ export interface components {
          *
          *     When ``used`` is false, the plan was read as it stands and ``unavailable`` says
          *     why: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or
-         *     ``incomplete_base`` (no usable base to compare with main), ``update_blocked``
-         *     (main changed or refers to a row whose name several branch rows share).
+         *     ``incomplete_base`` (no usable base to compare with main).
          *     ``behind_main``: main changed since the branch's base; ``None`` if unknown.
          */
         PlanMergedWithMain: {
@@ -15455,7 +15454,7 @@ export interface components {
             /** Message */
             message?: string | null;
             /** Unavailable */
-            unavailable?: ("main" | "branch_ended" | "no_base" | "incomplete_base" | "update_blocked") | null;
+            unavailable?: ("main" | "branch_ended" | "no_base" | "incomplete_base") | null;
             /** Used */
             used: boolean;
         };
@@ -19252,8 +19251,7 @@ export interface components {
          * @description Reason an update from main cannot run, whatever choices are made.
          *
          *     ``incomplete_base_snapshot``: the branch's base is too old to compare with main.
-         *     ``ambiguous``: main changed or refers to a row whose name several rows on this
-         *     branch share. ``identity_clash``: a row from main and one the branch added or
+         *     ``identity_clash``: a row from main and one the branch added or
          *     renamed would share a name or ``source_name``; rename the branch's row.
          */
         UpdateBlocker: {
@@ -19263,7 +19261,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "incomplete_base_snapshot" | "ambiguous" | "identity_clash";
+            kind: "incomplete_base_snapshot" | "identity_clash";
             /** Message */
             message: string;
             /** Name */

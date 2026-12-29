@@ -360,6 +360,21 @@ is wrong; a digest cannot be recomputed backwards. Branches without namesakes,
 and every approval given after the upgrade, are unaffected.
 :::
 
+:::warning One-off: check old branches that hold same-named events or relations
+The upgrade to migration `a2c4e6f8b0d1` links every event and relation on a
+branch opened before branch copy origin ids to the row of `main` it was copied
+from. Where several rows share a name, the migration matches them by scan
+identity, content, field values and position. Two that nothing tells apart can
+be linked the wrong way round, which swaps their edits. If the branch holds
+fewer of them than `main` did, because one was deleted or renamed on the branch,
+the remaining `main` row shows as **removed** in the diff and the merge deletes
+it. For each such name whose merge result this changes on an unmerged branch, the
+migration log has a warning that starts with `Plan branch <id>` and lists the
+`main` rows the merge would delete. The approvals of that branch become stale,
+and an approved branch goes back to **ready for review**: check its diff, then
+approve it again.
+:::
+
 :::note One-off: the CLI and MCP server read `/properties`
 From the release after 0.3.1, `tripl` and `tripl-mcp` call
 `/projects/{slug}/properties…`, and the server no longer answers the former

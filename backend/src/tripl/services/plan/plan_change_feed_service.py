@@ -71,7 +71,7 @@ async def enqueue_merge_changelog(
         ).all()
         if not destinations:
             return 0
-        entries = compute_plan_diff_entries(before_payload, after_payload, origins_complete=True)
+        entries = compute_plan_diff_entries(before_payload, after_payload)
         items, summary, housekeeping_count = build_changelog(entries)
         if not items:
             return 0

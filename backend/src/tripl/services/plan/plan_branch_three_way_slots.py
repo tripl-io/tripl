@@ -10,7 +10,7 @@ Pure, like ``plan_branch_three_way``.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from tripl.services.plan.origin_pairing import pair_rows, snapshot_id, snapshot_ref
@@ -29,7 +29,6 @@ from tripl.services.plan.plan_branch_three_way_model import (
     entity_key,
     fields_of,
 )
-from tripl.services.plan.plan_branch_update_checks import ambiguous_main_changes
 
 # --- slotting ---------------------------------------------------------------
 
@@ -65,19 +64,8 @@ def build_slots(
     base: Mapping[str, Any],
     main: Mapping[str, Any],
     branch: Mapping[str, Any],
-    *,
-    origins_complete: bool,
-    blockers: list[dict[str, Any]],
-    last_namesake: bool = False,
 ) -> list[Slot]:
-    """Align all entities of ``entity_type`` across base, main and branch into ``Slot``s.
-
-    Omits ambiguous branch namesakes and adds main's changes to them to ``blockers``.
-    The caller must refuse the update while there is one: main becomes the new base,
-    so the next merge would undo a skipped change on main.
-    With ``last_namesake=True`` (merge), the last branch row of an ambiguous name
-    pairs with the last base row and the others are left alone.
-    """
+    """Align all entities of ``entity_type`` across base, main and branch into ``Slot``s."""
     base_items = _items(base, entity_type)
     main_items = _items(main, entity_type)
     branch_items = _items(branch, entity_type)
@@ -92,16 +80,15 @@ def build_slots(
         key_of_new=key,
         id_of_old=snapshot_id,
         ref_of_new=snapshot_id,
-        unplaced_are_new=True,
     )
     branch_id_of: Callable[[dict[str, Any]], object]
     branch_ref_of: Callable[[dict[str, Any]], object]
     if entity_type in ("event", "relation"):
-        branch_id_of, branch_ref_of, complete = snapshot_id, snapshot_ref, origins_complete
+        branch_id_of, branch_ref_of = snapshot_id, snapshot_ref
     elif entity_type == "variable":
-        branch_id_of, branch_ref_of, complete = _source_name, _source_name, True
+        branch_id_of, branch_ref_of = _source_name, _source_name
     else:
-        branch_id_of, branch_ref_of, complete = _no_id, _no_id, True
+        branch_id_of, branch_ref_of = _no_id, _no_id
     branch_side = pair_rows(
         base_items,
         branch_items,
@@ -109,11 +96,9 @@ def build_slots(
         key_of_new=key,
         id_of_old=branch_id_of,
         ref_of_new=branch_ref_of,
-        unplaced_are_new=complete,
     )
 
     slot_of: dict[int, Slot] = {id(item): Slot(entity_type, item) for item in base_items}
-    unknown: set[int] = set()
     main_added = list(main_side.added)
     for base_item, row in main_side.pairs:
         slot_of[id(base_item)].main = row
@@ -130,25 +115,14 @@ def build_slots(
             slot_of[id(base_item)].branch = row
         else:
             branch_added.append(row)
-    ambiguous_keys: set[Hashable] = set()
-    for amb_key, (olds, news) in branch_side.ambiguous.items():
-        ambiguous_keys.add(amb_key)
-        if last_namesake:
-            slot_of[id(olds[-1])].branch = news[-1]
-            olds = olds[:-1]
-        unknown.update(id(item) for item in olds)
 
-    ambiguous_main_changes(entity_type, branch_side.ambiguous, slot_of, main_added, blockers)
-
-    slots = [slot for item_id, slot in slot_of.items() if item_id not in unknown]
+    slots = list(slot_of.values())
     main_counts = Counter(key(row) for row in main_added)
     branch_counts = Counter(key(row) for row in branch_added)
     branch_by_key = {key(row): row for row in branch_added if branch_counts[key(row)] == 1}
     matched: set[int] = set()
     for row in main_added:
         row_key = key(row)
-        if row_key in ambiguous_keys:
-            continue
         twin = branch_by_key.get(row_key) if main_counts[row_key] == 1 else None
         if twin is not None:
             matched.add(id(twin))
