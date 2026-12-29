@@ -1,20 +1,16 @@
-"""Owner notices for sent alert deliveries, written to the notification centre.
+"""Notices to the owners of what a sent delivery matched, in the notification centre.
 
 Rules:
-1. A rule with ``notify_owners`` writes one ``owner_alert`` notification per
-   owner after its delivery is committed as ``sent``. The rule alone decides when.
-2. It lists only items the owner has not muted (the item's event, or the
-   type/metric they own) and does not already know about. Nothing left means no
-   notice.
-3. ``alert_delivery_items.told_user_ids`` records who knows of an item. It is
-   the only new state: retry guard, "who was told", and what the scan pass reads.
-4. "Already knows" = the same finding (overlapping buckets, same drift, same
-   lifecycle event), or for a signal any centre notice about that thing in the
-   last 6 hours. The same test applies in both orders.
-5. Every writer takes one per-project lock BEFORE asking who knows, and holds it
-   to commit.
-6. Email follows personal settings with no special case. The button is a person
-   asking a person, so it is a ``mention``.
+1. A rule with ``notify_owners`` writes one ``owner_alert`` per owner once its delivery
+   is ``sent``. The rule alone decides when.
+2. It lists only items the owner has not muted (the event, or the type or metric they
+   own) and does not know about yet. Nothing left means no notice.
+3. ``alert_delivery_items.told_user_ids`` records who knows of an item: the retry guard,
+   "who was told", and what the scan pass reads.
+4. "Knows" = the same finding, or for a signal any centre notice about it in the last
+   6 hours. Both orders use the same test.
+5. Every writer takes one per-project lock BEFORE asking who knows, until commit.
+6. Email follows personal settings. The button is a person asking, so a ``mention``.
 """
 
 from __future__ import annotations
