@@ -32,10 +32,8 @@ describe('NotificationPrefsCard', () => {
     )
 
     expect(
-      await screen.findByText(/alerts on what you own/i),
+      await screen.findByText('Email me when I am mentioned or asked to look at something'),
     ).toBeInTheDocument()
-    expect(
-      screen.getByText('Email me when I am mentioned or asked to look at something'),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/alerts on what you own/i)).toBeInTheDocument()
   })
 })

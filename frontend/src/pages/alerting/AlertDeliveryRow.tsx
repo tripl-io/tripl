@@ -738,7 +738,7 @@ export function AlertDeliveryRow({
                 </div>
               )}
               {!!detail.owners_told?.length && (
-                <p className="m-0 text-body-sm text-fg-secondary" data-testid="owners-told">
+                <p className="text-body-sm text-fg-secondary" data-testid="owners-told">
                   Owners told: {detail.owners_told.map(owner => owner.name).join(', ')}
                 </p>
               )}
