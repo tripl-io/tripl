@@ -29,7 +29,7 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.notification import Notification
-from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
+from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
@@ -58,7 +58,6 @@ def _seed(
     session: Session,
 ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, datetime]:
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-    org = Organization(id=DEFAULT_ORG_ID, slug="default", name="Default")
     project = Project(
         id=uuid.uuid4(),
         organization_id=DEFAULT_ORG_ID,
@@ -79,9 +78,7 @@ def _seed(
         password_encrypted="",
     )
     owner = User(id=uuid.uuid4(), email="owner@example.com", name="Owner", password_hash="x")
-    session.add_all([org, owner])
-    session.flush()
-    session.add_all([project, ds])
+    session.add_all([owner, project, ds])
     session.flush()
     session.add(OrganizationMember(organization_id=DEFAULT_ORG_ID, user_id=owner.id, role="member"))
     session.add(ProjectMember(project_id=project.id, user_id=owner.id, role="editor"))

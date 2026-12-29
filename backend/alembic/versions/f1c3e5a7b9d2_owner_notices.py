@@ -114,8 +114,14 @@ def _subscribe_metric_owners() -> None:
         .where(
             _projects.c.id == _metric_definitions.c.project_id,
             sa.or_(
-                _org_members.c.role.in_(("admin", "owner")),
-                sa.func.coalesce(_project_members.c.role, _organizations.c.default_project_role)
+                # The roles are PostgreSQL enums, which do not compare with text.
+                sa.cast(_org_members.c.role, sa.String()).in_(("admin", "owner")),
+                sa.cast(
+                    sa.func.coalesce(
+                        _project_members.c.role, _organizations.c.default_project_role
+                    ),
+                    sa.String(),
+                )
                 != "none",
             ),
         )
