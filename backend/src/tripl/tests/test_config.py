@@ -3,7 +3,12 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from tripl.config import REGISTRATION_DISABLED, REGISTRATION_OPEN, Settings
+from tripl.config import (
+    REGISTRATION_DISABLED,
+    REGISTRATION_OPEN,
+    SMTP_SECURITY_STARTTLS,
+    Settings,
+)
 
 
 def test_cors_origins_explicit_list_wins() -> None:
@@ -200,7 +205,7 @@ def test_empty_env_values_fall_back_to_defaults(monkeypatch: pytest.MonkeyPatch)
         "REGISTRATION_MODE",
         "RATE_LIMIT_TRUST_FORWARDED_FOR",
         "SMTP_PORT",
-        "SMTP_USE_TLS",
+        "SMTP_SECURITY",
         "AI_ENABLED",
     ):
         monkeypatch.setenv(name, "")
@@ -210,5 +215,5 @@ def test_empty_env_values_fall_back_to_defaults(monkeypatch: pytest.MonkeyPatch)
     assert settings.registration_mode == REGISTRATION_OPEN
     assert settings.rate_limit_trust_forwarded_for is False
     assert settings.smtp_port == 587
-    assert settings.smtp_use_tls is True
+    assert settings.smtp_security == SMTP_SECURITY_STARTTLS
     assert settings.ai_enabled is False

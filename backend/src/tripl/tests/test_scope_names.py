@@ -14,7 +14,7 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.schemas.event_metric import SignalTriageScope
-from tripl.services.alerting.alert_owner_notify_service import notify_signal_owners
+from tripl.services.alerting.owner_ask_service import notify_signal_owners
 from tripl.services.signals.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.tests.conftest import TestSessionLocal
 
@@ -117,7 +117,7 @@ async def test_every_scope_type_resolves_only_inside_its_project(client: AsyncCl
         ("project_total", PROJECT_TOTAL_NAME),
     ],
 )
-async def test_the_owner_email_names_the_signal_by_its_scope(
+async def test_the_owner_notice_names_the_signal_by_its_scope(
     client: AsyncClient, kind: str, expected: str
 ) -> None:
     slug = f"owner-scope-{kind.replace('_', '-')}"

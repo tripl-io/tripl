@@ -167,15 +167,12 @@ async def rebase_onto_main(
         branch_id,
         plan.ops,
         sides.main,
-        origins_complete=branch.origin_ids_complete,
     )
     events = build_slots(
         "event",
         sides.base or {},
         sides.main,
         sides.branch,
-        origins_complete=branch.origin_ids_complete,
-        blockers=[],
     )
     revision = PlanRevision(
         project_id=project_id,
@@ -236,7 +233,7 @@ async def update_from_main(
     branch_row_id = branch.id
     previous_base_id = branch.base_revision_id
 
-    replan = replan_of(sides, origins_complete=branch.origin_ids_complete)
+    replan = replan_of(sides)
     probe = replan({})
     if not (is_behind(base, sides.main) or probe.main_moved()):
         await session.commit()

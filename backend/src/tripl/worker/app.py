@@ -13,7 +13,6 @@ import logging
 from tripl import extensions, tenancy
 from tripl.crypto import check_cipher
 from tripl.jobs.catalog import (
-    CHECK_DEPRECATED_SUNSET_EVENTS,
     CHECK_LIFECYCLE_FINDINGS,
     CHECK_METRIC_DEFINITIONS_DUE,
     CHECK_METRICS_DUE,
@@ -51,7 +50,6 @@ logger = logging.getLogger(__name__)
 TASK_MODULES: tuple[str, ...] = (
     "tripl.worker.tasks.alert_digest_send",
     "tripl.worker.tasks.alert_flush",
-    "tripl.worker.tasks.alert_owner_notify",
     "tripl.worker.tasks.alerts",
     "tripl.worker.tasks.demo_provision",
     "tripl.worker.tasks.demo_runtime",
@@ -134,11 +132,6 @@ COMMUNITY_SCHEDULES: tuple[ScheduleEntry, ...] = (
         name="send-weekly-plan-digest",
         task=SEND_WEEKLY_PLAN_DIGEST,
         schedule=CronSchedule(day_of_week=1, hour=8, minute=0),
-    ),
-    ScheduleEntry(
-        name="check-deprecated-sunset-events",
-        task=CHECK_DEPRECATED_SUNSET_EVENTS,
-        schedule=CronSchedule(hour=6, minute=0),
     ),
     ScheduleEntry(
         name="check-lifecycle-findings",

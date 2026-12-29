@@ -18,21 +18,21 @@ from tripl.crypto import encrypt_value
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
-from tripl.models.alert_owner_notification import AlertOwnerNotification
 from tripl.models.alert_rule import AlertRule
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
 from tripl.models.domain_enums import MetricKind, MetricScopeType, MetricStatus, ScanInterval
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
+from tripl.models.notification import Notification
 from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.outbound.smtp import EmailConfig
-from tripl.services.alerting import alerting_deliveries
+from tripl.services.alerting import alerting_deliveries, owner_notices
 from tripl.services.settings import app_settings_service
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alert_digest_send, alert_owner_notify, alerts, alerts_messages
+from tripl.worker.tasks import alert_digest_send, alerts, alerts_messages
 
 _BUCKET = datetime(2026, 8, 12, 10, 0, tzinfo=UTC)
 
@@ -346,28 +346,9 @@ def test_digest_send_and_ai_prompt_accept_null_scan_and_missing_set_scan_still_f
     assert "missing related objects" in str(orphan_result["error"])
 
 
-def test_owner_notify_worker_sends_email_for_null_scan_delivery(
+def test_owner_notices_write_notification_for_null_scan_delivery(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sent_emails: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        app_settings_service,
-        "get_email_config_sync",
-        lambda *_a, **_kw: EmailConfig(
-            smtp_host="smtp.example.com",
-            smtp_port=587,
-            smtp_username="",
-            smtp_password="",
-            smtp_from_address="alerts@example.com",
-            smtp_security=SMTP_SECURITY_STARTTLS,
-        ),
-    )
-    monkeypatch.setattr(
-        "tripl.outbound.smtp.send",
-        lambda **kw: sent_emails.append(kw),
-    )
-
     with sync_session_factory() as session:
         owner = User(
             id=uuid.uuid4(),
@@ -407,36 +388,30 @@ def test_owner_notify_worker_sends_email_for_null_scan_delivery(
         delivery.status = AlertDeliveryStatus.sent.value
         delivery.sent_at = datetime.now(UTC)
         session.commit()
+        owner_id = owner.id
 
-    result = alert_owner_notify.notify_owners.run(str(delivery_id))
-    assert result["status"] == "done"
-    assert result["sent"] == 1
-    assert len(sent_emails) == 1
-    assert sent_emails[0]["recipients"] == ["metric-owner@example.com"]
-    assert "None" not in str(sent_emails[0]["body"])
+    with sync_session_factory() as session:
+        owner_notices.tell_owners(session, delivery_id)
+
+    with sync_session_factory() as session:
+        [note] = session.scalars(
+            select(Notification).where(
+                Notification.project_id == project_id,
+                Notification.user_id == owner_id,
+                Notification.kind == "owner_alert",
+            )
+        ).all()
+        assert "None" not in note.body
+        [item] = session.scalars(
+            select(AlertDeliveryItem).where(AlertDeliveryItem.delivery_id == delivery_id)
+        ).all()
+        assert item.told_user_ids == [str(owner_id)]
 
 
 @pytest.mark.asyncio
 async def test_null_scan_delivery_works_in_inbox_list_detail_retry_owner_and_false_positive(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sent_emails: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        app_settings_service,
-        "get_email_config",
-        lambda *_a, **_kw: _async_return(
-            EmailConfig(
-                smtp_host="smtp.example.com",
-                smtp_port=587,
-                smtp_username="",
-                smtp_password="",
-                smtp_from_address="alerts@example.com",
-                smtp_security=SMTP_SECURITY_STARTTLS,
-            )
-        ),
-    )
-    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kw: sent_emails.append(kw))
 
     project_resp = await client.post(
         "/api/v1/projects",
@@ -591,9 +566,7 @@ async def test_null_scan_delivery_works_in_inbox_list_detail_retry_owner_and_fal
     )
     assert notify_resp.status_code == 200, notify_resp.text
     assert len(notify_resp.json()["owners"]) == 1
-    assert notify_resp.json()["owners"][0]["status"] == "sent"
-    assert len(sent_emails) == 1
-    assert "None" not in str(sent_emails[0]["body"])
+    assert notify_resp.json()["owners"][0]["told"] is True
 
     # False positive tightens the NULL-partition metric override.
     fp_resp = await client.post(
@@ -615,15 +588,13 @@ async def test_null_scan_delivery_works_in_inbox_list_detail_retry_owner_and_fal
         )
         assert override is not None
         assert override.scan_config_id is None
-        owner_rows = (
+        notes = (
             await session.scalars(
-                select(AlertOwnerNotification).where(
-                    AlertOwnerNotification.project_id == project_id
+                select(Notification).where(
+                    Notification.project_id == project_id,
+                    Notification.kind == "mention",
                 )
             )
         ).all()
-        assert len(owner_rows) == 1
-
-
-async def _async_return(value: EmailConfig) -> EmailConfig:
-    return value
+        assert len(notes) == 1
+        assert "None" not in notes[0].body

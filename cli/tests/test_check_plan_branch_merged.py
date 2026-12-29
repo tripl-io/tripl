@@ -270,12 +270,6 @@ def test_conflicts_no_verdict_reads_are_one_line(
             "since the branch opened, so what main gained can show up here as errors.",
         ),
         ("no_base", None, "it has no record of the main it was opened from."),
-        (
-            "update_blocked",
-            "Two rows share one name.",
-            "main changed a row the branch holds more than once under one name; resolve that "
-            'in "Update from main". Main changed since the branch opened',
-        ),
         ("something_new", "The instance's own words.", "The instance's own words."),
     ],
 )
@@ -437,9 +431,9 @@ def test_a_batch_merged_differently_from_the_first_is_noted() -> None:
     blocked = {
         "merged_with_main": {
             "used": False,
-            "unavailable": "update_blocked",
-            "message": "Main changed a row the branch holds twice.",
-            "behind_main": True,
+            "unavailable": "no_base",
+            "message": "The branch has no recorded base.",
+            "behind_main": None,
             "main_hash": None,
             "conflicts": [],
         }

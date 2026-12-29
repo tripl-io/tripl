@@ -634,8 +634,7 @@ own under **Settings → Organization → Email**.
 | `SMTP_PORT` | `587` | SMTP port. Has to agree with `SMTP_SECURITY`. |
 | `SMTP_USERNAME` | `""` | SMTP auth username. |
 | `SMTP_PASSWORD` | `""` | SMTP auth password. |
-| `SMTP_SECURITY` | derived | `starttls`, `implicit_tls` or `none`. See below. |
-| `SMTP_USE_TLS` | `true` | **Deprecated.** Only supplies `SMTP_SECURITY`'s default when that is unset. |
+| `SMTP_SECURITY` | `starttls` | `starttls`, `implicit_tls` or `none`. See below. |
 | `SMTP_FROM_ADDRESS` | `""` | Default `From:` address; may carry a display name (`Tripl Alerts <no-reply@example.com>`). Required for password-reset mail. Invalid values fail startup or the Settings save, before an alert is sent. |
 
 `SMTP_SECURITY` names the transport, and the transport has to match the port:
@@ -651,9 +650,9 @@ implicit-TLS port leaves the client waiting for a plaintext greeting that will
 never arrive, so the send stalls for ten seconds and then reports a dropped
 connection — which reads like a network problem rather than a configuration one.
 
-When `SMTP_SECURITY` is unset it is derived from the deprecated `SMTP_USE_TLS`
-(`true` → `starttls`, `false` → `none`), so an existing deployment keeps the
-behaviour it already had. Set `SMTP_SECURITY` instead; it wins.
+When `SMTP_SECURITY` is unset it defaults to `starttls`. **Upgrade note:** an
+install that used `SMTP_USE_TLS=false` must set `SMTP_SECURITY=none` before
+upgrading.
 
 **Settings → Platform → Mail relay** (and an organization's **Settings →
 Organization → Email**) has a **Send test email** card that sends one message with

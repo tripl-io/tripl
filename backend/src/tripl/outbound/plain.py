@@ -1,6 +1,6 @@
 """Send a standalone plain message through an alert destination's channel.
 
-Used by the destination Test button, weekly digest/sunset alerts, and extension
+Used by the destination Test button, weekly digest, and extension
 notices so channel validation and private-host checks stay in one place. Alert
 deliveries do not use this module because they thread Telegram replies, store
 ticket IDs, and key PagerDuty incidents per alert group.

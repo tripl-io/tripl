@@ -589,6 +589,7 @@ def test_send_alert_delivery_sends_email(monkeypatch, sync_session_factory) -> N
                 }
             )
 
+    from tripl.config import SMTP_SECURITY_STARTTLS
     from tripl.config import settings as live_settings
 
     fake_smtplib = type("FakeSmtplibModule", (), {"SMTP": FakeSMTP})
@@ -597,7 +598,7 @@ def test_send_alert_delivery_sends_email(monkeypatch, sync_session_factory) -> N
     monkeypatch.setattr(live_settings, "smtp_port", 587)
     monkeypatch.setattr(live_settings, "smtp_username", "tripl-bot")
     monkeypatch.setattr(live_settings, "smtp_password", "hunter2")
-    monkeypatch.setattr(live_settings, "smtp_use_tls", True)
+    monkeypatch.setattr(live_settings, "smtp_security", SMTP_SECURITY_STARTTLS)
     monkeypatch.setattr(live_settings, "smtp_from_address", "alerts@tripl-app.io")
 
     result = alerts_task.send_alert_delivery.run(delivery_id)

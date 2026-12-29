@@ -49,7 +49,7 @@ def disabled_email_config() -> EmailConfig:
         smtp_port=int(settings.smtp_port),
         smtp_username="",
         smtp_password="",
-        smtp_security=settings.resolved_smtp_security(),
+        smtp_security=settings.smtp_security,
         smtp_from_address="",
         from_override_allowed=False,
     )

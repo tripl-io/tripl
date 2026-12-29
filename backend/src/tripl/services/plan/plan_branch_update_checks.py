@@ -1,8 +1,6 @@
 """Pure pre-flight blockers that stop an "Update from main" regardless of choices.
 
-Detects ambiguous main changes to unplaced namesakes on branches without
-complete origin ids (``ambiguous_main_changes``, ``ambiguous_reference_writes``)
-and post-update uniqueness clashes on ``uq_variable_project_name``,
+Detects post-update uniqueness clashes on ``uq_variable_project_name``,
 ``uq_variable_project_source_name`` and ``uq_event_scan_identity``
 (``identity_clashes``). Pure over snapshot dicts and ops.
 """
@@ -10,62 +8,14 @@ and post-update uniqueness clashes on ``uq_variable_project_name``,
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from tripl.services.plan.plan_branch_three_way_model import (
     PRESENCE_FIELD,
     Op,
-    Slot,
-    comparable_field,
-    conflict_label,
     conflict_name,
-    entity_key,
-    fields_of,
 )
-
-
-def ambiguous_main_changes(
-    entity_type: str,
-    ambiguous: Mapping[Hashable, tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]]],
-    slot_of: Mapping[int, Slot],
-    main_added: Sequence[dict[str, Any]],
-    blockers: list[dict[str, Any]],
-) -> None:
-    """Record every change of main's to a row the branch's pairing cannot place."""
-    seen: set[str] = set()
-
-    def block(item: Mapping[str, Any]) -> None:
-        name = conflict_name(entity_type, item)
-        if name in seen:
-            return
-        seen.add(name)
-        blockers.append(
-            {
-                "kind": "ambiguous",
-                "entity_type": entity_type,
-                "name": name,
-                "message": (
-                    f"Main changed '{conflict_label(entity_type, item)}', which this branch "
-                    "holds more than once under the same name. The branch predates origin "
-                    "tracking, so there is no telling which copy main's change belongs to. "
-                    "Copy your changes to a new branch."
-                ),
-            }
-        )
-
-    ambiguous_keys = set(ambiguous)
-    for olds, _news in ambiguous.values():
-        for base_item in olds:
-            main_row = slot_of[id(base_item)].main
-            if main_row is None or any(
-                comparable_field(dict(base_item), f) != comparable_field(dict(main_row), f)
-                for f in fields_of(entity_type)
-            ):
-                block(base_item)
-    for row in main_added:
-        if entity_key(entity_type, row) in ambiguous_keys:
-            block(row)
 
 
 def _identity(entity_type: str, item: Mapping[str, Any]) -> dict[str, Any]:
@@ -207,72 +157,3 @@ def identity_clashes(
         ),
         *_clashes("event", events, ("_et", "source_name"), "source name", undecided=undecided),
     ]
-
-
-def ambiguous_reference_writes(
-    main: Mapping[str, Any], branch: Mapping[str, Any], ops: Sequence[Op]
-) -> list[dict[str, Any]]:
-    """Detect override or successor writes targeting ambiguous unclaimed namesakes.
-
-    Only needed on branches without complete origin ids: catches references
-    that ``branch_events_for`` would reject with 409 at apply time so the
-    preview reports them up front.
-    """
-    unclaimed = Counter(
-        f"{item.get('event_type_name') or ''}.{item.get('name')}"
-        for item in branch.get("events", [])
-        if not item.get("origin_id")
-    )
-    ambiguous = {key for key, count in unclaimed.items() if count > 1}
-    if not ambiguous:
-        return []
-    placed = {
-        str(item.get("origin_id")) for item in branch.get("events", []) if item.get("origin_id")
-    }
-    for op in ops:
-        if op.main is None or op.entity_type != "event":
-            continue
-        if op.kind in ("create", "origin"):
-            placed.add(str(op.main.get("id")))
-    main_ids: dict[str, list[str]] = defaultdict(list)
-    for item in main.get("events", []):
-        main_ids[f"{item.get('event_type_name') or ''}.{item.get('name')}"].append(str(item["id"]))
-
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-
-    def check(key: str) -> None:
-        if key in seen or key not in ambiguous:
-            return
-        if all(main_id in placed for main_id in main_ids.get(key, [])):
-            return
-        seen.add(key)
-        out.append(
-            {
-                "kind": "ambiguous",
-                "entity_type": "event",
-                "name": key[:255],
-                "message": (
-                    f"Main points at the event '{key}', which this branch holds more than "
-                    "once under that name. The branch predates origin tracking, so there is "
-                    "no telling which copy is meant. Rename one of them on the branch, then "
-                    "update from main again."
-                ),
-            }
-        )
-
-    for op in ops:
-        if op.main is None or op.kind not in ("write", "create"):
-            continue
-        if op.entity_type == "variable" and (
-            op.kind == "create" or "event_value_overrides" in op.fields
-        ):
-            for override in op.main.get("event_value_overrides") or []:
-                check(f"{override.get('event_type_name') or ''}.{override.get('event_name')}")
-        elif (
-            op.entity_type == "event"
-            and (op.kind == "create" or "superseded_by" in op.fields)
-            and op.main.get("superseded_by")
-        ):
-            check(str(op.main["superseded_by"]))
-    return out

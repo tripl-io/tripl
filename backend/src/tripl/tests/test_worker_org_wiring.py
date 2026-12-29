@@ -11,11 +11,8 @@ lowest-level consumer is replaced by a recorder:
 * ``scan.run_scan``: the row limit handed to the warehouse analyzer;
 * ``metrics.collect_metrics``: the scan and metrics row limits handed to the
   catalog sync;
-* ``alerts_digest`` (weekly plan digest and sunset alert): the SMTP relay,
+* ``alerts_digest`` (weekly plan digest): the SMTP relay,
   password and sender handed to the mail sender, per project;
-* ``alert_owner_notify.notify_owners`` (worker) and
-  ``alert_owner_notify_service`` (manual "Notify owners"): the same, for the
-  owner follow-up;
 * ``incident_summary_service.ensure_summary``: the AI config handed to the LLM.
 
 A path that read the default organization, the operator scope or env instead
@@ -42,26 +39,18 @@ from tripl.context import OrgRef, bind_org, reset_org
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.jobs.db import set_worker_session_factory
-from tripl.models.alert_delivery import AlertDelivery
-from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
-from tripl.models.alert_rule import AlertRule
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.data_source import DataSource
-from tripl.models.event_type import EventType
-from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.incident_summary import IncidentSummary
-from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
+from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.project import Project
-from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
-from tripl.models.user import User
-from tripl.services.alerting import alert_owner_notify_service, alert_owner_routing
 from tripl.services.signals import incident_summary_service
 from tripl.tests._incident_summary_seed import GOOD_REPLY, FakeLlm, registered_user, seed_incident
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alert_owner_notify, alerts_digest
+from tripl.worker.tasks import alerts_digest
 from tripl.worker.tasks import scan as scan_tasks
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
@@ -348,18 +337,9 @@ def _email_destination(session: Session, project: Project) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("task_name", "builder_name"),
-    [
-        ("send_weekly_plan_digest", "_build_plan_digest_message"),
-        ("check_deprecated_sunset_events", "_build_sunset_alert_message"),
-    ],
-)
 def test_digests_use_each_projects_organization_relay(
     worker_db: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
-    task_name: str,
-    builder_name: str,
 ) -> None:
     with worker_db() as session:
         for org_id, slug in (
@@ -372,10 +352,12 @@ def test_digests_use_each_projects_organization_relay(
 
     sent: list[dict[str, Any]] = []
     set_worker_session_factory(worker_db)
-    monkeypatch.setattr(alerts_digest, builder_name, lambda *a, **k: "A synthetic digest body")
+    monkeypatch.setattr(
+        alerts_digest, "_build_plan_digest_message", lambda *a, **k: "A synthetic digest body"
+    )
     monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
 
-    result = getattr(alerts_digest, task_name).run()
+    result = alerts_digest.send_weekly_plan_digest.run()
 
     assert result["failed"] == 0
     assert result["sent"] == 3
@@ -394,98 +376,6 @@ def test_digests_use_each_projects_organization_relay(
     }
 
 
-# ── owner follow-up (worker): the relay handed to the mail sender ───────────
-
-
-def test_notify_owners_worker_uses_the_projects_organization_relay(
-    worker_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with worker_db() as session:
-        project = _project(session, ALPHA_ID, "owners-alpha")
-        config = _scan_config(session, project, time_column="ts", interval="1h")
-        owner = User(
-            id=uuid.uuid4(),
-            email="owner.alpha@example.com",
-            name="Owner Alpha",
-            password_hash="x",
-        )
-        event_type = EventType(
-            id=uuid.uuid4(), project_id=project.id, name="page", display_name="Page"
-        )
-        session.add_all([owner, event_type])
-        session.flush()
-        # A row counts only for a member of the project's organization.
-        session.add(OrganizationMember(organization_id=ALPHA_ID, user_id=owner.id, role="member"))
-        session.add(ProjectMember(project_id=project.id, user_id=owner.id, role="editor"))
-        session.add(EventTypeOwner(event_type_id=event_type.id, user_id=owner.id))
-        destination = AlertDestination(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            type="slack",
-            name="Main Slack",
-            enabled=True,
-            webhook_url_encrypted="secret",
-        )
-        session.add(destination)
-        session.flush()
-        rule = AlertRule(
-            id=uuid.uuid4(),
-            destination_id=destination.id,
-            name="Everything",
-            enabled=True,
-            notify_owners=True,
-            min_percent_delta=0,
-        )
-        session.add(rule)
-        session.flush()
-        delivery = AlertDelivery(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            scan_config_id=config.id,
-            destination_id=destination.id,
-            rule_id=rule.id,
-            channel="slack",
-            status="sent",
-            matched_count=1,
-            payload_snapshot={},
-        )
-        session.add(delivery)
-        session.flush()
-        session.add(
-            AlertDeliveryItem(
-                id=uuid.uuid4(),
-                delivery_id=delivery.id,
-                scope_type="event_type",
-                scope_ref=str(event_type.id),
-                scope_name="Page",
-                event_type_id=event_type.id,
-                bucket=datetime(2026, 9, 27, 9, tzinfo=UTC),
-                direction="drop",
-                actual_count=10,
-                expected_count=40,
-                absolute_delta=30,
-                percent_delta=75,
-                correlation_group_id=uuid.uuid4(),
-            )
-        )
-        session.commit()
-        delivery_id = delivery.id
-
-    sent: list[dict[str, Any]] = []
-    set_worker_session_factory(worker_db)
-    # ``alert_owner_routing.send_owner_email`` sends through this at call time.
-    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
-
-    result = alert_owner_notify.notify_owners.run(str(delivery_id))
-
-    assert result["status"] == "done"
-    assert result["sent"] == 1
-    assert [(m["relay"].smtp_host, m["relay"].smtp_password, m["from_address"]) for m in sent] == [
-        ALPHA_RELAY
-    ]
-    assert sent[0]["recipients"] == ["owner.alpha@example.com"]
-
-
 # ── the request-path twins, on the suite's async database ───────────────────
 
 
@@ -496,58 +386,6 @@ async def _seed_async_settings() -> None:
         await session.commit()
         session.add_all(rows)
         await session.commit()
-
-
-@pytest.mark.asyncio
-async def test_manual_notify_owners_uses_the_projects_organization_relay(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await _seed_async_settings()
-    async with TestSessionLocal() as session:
-        project = Project(id=uuid.uuid4(), name="Manual", slug="manual", organization_id=ALPHA_ID)
-        owner = User(
-            id=uuid.uuid4(),
-            email="manual.owner@example.com",
-            name="Manual Owner",
-            password_hash="x",
-        )
-        actor = User(
-            id=uuid.uuid4(),
-            email="manual.actor@example.com",
-            name="Manual Actor",
-            password_hash="x",
-        )
-        session.add_all([project, owner, actor])
-        await session.commit()
-
-    sent: list[dict[str, Any]] = []
-    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
-
-    async with TestSessionLocal() as session:
-        loaded = await session.get(Project, project.id)
-        loaded_actor = await session.get(User, actor.id)
-        assert loaded is not None and loaded_actor is not None
-        response = await alert_owner_notify_service._send_all(
-            session,
-            project=loaded,
-            owners=[
-                alert_owner_routing.OwnerContact(
-                    user_id=owner.id, name="Manual Owner", email="manual.owner@example.com"
-                )
-            ],
-            actor=loaded_actor,
-            correlation_group_id=None,
-            title="A synthetic title",
-            headline="A synthetic headline",
-            items_text="- a synthetic item",
-            target_key="incident:synthetic",
-        )
-        await session.commit()
-
-    assert [row.status for row in response.owners] == ["sent"]
-    assert [(m["relay"].smtp_host, m["relay"].smtp_password, m["from_address"]) for m in sent] == [
-        ALPHA_RELAY
-    ]
 
 
 @pytest.mark.asyncio

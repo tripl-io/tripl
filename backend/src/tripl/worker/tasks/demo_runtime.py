@@ -27,7 +27,6 @@ from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
-from tripl.models.alert_owner_notification import AlertOwnerNotification
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.chart_annotation import ChartAnnotation
@@ -208,9 +207,6 @@ def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) 
         .values(last_notified_delivery_id=None)
     )
     session.execute(
-        delete(AlertOwnerNotification).where(AlertOwnerNotification.delivery_id.in_(old_deliveries))
-    )
-    session.execute(
         delete(AlertDeliveryItem).where(AlertDeliveryItem.delivery_id.in_(old_deliveries))
     )
     session.execute(delete(AlertDelivery).where(AlertDelivery.id.in_(old_deliveries)))
@@ -257,7 +253,7 @@ def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) 
             )
         )
     # The bell's history. A signal is announced again only within a few days
-    # (``notification_producers.ALREADY_TOLD_WINDOW``) and throttled within
+    # (``already_told.ALREADY_TOLD_WINDOW``) and throttled within
     # hours, so nothing reads a notification this old but the bell itself,
     # and what it points at (an anomaly, a delivery) is pruned above.
     session.execute(

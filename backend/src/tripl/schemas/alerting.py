@@ -32,7 +32,7 @@ from tripl.models.domain_enums import (
     AnomalyDirection,
     MetricScopeType,
 )
-from tripl.schemas.alert_owner import AlertOwnerNotificationResponse, AlertOwnerRef
+from tripl.schemas.alert_owner import AlertOwnerRef
 from tripl.schemas.integers import INT32_MAX
 from tripl.schemas.not_null_update import reject_explicit_nulls
 from tripl.schemas.time_guards import require_future_instant
@@ -164,7 +164,7 @@ class AlertRuleCreate(AlertRuleBase):
     notify_on_spike: bool = True
     notify_on_drop: bool = True
     ai_explanation_enabled: bool = False
-    # Also email owners of affected event types and catalog metrics.
+    # Also notify owners of affected event types and catalog metrics.
     notify_owners: bool = False
     # Defaults to ``DEFAULT_MIN_PERCENT_DELTA``. Zero is valid for callers that
     # want every deviation.
@@ -664,9 +664,8 @@ class AlertDeliveryResponse(BaseModel):
 
 class AlertDeliveryDetailResponse(AlertDeliveryResponse):
     items: list[AlertDeliveryItemResponse]
-    # Owners emailed for this delivery, oldest first. Empty when owner
-    # notifications are disabled or no affected scope has owners.
-    owner_notifications: list[AlertOwnerNotificationResponse] = Field(default_factory=list)
+    # Owners told about this delivery via the notification centre, sorted by name.
+    owners_told: list[AlertOwnerRef] = Field(default_factory=list)
 
 
 class AlertDeliveryListResponse(BaseModel):

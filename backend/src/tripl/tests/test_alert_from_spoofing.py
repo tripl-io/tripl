@@ -266,7 +266,6 @@ def test_the_digest_path_ignores_the_override_on_the_operator_relay(
             message="digest",
             project=project,
             email_config=config,
-            subject_title="Digest",
         )
     assert [msg["From"] for msg in smtp.sent] == [OPERATOR_SENDER]
 

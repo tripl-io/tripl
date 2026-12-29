@@ -1,62 +1,38 @@
-"""Resolve alert scope owners and send plain-text owner emails via SMTP.
+"""Resolve alert scope owners for notifications and display.
 
 Owned scopes resolve to ``EventTypeOwner`` rows (for ``event_type``, ``event``,
 and any drift/release/lifecycle item carrying ``event_type_id`` or ``event_id``)
 or ``MetricDefinition.owner_id`` (for ``metric``); ``project_total`` and
 ``source_freshness`` have no owner. Results are filtered to current project
-members (``project_access.project_member_clause``) with an email address.
-
-One generator (:func:`_resolution`) drives both :func:`resolve_owners_sync` and
-:func:`resolve_owners` so worker and API resolve identically. Emails send via
-``outbound.smtp.send`` under the Default From address.
+members (``project_access.project_member_clause``).
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Select, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from tripl.alerting_validation import validate_sender_address
-from tripl.models.alert_owner_notification import AlertOwnerNotification
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.metric_definition import MetricDefinition
+from tripl.models.subscription import SubscriptionEntityType
 from tripl.models.user import User
-from tripl.outbound import smtp
-from tripl.outbound.smtp import EmailConfig
-from tripl.schemas.alert_owner import AlertOwnerNotificationResponse, AlertOwnerRef
+from tripl.schemas.alert_owner import AlertOwnerRef
+from tripl.services.notifications.subscription_service import EntityRef, as_uuid
 from tripl.services.projects.project_access import project_member_clause
 
 # Scopes that are about the whole project or a scan, never about something a
 # person owns.
 _UNOWNED_SCOPES = frozenset(
     {MetricScopeType.project_total.value, MetricScopeType.source_freshness.value}
-)
-
-SMTP_NOT_CONFIGURED = "SMTP is not configured; owner email skipped."
-NO_FROM_ADDRESS = "SMTP_FROM_ADDRESS is unset; owner email skipped."
-INVALID_FROM_ADDRESS = "The Default From address is invalid; owner email skipped."
-DEMO_PROJECT_SKIPPED = "Demo projects send no email; owner email skipped."
-
-# Why this email arrived, said FIRST: an owner who was assigned by someone else
-# meets tripl here, and "Hi, 3 alerts" without a reason reads as spam.
-OWNER_EMAIL_REASON = (
-    "You get this email because you own the affected event type or metric in tripl."
-)
-# What is asked of the owner, and how to stop it, at the end.
-OWNER_EMAIL_ASK = (
-    "What to do: open the link and see what moved; if you know the cause, an editor "
-    "marks it on the incident. "
-    "To stop these emails, change the owner of the event type or metric in tripl, "
-    "or ask an editor of the project to."
 )
 
 
@@ -72,9 +48,11 @@ class OwnedScope:
 
 @dataclass(frozen=True)
 class OwnerContact:
+    """One resolved owner and the entity (event type or metric) they own."""
+
     user_id: uuid.UUID
     name: str
-    email: str
+    owned: EntityRef
 
     def as_ref(self) -> AlertOwnerRef:
         return AlertOwnerRef(user_id=self.user_id, name=self.name)
@@ -97,15 +75,14 @@ def display_name(name: str | None, email: str) -> str:
     return email.split("@", 1)[0]
 
 
-def _as_uuid(value: str) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(value)
-    except ValueError, TypeError, AttributeError:
+def event_ref(item: Any) -> EntityRef | None:
+    """The event subscription ref for ``item``, or ``None`` when it names no event."""
+    event_id = getattr(item, "event_id", None)
+    if event_id is None and str(getattr(item, "scope_type", "")) == MetricScopeType.event.value:
+        event_id = as_uuid(getattr(item, "scope_ref", None))
+    if event_id is None:
         return None
-
-
-def _has_email(email: str | None) -> bool:
-    return bool(email) and "@" in str(email)
+    return (SubscriptionEntityType.event.value, event_id)
 
 
 @dataclass(frozen=True)
@@ -119,33 +96,31 @@ def _target_of(scope: OwnedScope) -> _Target:
     if scope.scope_type in _UNOWNED_SCOPES:
         return _Target(None, None, None)
     if scope.scope_type == MetricScopeType.metric.value:
-        return _Target(None, None, _as_uuid(scope.scope_ref))
+        return _Target(None, None, as_uuid(scope.scope_ref))
     event_type_id = scope.event_type_id
     if event_type_id is None and scope.scope_type == MetricScopeType.event_type.value:
-        event_type_id = _as_uuid(scope.scope_ref)
+        event_type_id = as_uuid(scope.scope_ref)
     event_id = scope.event_id
     if event_id is None and scope.scope_type == MetricScopeType.event.value:
-        event_id = _as_uuid(scope.scope_ref)
+        event_id = as_uuid(scope.scope_ref)
     return _Target(event_type_id, None if event_type_id is not None else event_id, None)
 
 
-_Resolution = Generator[Select[*tuple[Any, ...]], list[Any], list[list[OwnerContact]]]
-
-
-def _resolution(project_id: uuid.UUID, scopes: Sequence[OwnedScope]) -> _Resolution:
-    """Owners per scope, in ``scopes`` order; see the module docstring.
-
-    Yields at most four bulk statements whatever the number of scopes.
-    """
+def resolve_owners_sync(
+    session: Session, project_id: uuid.UUID, scopes: Sequence[OwnedScope]
+) -> list[list[OwnerContact]]:
+    """Owners per scope, in ``scopes`` order, using at most four bulk statements."""
     targets = [_target_of(scope) for scope in scopes]
 
     event_ids = {target.event_id for target in targets if target.event_id is not None}
     type_of_event: dict[uuid.UUID, uuid.UUID] = {}
     if event_ids:
-        rows = yield select(Event.id, Event.event_type_id).where(
-            Event.project_id == project_id, Event.id.in_(event_ids)
-        )
-        type_of_event = {event_id: type_id for event_id, type_id in rows}
+        event_rows = session.execute(
+            select(Event.id, Event.event_type_id).where(
+                Event.project_id == project_id, Event.id.in_(event_ids)
+            )
+        ).all()
+        type_of_event = {event_id: type_id for event_id, type_id in event_rows}
 
     type_per_scope = [
         target.event_type_id
@@ -158,28 +133,36 @@ def _resolution(project_id: uuid.UUID, scopes: Sequence[OwnedScope]) -> _Resolut
 
     by_type: dict[uuid.UUID, list[OwnerContact]] = {}
     if type_ids:
-        rows = yield (
+        type_rows = session.execute(
             select(EventTypeOwner.event_type_id, User.id, User.name, User.email)
             .join(User, User.id == EventTypeOwner.user_id)
             .join(EventType, EventType.id == EventTypeOwner.event_type_id)
             .where(EventType.project_id == project_id, EventTypeOwner.event_type_id.in_(type_ids))
             .order_by(EventTypeOwner.created_at, User.id)
-        )
-        for type_id, user_id, name, email in rows:
+        ).all()
+        for type_id, user_id, name, email in type_rows:
             by_type.setdefault(type_id, []).append(
-                OwnerContact(user_id=user_id, name=display_name(name, email or ""), email=email)
+                OwnerContact(
+                    user_id=user_id,
+                    name=display_name(name, email or ""),
+                    owned=(SubscriptionEntityType.event_type.value, type_id),
+                )
             )
 
     by_metric: dict[uuid.UUID, list[OwnerContact]] = {}
     if metric_ids:
-        rows = yield (
+        metric_rows = session.execute(
             select(MetricDefinition.id, User.id, User.name, User.email)
             .join(User, User.id == MetricDefinition.owner_id)
             .where(MetricDefinition.project_id == project_id, MetricDefinition.id.in_(metric_ids))
-        )
-        for metric_id, user_id, name, email in rows:
+        ).all()
+        for metric_id, user_id, name, email in metric_rows:
             by_metric.setdefault(metric_id, []).append(
-                OwnerContact(user_id=user_id, name=display_name(name, email or ""), email=email)
+                OwnerContact(
+                    user_id=user_id,
+                    name=display_name(name, email or ""),
+                    owned=(SubscriptionEntityType.metric.value, metric_id),
+                )
             )
 
     candidates = {
@@ -189,26 +172,25 @@ def _resolution(project_id: uuid.UUID, scopes: Sequence[OwnedScope]) -> _Resolut
     }
     eligible: set[uuid.UUID] = set()
     if candidates:
-        rows = yield (
-            select(User.id).where(
-                User.id.in_(candidates),
-                project_member_clause(User.id, project_id),
-            )
+        eligible = set(
+            session.scalars(
+                select(User.id).where(
+                    User.id.in_(candidates),
+                    project_member_clause(User.id, project_id),
+                )
+            ).all()
         )
-        eligible = {user_id for (user_id,) in rows}
 
     result: list[list[OwnerContact]] = []
-    for type_id, target in zip(type_per_scope, targets, strict=True):
+    for scope_type_id, target in zip(type_per_scope, targets, strict=True):
         seen: set[uuid.UUID] = set()
         owners: list[OwnerContact] = []
         pool = [
-            *(by_type.get(type_id, []) if type_id is not None else []),
+            *(by_type.get(scope_type_id, []) if scope_type_id is not None else []),
             *(by_metric.get(target.metric_id, []) if target.metric_id is not None else []),
         ]
         for contact in pool:
             if contact.user_id in seen or contact.user_id not in eligible:
-                continue
-            if not _has_email(contact.email):
                 continue
             seen.add(contact.user_id)
             owners.append(contact)
@@ -216,137 +198,11 @@ def _resolution(project_id: uuid.UUID, scopes: Sequence[OwnedScope]) -> _Resolut
     return result
 
 
-def resolve_owners_sync(
-    session: Session, project_id: uuid.UUID, scopes: Sequence[OwnedScope]
-) -> list[list[OwnerContact]]:
-    """Owners per scope, for the worker."""
-    steps = _resolution(project_id, scopes)
-    try:
-        statement = next(steps)
-        while True:
-            statement = steps.send(list(session.execute(statement).all()))
-    except StopIteration as done:
-        return list(done.value)
-
-
 async def resolve_owners(
     session: AsyncSession, project_id: uuid.UUID, scopes: Sequence[OwnedScope]
 ) -> list[list[OwnerContact]]:
     """Owners per scope, for the API."""
-    steps = _resolution(project_id, scopes)
-    try:
-        statement = next(steps)
-        while True:
-            statement = steps.send(list((await session.execute(statement)).all()))
-    except StopIteration as done:
-        return list(done.value)
-
-
-# --- sending -----------------------------------------------------------------
-
-
-class OwnerEmailUnavailable(ValueError):
-    """Owner email cannot be sent on this instance; the rows are ``skipped``."""
-
-
-def owner_email_sender(email_config: EmailConfig) -> str:
-    """The From: address owner emails go out under, or raise ``OwnerEmailUnavailable``.
-
-    The instance's Default From, validated the way the email destinations
-    validate it (``validate_sender_address`` accepts a display name).
-    """
-    if not email_config.smtp_host:
-        raise OwnerEmailUnavailable(SMTP_NOT_CONFIGURED)
-    if not email_config.smtp_from_address:
-        raise OwnerEmailUnavailable(NO_FROM_ADDRESS)
-    try:
-        return validate_sender_address(email_config.smtp_from_address)
-    except ValueError as exc:
-        raise OwnerEmailUnavailable(INVALID_FROM_ADDRESS) from exc
-
-
-def send_owner_email(
-    email_config: EmailConfig,
-    *,
-    from_address: str,
-    recipient: str,
-    subject: str,
-    body: str,
-) -> None:
-    """One plain-text email to one owner, through the email destinations' SMTP path.
-
-    Blocking: the API calls it through ``asyncio.to_thread``.
-    """
-    smtp.send(
-        relay=email_config,
-        from_address=from_address,
-        recipients=[recipient],
-        subject=subject,
-        body=body,
-    )
-
-
-def _single_line(value: str) -> str:
-    return " ".join(value.replace("\r", " ").replace("\n", " ").split())
-
-
-def build_owner_email(
-    *,
-    project_name: str,
-    owner_name: str,
-    title: str,
-    headline: str,
-    items_text: str,
-    link: str | None = None,
-) -> tuple[str, str]:
-    """(subject, plain-text body) of one owner email."""
-    subject = _single_line(f"[{project_name or 'tripl'}] {title}")
-    reason = OWNER_EMAIL_REASON
-    if project_name:
-        reason = f"{reason} Project: {project_name}."
-    parts = [f"Hi {owner_name},", reason, headline]
-    if items_text.strip():
-        parts.append(items_text.rstrip())
-    if link:
-        parts.append(link)
-    parts.append(OWNER_EMAIL_ASK)
-    return subject, "\n\n".join(parts) + "\n"
-
-
-def trim_error(value: object, limit: int = 1000) -> str:
-    text = str(value)
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-# --- read side ----------------------------------------------------------------
-
-
-async def load_delivery_owner_notifications(
-    session: AsyncSession, delivery_id: uuid.UUID
-) -> list[AlertOwnerNotificationResponse]:
-    """The owner emails a delivery produced, oldest first, for its detail view."""
-    rows = (
-        await session.execute(
-            select(AlertOwnerNotification, User.name)
-            .outerjoin(User, User.id == AlertOwnerNotification.user_id)
-            .where(AlertOwnerNotification.delivery_id == delivery_id)
-            .order_by(AlertOwnerNotification.created_at, AlertOwnerNotification.id)
-        )
-    ).all()
-    return [notification_to_response(row, name) for row, name in rows]
-
-
-def notification_to_response(
-    row: AlertOwnerNotification, user_name: str | None
-) -> AlertOwnerNotificationResponse:
-    return AlertOwnerNotificationResponse(
-        user_id=row.user_id,
-        name=display_name(user_name, row.email) if row.user_id is not None else None,
-        email=row.email,
-        status=row.status,
-        error=row.error,
-        sent_at=row.sent_at,
-    )
+    return await session.run_sync(resolve_owners_sync, project_id, scopes)
 
 
 async def owner_refs_for(

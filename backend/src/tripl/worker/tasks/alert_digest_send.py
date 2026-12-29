@@ -30,6 +30,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.outbound import channels, smtp
+from tripl.services.alerting import owner_notices
 from tripl.services.alerting.guards import (
     assert_destination_enabled,
     assert_destination_still_enabled,
@@ -90,11 +91,14 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         pending = [
             delivery for delivery in deliveries if delivery.status != AlertDeliveryStatus.sent.value
         ]
-        # Enqueue owner follow-ups for already-sent members in case the prior
-        # attempt died before queueing them; follow-up claims per owner.
-        for delivery in deliveries:
-            if delivery.status == AlertDeliveryStatus.sent.value:
-                alerts._enqueue_owner_followup(session, delivery)
+        # Collect plain ids before looping: a rollback inside tell_owners expires ORM rows.
+        already_sent_ids = [
+            delivery.id
+            for delivery in deliveries
+            if delivery.status == AlertDeliveryStatus.sent.value
+        ]
+        for sent_id in already_sent_ids:
+            owner_notices.tell_owners(session, sent_id)
         if not pending:
             return {"status": "already_sent", "messages": 0, "sent": 0, "failed": 0, "skipped": 0}
 
@@ -304,12 +308,11 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 sent_count += 1
             session.commit()
             messages += 1
+            sent_member_ids = [delivery.id for delivery, _text in members]
             for delivery, _text in members:
                 alerts._report_finished(session, delivery)
-            # Enqueue one owner follow-up per sent rule delivery after commit;
-            # the helper swallows errors so follow-ups never fail the digest.
-            for delivery, _text in members:
-                alerts._enqueue_owner_followup(session, delivery)
+            for member_id in sent_member_ids:
+                owner_notices.tell_owners(session, member_id)
 
         # Drained only now, after every successful group has committed, so a
         # rollback here cannot touch a delivery that was actually sent.

@@ -26,7 +26,6 @@ from tripl.services.plan.plan_branch_conflicts import (
     plan_with_choices,
 )
 from tripl.services.plan.plan_branch_lookup import ensure_main_branch_id
-from tripl.services.plan.plan_branch_merge_apply import in_row_order, row_places
 from tripl.services.plan.plan_branch_service import (
     _get_branch,
     _reject_main,
@@ -110,9 +109,6 @@ async def merge_preview_event(
     base, main, branch_payload = sides.base, sides.main, sides.branch
 
     plan, choices = await plan_with_choices(session, branch, sides)
-    origins_complete = branch.origin_ids_complete
-    places = {} if origins_complete else await row_places(session, project.id, branch_id)
-    branch_payload = in_row_order(branch_payload, places)
     # An event-type attribute changes nothing the event itself shows, so an
     # open one stops the merge without being this event's conflict.
     open_rows = [
@@ -139,7 +135,6 @@ async def merge_preview_event(
             main,
             branch_side,
             target=target,
-            origins_complete=origins_complete,
             blocking=blocking,
         )
 
@@ -151,10 +146,7 @@ async def merge_preview_event(
             # can respell what this event refers to: read it off the branch as
             # the merge leaves it, with main as its base, by the id a rename
             # leaves alone. Gone from there, main's deletion was chosen.
-            landing = in_row_order(
-                apply_ops(branch_payload, main, plan.ops, origins_complete=origins_complete),
-                places,
-            )
+            landing = apply_ops(branch_payload, main, plan.ops)
             with contextlib.suppress(EventNotFound):
                 landed = merged_event(main, landing, EventTarget(id=now.ref_id))
                 shown = _with_main_moved(landed.preview, now)

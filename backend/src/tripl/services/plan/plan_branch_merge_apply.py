@@ -13,7 +13,7 @@ commits.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -26,7 +26,6 @@ from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_meta_value import EventMetaValue
 from tripl.models.event_photo import EventPhoto
-from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.services.events.event_photo_service import PHOTO_KIND_PHOTO, BlobRef
@@ -117,7 +116,7 @@ class _MergeApplier(_Applier):
         """Main's contexts come from main's scans, never from a branch's copy of them."""
 
     async def branch_events_for(
-        self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False
+        self, main_event_ids: Iterable[uuid.UUID]
     ) -> dict[uuid.UUID, uuid.UUID]:
         """The main rows of the BRANCH events given; one that landed nowhere is left out."""
         return {i: self.landed[i] for i in main_event_ids if i in self.landed}
@@ -153,34 +152,6 @@ async def _blob_keys_of(session: AsyncSession, event_ids: Sequence[uuid.UUID]) -
             if key is not None
         }
     return blobs
-
-
-async def row_places(
-    session: AsyncSession, project_id: uuid.UUID, branch_id: uuid.UUID
-) -> dict[str, int]:
-    """Where an unordered read of the branch's events and relations lists each row.
-
-    For a branch without complete origin ids: among namesakes nothing tells
-    apart, the last one listed lands. Whole rows are selected, because an
-    index-only scan lists them differently.
-    """
-    places: dict[str, int] = {}
-    for model in (Event, EventTypeRelation):
-        rows = await session.execute(
-            select(model.__table__).where(
-                model.project_id == project_id, model.branch_id == branch_id
-            )
-        )
-        places |= {str(row.id): index for index, row in enumerate(rows.all(), len(places))}
-    return places
-
-
-def in_row_order(payload: dict[str, Any], places: Mapping[str, int]) -> dict[str, Any]:
-    """The payload with events and relations by ``places``, a row it lacks last."""
-    return payload | {
-        key: sorted(payload[key], key=lambda item: places.get(item["id"], len(places)))
-        for key in ("events", "relations")
-    }
 
 
 def constraint_violation() -> HTTPException:

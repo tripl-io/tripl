@@ -57,7 +57,7 @@ def test_the_ticket_title_is_one_line() -> None:
 
 
 def test_the_email_sink_folds_a_multi_line_subject(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Digest and sunset mails build their own subjects; the sink is the backstop."""
+    """The weekly digest builds its own subject; the sink is the backstop."""
     sent: list[EmailMessage] = []
 
     class _Client:

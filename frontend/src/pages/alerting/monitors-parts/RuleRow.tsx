@@ -306,7 +306,7 @@ export function RuleRow({
                   : `custom (${rule.message_format})`}
               />
               {rule.notify_owners && (
-                <RuleSetting label="Owners" value="also emailed" />
+                <RuleSetting label="Owners" value="also notified" />
               )}
               {!!rule.filters.length && (
                 <RuleSetting

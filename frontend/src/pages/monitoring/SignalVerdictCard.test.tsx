@@ -192,19 +192,19 @@ describe('SignalVerdictCard fact line', () => {
   })
 })
 
-describe('SignalVerdictCard owners (F07, #260)', () => {
+describe('SignalVerdictCard owners', () => {
   const owners = [{ user_id: 'u-1', name: 'anna' }]
 
-  it('emails the owners of an unrouted signal on request', async () => {
+  it('notifies the owners of an unrouted signal on request', async () => {
     vi.mocked(alertingApi.notifySignalOwners).mockResolvedValue([
-      { user_id: 'u-1', name: 'anna', email: 'anna@x.io', status: 'sent' },
+      { user_id: 'u-1', name: 'anna', told: true },
     ])
     renderCard({ signal: makeSignal({ owners }) })
 
     expect(screen.getByText('Event type owner: @anna')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Email owners of signup_completed now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of signup_completed now' }))
 
-    expect(await screen.findByText('Emailed anna.')).toBeInTheDocument()
+    expect(await screen.findByText('Told anna.')).toBeInTheDocument()
     expect(alertingApi.notifySignalOwners).toHaveBeenCalledWith('demo', {
       scan_config_id: 'scan-1',
       scope_type: 'event',
@@ -213,15 +213,17 @@ describe('SignalVerdictCard owners (F07, #260)', () => {
     })
   })
 
-  it('says why an owner inside the manual cooldown was not emailed again', async () => {
+  it('says why an owner inside the manual cooldown was not told again', async () => {
     vi.mocked(alertingApi.notifySignalOwners).mockResolvedValue([
-      { user_id: 'u-1', name: 'anna', email: 'anna@x.io', status: 'skipped', error: 'notified 3 minutes ago', sent_at: null },
+      { user_id: 'u-1', name: 'anna', told: false, reason: 'asked less than 10 minutes ago' },
     ])
     renderCard({ signal: makeSignal({ owners }) })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Email owners of signup_completed now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of signup_completed now' }))
 
-    expect(await screen.findByText('Not sent to anna (notified 3 minutes ago).')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Not told: anna (asked less than 10 minutes ago).'),
+    ).toBeInTheDocument()
   })
 
   it('leaves the button to the incident card on a routed signal', () => {
@@ -229,12 +231,12 @@ describe('SignalVerdictCard owners (F07, #260)', () => {
       signal: makeSignal({ owners, incident: { id: 'grp-1', status: 'open' } }),
     })
     expect(screen.getByText('Event type owner: @anna')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Email owners/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
   })
 
   it('offers no button to a viewer', () => {
     renderCard({ signal: makeSignal({ owners }), canWrite: false })
-    expect(screen.queryByRole('button', { name: /Email owners/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
   })
 })
 

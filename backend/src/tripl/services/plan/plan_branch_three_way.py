@@ -49,10 +49,7 @@ from tripl.services.plan.plan_branch_three_way_slots import (
     _side_changed,
     build_slots,
 )
-from tripl.services.plan.plan_branch_update_checks import (
-    ambiguous_reference_writes,
-    identity_clashes,
-)
+from tripl.services.plan.plan_branch_update_checks import identity_clashes
 from tripl.services.plan.plan_entity_columns import CONFLICT_KEYS
 
 
@@ -668,7 +665,6 @@ def plan_three_way(
     main: Mapping[str, Any],
     branch: Mapping[str, Any],
     *,
-    origins_complete: bool,
     resolutions: Mapping[tuple[str, str, str], str] | None = None,
     default_choice: Choice | None = None,
 ) -> ThreeWay:
@@ -687,17 +683,8 @@ def plan_three_way(
             return value  # type: ignore[return-value]
         return default_choice
 
-    blockers: list[dict[str, Any]] = []
     slots = {
-        entity_type: build_slots(
-            entity_type,
-            base,
-            main,
-            branch,
-            origins_complete=origins_complete,
-            blockers=blockers,
-        )
-        for entity_type in ENTITY_TYPES
+        entity_type: build_slots(entity_type, base, main, branch) for entity_type in ENTITY_TYPES
     }
     refs = build_references(
         {"base": base, "main": main, "branch": branch}, slots["variable"], slots["event"]
@@ -727,10 +714,7 @@ def plan_three_way(
     planner.restore_references()
     planner.note_merge_only_overlaps()
     planner.note_shared_event_names()
-    planner.result.blockers = blockers
-    blockers.extend(
-        identity_clashes(branch, planner.result.ops, main=main, undecided=planner.undecided)
+    planner.result.blockers = identity_clashes(
+        branch, planner.result.ops, main=main, undecided=planner.undecided
     )
-    if not origins_complete:
-        blockers.extend(ambiguous_reference_writes(main, branch, planner.result.ops))
     return planner.result

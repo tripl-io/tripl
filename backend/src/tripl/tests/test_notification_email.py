@@ -1,7 +1,7 @@
 """Email delivery of notifications (#259): instant path, daily/weekly digests.
 
 Driven against a file-backed SQLite database with SMTP replaced by a recorder,
-the way ``test_owner_alert_routing`` drives the owner emails. Covers who is
+so nothing leaves the process. Covers who is
 emailed on which path (``email_mode``, ``mentions_email``, defaults without a
 prefs row), the members-only check at send time, the at-most-once stamp, what a
 missing SMTP relay does (nothing sent, nothing stamped), and a failed send
@@ -421,3 +421,100 @@ def test_being_added_to_a_project_is_emailed_at_once_like_a_mention(
     assert outbox.recipients() == ["oleg@example.com"]
     assert outbox.emails[0]["subject"] == "[Shop] You were added to Shop as viewer"
     assert _emailed(sync_session_factory, ivan_note) is None
+
+
+def test_owner_alert_follows_personal_email_mode_and_never_mails_demos(
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
+) -> None:
+    with sync_session_factory() as session:
+        world = _world(session)
+        quiet = _user(session, "quiet@example.com", "Quiet")
+        session.add(
+            OrganizationMember(organization_id=DEFAULT_ORG_ID, user_id=quiet, role="member")
+        )
+        session.add(ProjectMember(project_id=world.project_id, user_id=quiet, role="editor"))
+        _prefs(session, quiet, "off")
+        session.commit()
+
+        instant_note = _note(
+            session,
+            world.anna,
+            world.project_id,
+            kind="owner_alert",
+            title="Alert: checkout",
+        )
+        daily_note = _note(
+            session,
+            world.oleg,
+            world.project_id,
+            kind="owner_alert",
+            title="Alert: checkout",
+        )
+        off_note = _note(
+            session,
+            quiet,
+            world.project_id,
+            kind="owner_alert",
+            title="Alert: checkout",
+        )
+        demo_note = _note(
+            session,
+            world.anna,
+            world.demo_project_id,
+            kind="owner_alert",
+            title="Alert: demo checkout",
+        )
+
+    instant_res = notification_email.send_notification_emails.run(
+        [str(instant_note), str(daily_note), str(off_note), str(demo_note)]
+    )
+    assert instant_res["sent"] == 1
+    assert outbox.recipients() == ["anna@example.com"]
+    assert _emailed(sync_session_factory, instant_note) is not None
+    assert _emailed(sync_session_factory, daily_note) is None
+    assert _emailed(sync_session_factory, off_note) is None
+    assert _emailed(sync_session_factory, demo_note) is None
+
+    daily_res = notification_email.send_notification_digest.run("daily")
+    assert daily_res["sent"] == 1
+    assert outbox.recipients() == ["anna@example.com", "oleg@example.com"]
+    assert _emailed(sync_session_factory, daily_note) is not None
+    assert _emailed(sync_session_factory, off_note) is None
+    assert _emailed(sync_session_factory, demo_note) is None
+
+
+def test_digest_keeps_multiline_owner_alert_body_on_separate_lines(
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
+) -> None:
+    with sync_session_factory() as session:
+        world = _world(session)
+        row = Notification(
+            id=uuid.uuid4(),
+            user_id=world.oleg,
+            project_id=world.project_id,
+            kind="owner_alert",
+            entity_type="event_type",
+            entity_id=uuid.uuid4(),
+            title="2 alerts on what you own",
+            body=(
+                'You own what the alert rule "Drops" caught.\n'
+                "Times are in UTC.\n"
+                "- checkout dropped 80%.\n"
+                "- signup dropped 50%."
+            ),
+            url="/o/default/p/shop/alerting/abc",
+            created_at=datetime.now(UTC) - timedelta(minutes=5),
+        )
+        session.add(row)
+        session.commit()
+
+    result = notification_email.send_notification_digest.run("daily")
+    assert result["sent"] == 1
+    body = str(outbox.emails[0]["body"])
+    assert (
+        "- 2 alerts on what you own\n"
+        '  You own what the alert rule "Drops" caught.\n'
+        "  Times are in UTC.\n"
+        "  - checkout dropped 80%.\n"
+        "  - signup dropped 50%."
+    ) in body

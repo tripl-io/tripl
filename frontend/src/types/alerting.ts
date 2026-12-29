@@ -85,25 +85,16 @@ export type AlertDeliveryItem = Schemas['AlertDeliveryItemResponse']
 /** One delivery. `is_local` is a demo sink's local record (no external send). */
 export type AlertDelivery = Schemas['AlertDeliveryResponse']
 
-/**
- * `pending` is a row claimed by a sender that has not finished yet (the
- * server re-claims one left pending past its lease on the next run).
- */
-export type AlertOwnerNotificationStatus = Schemas['AlertOwnerNotificationStatus']
+/** Result of asking one owner to look at an incident or signal. */
+export type AskedOwner = Schemas['AskedOwner']
 
-/**
- * One owner emailed about a delivery (F07, #260). `user_id` is null once the
- * user was deleted — the row, and the address it went to, stay on record.
- */
-export type AlertOwnerNotification = Schemas['AlertOwnerNotificationResponse']
-
-/** A delivery with its items and the owners its rule emailed (F07, #260). */
+/** A delivery with its items and the owners told about it. */
 export type AlertDeliveryDetail = Schemas['AlertDeliveryDetailResponse']
 
-/** An owner of an incident's or signal's event type / metric (F07, #260). */
+/** An owner of an incident's or signal's event type / metric. */
 export type SignalOwnerRef = Schemas['AlertOwnerRef']
 
-/** What a manual "Notify owners" did: one row per owner it tried. */
+/** What a manual "Notify owners" did: one row per owner. */
 export type NotifyOwnersResponse = Schemas['NotifyOwnersResponse']
 
 /**
@@ -132,7 +123,7 @@ export type AlertInboxRuleRef = Schemas['AlertInboxRuleRef']
  * - `scope_type`/`scope_ref`/`event_id` are the newest item's routable
  *   identity; `scope_types` is the distinct set of kinds in the group.
  * - `acted_by_name` is the display name of `acted_by` (a user id).
- * - `owners` (F07, #260) are the people "Notify owners" would email.
+ * - `owners` are the people "Notify owners now" notifies.
  */
 export type AlertInboxGroup = Schemas['AlertInboxGroupResponse']
 

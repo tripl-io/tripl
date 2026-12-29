@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tripl.jobs.catalog import CHECK_DEPRECATED_SUNSET_EVENTS, SEND_WEEKLY_PLAN_DIGEST
+from tripl.jobs.catalog import SEND_WEEKLY_PLAN_DIGEST
 from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
@@ -22,19 +21,12 @@ from tripl.services.alerting.guards import (
 from tripl.services.orgs.active_org_scope import project_in_active_org
 from tripl.services.settings import app_settings_service
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks.alerts_messages import (
-    _build_plan_digest_message,
-    _build_sunset_alert_message,
-)
+from tripl.worker.tasks.alerts_messages import _build_plan_digest_message
 
 logger = logging.getLogger(__name__)
 
-# The email subject titles of the two messages; the send pairs each with the
-# ``[project]`` prefix.
+# Email subject title paired with the ``[project]`` prefix.
 DIGEST_SUBJECT_TITLE = "Weekly tripl digest"
-# Worded as the weekly digest's own counter line ("- Deprecated events still
-# receiving data: N"): this daily message is that line expanded.
-SUNSET_SUBJECT_TITLE = "Deprecated events still receiving data"
 
 
 def _send_digest_to_destination(
@@ -43,7 +35,6 @@ def _send_digest_to_destination(
     message: str,
     project: Project,
     email_config: EmailConfig,
-    subject_title: str,
 ) -> None:
     """Send one digest message after checking demo egress and destination state.
 
@@ -59,9 +50,9 @@ def _send_digest_to_destination(
     send_plain_message(
         target,
         PlainMessage(
-            subject=f"[{project.name}] {subject_title}",
+            subject=f"[{project.name}] {DIGEST_SUBJECT_TITLE}",
             text=message,
-            # Both tasks select Slack and email destinations only.
+            # The digest selects Slack and email destinations only.
             webhook_payload={},
             teams_message={},
             pagerduty_events=(),
@@ -89,13 +80,10 @@ class _OrgEmailConfigs:
 def _send_per_project(
     session: Session,
     rows: list[tuple[Project, AlertDestination]],
-    build: Callable[..., str | None],
     *,
     now: datetime,
-    label: str,
-    subject_title: str,
 ) -> tuple[int, int]:
-    """Build one message per project and send it to its destinations.
+    """Build one digest per project and send it to its destinations.
 
     One project's failure is counted and rolled back, so the projects after it
     still get theirs. Returns ``(sent, failed)`` counted in destinations.
@@ -109,13 +97,13 @@ def _send_per_project(
     failed = 0
     for project_id, (project, destinations) in by_project.items():
         try:
-            message = build(session, project=project, now=now)
+            message = _build_plan_digest_message(session, project=project, now=now)
         except Exception:
             session.rollback()
             failed += len(destinations)
-            logger.warning("Failed to build %s for project %s", label, project_id, exc_info=True)
-            continue
-        if message is None:
+            logger.warning(
+                "Failed to build weekly digest for project %s", project_id, exc_info=True
+            )
             continue
         for destination_id, destination in destinations:
             try:
@@ -124,14 +112,13 @@ def _send_per_project(
                     message=message,
                     project=project,
                     email_config=email_configs.for_project(project),
-                    subject_title=subject_title,
                 )
                 sent += 1
             except Exception:
                 session.rollback()
                 failed += 1
                 logger.warning(
-                    "Failed to send %s to destination %s", label, destination_id, exc_info=True
+                    "Failed to send weekly digest to destination %s", destination_id, exc_info=True
                 )
     return sent, failed
 
@@ -163,49 +150,7 @@ def send_weekly_plan_digest() -> dict[str, int]:
         sent, failed = _send_per_project(
             session,
             [(project, destination) for project, destination in rows],
-            _build_plan_digest_message,
             now=datetime.now(UTC),
-            label="weekly digest",
-            subject_title=DIGEST_SUBJECT_TITLE,
-        )
-        return {"destinations_checked": len(rows), "sent": sent, "failed": failed}
-    finally:
-        session.close()
-
-
-@worker_task(CHECK_DEPRECATED_SUNSET_EVENTS)
-def check_deprecated_sunset_events() -> dict[str, int]:
-    """Alert daily on deprecated events still receiving data past ``sunset_at``.
-
-    Schedule it after ``check_lifecycle_findings``, or it reports the previous day's
-    findings. An unchanged list is sent again every day on purpose. The count matches
-    the weekly digest, but at most ``_SUNSET_ALERT_MAX_EVENTS`` events are named.
-    """
-    session = _get_sync_session()
-    try:
-        rows = session.execute(
-            select(Project, AlertDestination)
-            .join(AlertDestination, AlertDestination.project_id == Project.id)
-            .where(
-                # Same reasoning as the weekly digest above: this task resolves
-                # its destinations the same way and is equally outside the API's
-                # demo guard.
-                Project.is_demo.is_(False),
-                project_in_active_org(),
-                AlertDestination.enabled.is_(True),
-                AlertDestination.type.in_(
-                    [AlertDestinationType.slack.value, AlertDestinationType.email.value]
-                ),
-            )
-            .order_by(Project.name, AlertDestination.name)
-        ).all()
-        sent, failed = _send_per_project(
-            session,
-            [(project, destination) for project, destination in rows],
-            _build_sunset_alert_message,
-            now=datetime.now(UTC),
-            label="sunset alert",
-            subject_title=SUNSET_SUBJECT_TITLE,
         )
         return {"destinations_checked": len(rows), "sent": sent, "failed": failed}
     finally:

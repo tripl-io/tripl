@@ -47,6 +47,7 @@ from tripl.models.project_anomaly_settings import (
 from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.user import User
+from tripl.schemas.alert_owner import AlertOwnerRef
 from tripl.schemas.alerting import (
     AlertDeliveryDetailResponse,
     AlertDeliveryItemResponse,
@@ -70,6 +71,7 @@ from tripl.services.alerting.alerting_cursors import (
 )
 from tripl.services.alerting.alerting_delivered_verdicts import still_flagged_by_item
 from tripl.services.alerting.send_queue import queue_pagerduty_resolves_async
+from tripl.services.notifications import already_told
 from tripl.services.projects.project_lookup import resolve_project as _get_project
 from tripl.services.signals.signal_verdict_read import VERDICT_ACTIONS, status_agrees
 from tripl.services.signals.signal_verdict_rows import delete_verdict_rows
@@ -329,6 +331,25 @@ async def get_delivery(
         for item in items
     ]
 
+    told_ids = already_told.told_ids(items)
+    owners_told: list[AlertOwnerRef] = []
+    if told_ids:
+        user_rows = (
+            await session.execute(
+                select(User.id, User.name, User.email).where(User.id.in_(told_ids))
+            )
+        ).all()
+        owners_told = sorted(
+            (
+                AlertOwnerRef(
+                    user_id=user_id,
+                    name=alert_owner_routing.display_name(name, email or ""),
+                )
+                for user_id, name, email in user_rows
+            ),
+            key=lambda ref: (ref.name.lower(), ref.name, str(ref.user_id)),
+        )
+
     return AlertDeliveryDetailResponse(
         **delivery_to_response(
             delivery,
@@ -337,9 +358,7 @@ async def get_delivery(
             scan_name=scan_name,
         ).model_dump(),
         items=item_responses,
-        owner_notifications=await alert_owner_routing.load_delivery_owner_notifications(
-            session, delivery.id
-        ),
+        owners_told=owners_told,
     )
 
 

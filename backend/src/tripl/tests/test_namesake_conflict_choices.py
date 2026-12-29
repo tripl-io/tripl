@@ -31,7 +31,7 @@ def _rows(on_main: list[str]) -> list[dict[str, Any]]:
     for index, value in enumerate(on_main):
         main["events"][index]["description"] = value
         branch["events"][index]["description"] = f"branch {index}"
-    return detect_field_conflicts(base, main, branch, origins_complete=True)
+    return detect_field_conflicts(base, main, branch)
 
 
 @pytest.mark.parametrize("on_main", [["x", "b"], ["a", "x"], ["b", "a"], ["a", ""], ["", "b"]])

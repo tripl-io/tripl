@@ -415,7 +415,7 @@ class PlanPin:
 
 # Why a plan-branch run was judged against the branch as it stands rather than
 # merged with main: the instance's own reasons (``main``, ``branch_ended``,
-# ``no_base``, ``incomplete_base``, ``update_blocked``), and the CLI's when the
+# ``no_base``, ``incomplete_base``), and the CLI's when the
 # instance is older than the merge.
 MERGE_SERVER_TOO_OLD = "server_too_old"
 MERGE_BRANCH_ENDED = "branch_ended"

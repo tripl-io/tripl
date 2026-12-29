@@ -108,7 +108,7 @@ def test_a_choice_on_a_deletion_is_pinned_to_all_of_mains_row(case: str) -> None
         base, main, branch = copy.deepcopy(_sides())
         delete(branch)
         edit(main, value)
-        rows = detect_field_conflicts(base, main, branch, origins_complete=True)
+        rows = detect_field_conflicts(base, main, branch)
         [row] = [row for row in rows if row["field"] == PRESENCE_FIELD]
         return main_value_hash(row)
 

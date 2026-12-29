@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import (
     JSON,
-    Boolean,
     ForeignKey,
     Index,
     String,
@@ -85,11 +84,6 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
-    )
-    # True when every copied event and relation carries ``origin_id`` so
-    # deletions and namesakes resolve by origin id rather than by natural name.
-    origin_ids_complete: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default="false", nullable=False
     )
     merged_at: Mapped[datetime | None] = mapped_column(nullable=True)
     merged_by: Mapped[uuid.UUID | None] = mapped_column(

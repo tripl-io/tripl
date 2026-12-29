@@ -4,11 +4,8 @@ Events and relations have no uniqueness on their natural keys, so pairing uses
 ids first: ``ref_of_new`` returns ``origin_id`` for a branch row or the row's
 own id on main, matched against ``id_of_old``. Rows not placed by id fall back
 to natural key only when each side has exactly one unplaced row for that key.
-If both sides have unplaced rows under a key and one has several, the key is
-``ambiguous``. With ``unplaced_are_new`` such rows are removed and added instead.
-Pass it only when the new side records every origin it has (for a branch,
-``PlanBranch.origin_ids_complete``): otherwise a merge would delete and recreate
-untouched namesakes. Pure over snapshot dicts.
+When several unplaced rows share a natural key, they are entered as removed and
+added. Pure over snapshot dicts.
 """
 
 from __future__ import annotations
@@ -24,14 +21,12 @@ class Pairing[OldT, NewT]:
 
     ``pairs`` matched by id or unique natural key under the same key. ``renamed``
     matched by id under different keys. ``added`` and ``removed`` have no match.
-    ``ambiguous`` holds natural keys with multiple unplaced rows on a side.
     """
 
     pairs: list[tuple[OldT, NewT]] = field(default_factory=list)
     renamed: list[tuple[OldT, NewT]] = field(default_factory=list)
     added: list[NewT] = field(default_factory=list)
     removed: list[OldT] = field(default_factory=list)
-    ambiguous: dict[Hashable, tuple[list[OldT], list[NewT]]] = field(default_factory=dict)
 
 
 def pair_rows[OldT, NewT](
@@ -42,7 +37,6 @@ def pair_rows[OldT, NewT](
     key_of_new: Callable[[NewT], Hashable],
     id_of_old: Callable[[OldT], object],
     ref_of_new: Callable[[NewT], object],
-    unplaced_are_new: bool = False,
 ) -> Pairing[OldT, NewT]:
     """Pair ``new_rows`` to ``old_rows`` — see the module docstring."""
     result: Pairing[OldT, NewT] = Pairing()
@@ -91,11 +85,9 @@ def pair_rows[OldT, NewT](
             result.removed.extend(olds)
         elif len(olds) == 1 and len(news) == 1:
             result.pairs.append((olds[0], news[0]))
-        elif unplaced_are_new:
+        else:
             result.removed.extend(olds)
             result.added.extend(news)
-        else:
-            result.ambiguous[key] = (olds, news)
     return result
 
 

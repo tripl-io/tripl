@@ -1696,46 +1696,6 @@ async def test_rows_created_from_main_bring_its_observed_value_contexts(
 
 
 @pytest.mark.asyncio
-async def test_a_reference_into_legacy_namesakes_is_a_blocker_in_the_preview(
-    client: AsyncClient,
-) -> None:
-    """H9: the preview names what the apply would refuse, instead of offering the update."""
-
-    async def extra(session: AsyncSession, project_id: uuid.UUID, main_id: uuid.UUID) -> None:
-        await _add_main_event(session, project_id, main_id, "dup")
-
-    slug = "ufm-legacy-ref"
-    branch_id = await _seed(client, slug, extra)
-    project_id, main_id = await _ids(slug)
-    async with TestSessionLocal() as session:
-        branch = await session.get(PlanBranch, uuid.UUID(branch_id))
-        assert branch is not None
-        branch.origin_ids_complete = False
-        copy = await _event_on(session, branch_id, "dup")
-        copy.origin_id = None
-        session.add(
-            Event(
-                id=uuid.uuid4(),
-                project_id=project_id,
-                branch_id=uuid.UUID(branch_id),
-                event_type_id=copy.event_type_id,
-                name="dup",
-                description="branch namesake",
-            )
-        )
-        await session.flush()
-        await _add_override(session, project_id, main_id, "currency", "dup", ["X"])
-        await session.commit()
-
-    preview = (await client.get(_url(slug, branch_id))).json()
-    assert preview["updatable"] is False
-    assert [(b["kind"], b["name"]) for b in preview["blockers"]] == [("ambiguous", "track.dup")]
-    resp = await client.post(_url(slug, branch_id), json={})
-    assert resp.status_code == 409
-    assert "update_blocked" in resp.json()["detail"]
-
-
-@pytest.mark.asyncio
 async def test_taking_main_photos_takes_the_uploader_of_a_matched_photo(
     client: AsyncClient,
 ) -> None:

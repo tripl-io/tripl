@@ -49,9 +49,7 @@ from tripl.services.plan.plan_branch_lookup import ensure_main_branch_id
 from tripl.services.plan.plan_branch_merge_apply import (
     _MergeApplier,
     constraint_violation,
-    in_row_order,
     refuse_merge,
-    row_places,
 )
 from tripl.services.plan.plan_branch_service import (
     _reject_main,
@@ -259,7 +257,7 @@ async def _lock_written_variables(
 ) -> None:
     """Wait for a scan updating a variable this merge writes, before any event is held."""
     sides = [{"variables": side.get("variables", [])} for side in (base, main, branch)]
-    ops = [op for op in plan_merge(*sides, origins_complete=True).ops if op.branch is not None]
+    ops = [op for op in plan_merge(*sides).ops if op.branch is not None]
     await lock_variables_for_merge(
         session,
         [uuid.UUID(op.branch["id"]) for op in ops if op.branch is not None],
@@ -276,7 +274,6 @@ async def _apply_merge(
     base_payload: dict[str, Any],
     checked_main: dict[str, Any],
     branch_payload: dict[str, Any],
-    origins_complete: bool,
 ) -> frozenset[BlobRef]:
     """Apply the branch onto main in place and return released photo blob refs.
 
@@ -289,12 +286,7 @@ async def _apply_merge(
     # discussion through today, preferred over the row the merge lands it on.
     thread_twins = await _event_thread_twins(session, project_id=project_id, branch_id=branch_id)
     main_payload = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
-    if not origins_complete:
-        places = await row_places(session, project_id, branch_id)
-        branch_payload = in_row_order(branch_payload, places)
-    landing = plan_merge(
-        base_payload, main_payload, branch_payload, origins_complete=origins_complete
-    )
+    landing = plan_merge(base_payload, main_payload, branch_payload)
     await refuse_merge(session, project_id, branch_id, landing, main_payload, branch_payload)
     applier = _MergeApplier(
         session, project_id, main_branch_id, branch_payload, branch_id=branch_id, landing=landing
@@ -638,7 +630,6 @@ async def _commit_merged_plan(
     # lazy async IO and raise MissingGreenlet.
     branch_id = branch.id
     branch_name = branch.name
-    origins_complete = branch.origin_ids_complete
     base_payload, branch_payload = sides.base or {}, sides.branch
     try:
         if plan.rows:
@@ -663,7 +654,6 @@ async def _commit_merged_plan(
             base_payload=base_payload,
             checked_main=sides.main,
             branch_payload=branch_payload,
-            origins_complete=origins_complete,
         )
         # Post-merge snapshot of the live plan.
         post_payload = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)

@@ -1,25 +1,17 @@
 import { useMutation } from '@tanstack/react-query'
-import { Mail } from 'lucide-react'
+import { Bell } from 'lucide-react'
 
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { Button } from '@/components/ui/button'
 import { getErrorMessage } from '@/lib/utils'
-import type { AlertOwnerNotification, MetricScopeType, SignalOwnerRef } from '@/types'
+import type { AskedOwner, MetricScopeType, SignalOwnerRef } from '@/types'
 
 import { notifyOwnersResultSummary, ownerSourceOf, ownersLabel } from './ownerNotifications'
 
 /**
  * "Event type owners: @anna, @oleg" (or a metric's "Owner: @anna") and, for an
- * editor, an "Email owners now" button that emails them once, now (F07, #260).
- * Shared by the incident card and the drilldown's Signal card. The line names
- * whose owners they are because an event's page also shows the event's own
- * owner, who is not one of them.
- *
- * Renders nothing when the payload names no owners: an unowned type behaves
- * exactly as before, and a server that predates owner routing omits the field.
- * The result of a click is said in a live region under the button — who was
- * emailed and who was not, and why — because a skipped owner (not a member any
- * more, no email, SMTP off) looks like success unless it is spelled out.
+ * editor, a "Notify owners now" button that asks them to look, now.
+ * Shared by the incident card and the drilldown's Signal card.
  */
 export function OwnersNotify({
   owners,
@@ -34,7 +26,7 @@ export function OwnersNotify({
   scopeType: MetricScopeType
   /** False hides the button (a viewer, or a signal its incident owns). */
   canNotify: boolean
-  notify: () => Promise<AlertOwnerNotification[]>
+  notify: () => Promise<AskedOwner[]>
   /** What the button acts on, for its accessible name ("… for checkout_completed"). */
   target: string
   className?: string
@@ -53,11 +45,11 @@ export function OwnersNotify({
             size="sm"
             variant="outline"
             disabled={mutation.isPending}
-            aria-label={`Email owners of ${target} now`}
+            aria-label={`Notify owners of ${target} now`}
             onClick={() => mutation.mutate()}
           >
-            <Mail aria-hidden="true" />
-            {mutation.isPending ? 'Emailing…' : 'Email owners now'}
+            <Bell aria-hidden="true" />
+            {mutation.isPending ? 'Notifying…' : 'Notify owners now'}
           </Button>
         )}
       </div>

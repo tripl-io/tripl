@@ -632,11 +632,11 @@
             "title": "Matched Count",
             "type": "integer"
           },
-          "owner_notifications": {
+          "owners_told": {
             "items": {
-              "$ref": "#/components/schemas/AlertOwnerNotificationResponse"
+              "$ref": "#/components/schemas/AlertOwnerRef"
             },
-            "title": "Owner Notifications",
+            "title": "Owners Told",
             "type": "array"
           },
           "payload_snapshot": {
@@ -3017,84 +3017,8 @@
         "title": "AlertMessageFormat",
         "type": "string"
       },
-      "AlertOwnerNotificationResponse": {
-        "description": "One owner email: who, where to, and what became of it.\n\n``user_id`` is NULL once the user was deleted; the address stays on record.\n``pending`` is a short-lived claim a worker holds while it sends.",
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "sent_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sent At"
-          },
-          "status": {
-            "$ref": "#/components/schemas/AlertOwnerNotificationStatus"
-          },
-          "user_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "User Id"
-          }
-        },
-        "required": [
-          "user_id",
-          "name",
-          "email",
-          "status"
-        ],
-        "title": "AlertOwnerNotificationResponse",
-        "type": "object"
-      },
-      "AlertOwnerNotificationStatus": {
-        "enum": [
-          "pending",
-          "sent",
-          "failed",
-          "skipped"
-        ],
-        "title": "AlertOwnerNotificationStatus",
-        "type": "string"
-      },
       "AlertOwnerRef": {
-        "description": "An owner of the affected event type or catalog metric, for display.\n\nOnly current project members with an email address are listed \u2014 exactly the\npeople \"Notify owners\" would email. ``name`` falls back to the local part of\nthe address, never to the whole address.",
+        "description": "An owner of the affected event type or catalog metric, for display.\n\nOnly current project members are listed. ``name`` falls back to the local\npart of the address, never to the whole address.",
         "properties": {
           "name": {
             "title": "Name",
@@ -5264,6 +5188,42 @@
           "series"
         ],
         "title": "AppVersionSeriesResponse",
+        "type": "object"
+      },
+      "AskedOwner": {
+        "description": "Result of asking one owner to look at an incident or signal.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "told": {
+            "title": "Told",
+            "type": "boolean"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "told"
+        ],
+        "title": "AskedOwner",
         "type": "object"
       },
       "AthenaSettings": {
@@ -22510,7 +22470,8 @@
               "branch_merged",
               "lifecycle",
               "property_drift",
-              "project_member_added"
+              "project_member_added",
+              "owner_alert"
             ],
             "title": "Kind",
             "type": "string"
@@ -22568,11 +22529,11 @@
         "type": "object"
       },
       "NotifyOwnersResponse": {
-        "description": "What a manual \"Notify owners\" did: one row per owner it tried.",
+        "description": "What a manual \"Notify owners\" did: one row per owner.",
         "properties": {
           "owners": {
             "items": {
-              "$ref": "#/components/schemas/AlertOwnerNotificationResponse"
+              "$ref": "#/components/schemas/AskedOwner"
             },
             "title": "Owners",
             "type": "array"
@@ -25273,7 +25234,7 @@
         "type": "object"
       },
       "PlanMergedWithMain": {
-        "description": "Status of ``?merge_with_main=true`` validation or export.\n\nWhen ``used`` is false, the plan was read as it stands and ``unavailable`` says\nwhy: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or\n``incomplete_base`` (no usable base to compare with main), ``update_blocked``\n(main changed or refers to a row whose name several branch rows share).\n``behind_main``: main changed since the branch's base; ``None`` if unknown.",
+        "description": "Status of ``?merge_with_main=true`` validation or export.\n\nWhen ``used`` is false, the plan was read as it stands and ``unavailable`` says\nwhy: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or\n``incomplete_base`` (no usable base to compare with main).\n``behind_main``: main changed since the branch's base; ``None`` if unknown.",
         "properties": {
           "behind_main": {
             "anyOf": [
@@ -25322,8 +25283,7 @@
                   "main",
                   "branch_ended",
                   "no_base",
-                  "incomplete_base",
-                  "update_blocked"
+                  "incomplete_base"
                 ],
                 "type": "string"
               },
@@ -35389,7 +35349,7 @@
         "type": "object"
       },
       "UpdateBlocker": {
-        "description": "Reason an update from main cannot run, whatever choices are made.\n\n``incomplete_base_snapshot``: the branch's base is too old to compare with main.\n``ambiguous``: main changed or refers to a row whose name several rows on this\nbranch share. ``identity_clash``: a row from main and one the branch added or\nrenamed would share a name or ``source_name``; rename the branch's row.",
+        "description": "Reason an update from main cannot run, whatever choices are made.\n\n``incomplete_base_snapshot``: the branch's base is too old to compare with main.\n``identity_clash``: a row from main and one the branch added or\nrenamed would share a name or ``source_name``; rename the branch's row.",
         "properties": {
           "entity_type": {
             "anyOf": [
@@ -35413,7 +35373,6 @@
           "kind": {
             "enum": [
               "incomplete_base_snapshot",
-              "ambiguous",
               "identity_clash"
             ],
             "title": "Kind",
@@ -43508,7 +43467,7 @@
     },
     "/api/v1/projects/{slug}/alert-inbox/{correlation_group_id}/notify-owners": {
       "post": {
-        "description": "Email owners of this incident's event type or metric once.\n\nRequires editor access. Returns one entry per owner, at most 20, or an empty\nlist when there are no owners. ``skipped`` and ``failed`` owners are entries,\nnot errors. An owner already emailed this way about this incident in the last\n10 minutes is skipped.",
+        "description": "Ask the owners to look, now.\n\nRequires editor access. Writes a ``mention`` notification for each owner of\nthe incident's event type or metric who has not muted it and was not asked\nabout this incident in the last 10 minutes.",
         "operationId": "notify_alert_inbox_owners_api_v1_projects__slug__alert_inbox__correlation_group_id__notify_owners_post",
         "parameters": [
           {
@@ -70555,7 +70514,7 @@
     },
     "/api/v1/projects/{slug}/signals/notify-owners": {
       "post": {
-        "description": "Email the owners of a signal's event type or metric now (editor required).\n\nMeant for a signal that no alert rule routed to an incident. Returns one status entry\nper owner, up to 20, or an empty list when there are no owners. An owner already\nemailed about this signal in the last 10 minutes is ``skipped``.\nReturns 404 for an unknown signal.",
+        "description": "Ask the owners to look, now.\n\nRequires editor access. Writes a ``mention`` notification for each owner of\nthe signal's event type or metric who has not muted it and was not asked\nabout this signal in the last 10 minutes. Returns 404 for an unknown signal.",
         "operationId": "notify_signal_owners_api_v1_projects__slug__signals_notify_owners_post",
         "parameters": [
           {

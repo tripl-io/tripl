@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from tripl.config import SMTP_SECURITY_NONE, SMTP_SECURITY_STARTTLS, Settings, settings
+from tripl.config import Settings, settings
 from tripl.services.orgs.org_settings_merge import merge_org_values
 from tripl.services.settings.app_settings_core import _org_values, build_service_values
 from tripl.services.settings.app_settings_fields import (
@@ -100,16 +100,9 @@ def _group_default(field: str) -> Any:
 _NO_DEFAULT = object()
 
 
-# Fields whose reported default is derived rather than a direct class default.
-# ``smtp_security`` defaults to "" and falls back to ``smtp_use_tls``; derive
-# from ``smtp_use_tls``'s class default so fresh instances report "default".
+# Fields whose reported default is not a direct ``Settings`` class default.
 _DERIVED_DEFAULTS: dict[str, Any] = {
-    "smtp_security": (
-        SMTP_SECURITY_STARTTLS
-        if Settings.model_fields["smtp_use_tls"].get_default()
-        else SMTP_SECURITY_NONE
-    ),
-    # Not a ``Settings`` field at all: nothing but an organization delivers it.
+    # Not a ``Settings`` field: only an organization supplies it.
     "gcs_photo_credentials_json": "",
 }
 

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import {
   AtSign,
+  BellRing,
   CheckCheck,
   GitBranch,
   GitMerge,
@@ -35,6 +36,7 @@ const KIND_ICON: Record<NotificationKind, LucideIcon> = {
   lifecycle: Sunset,
   property_drift: Shapes,
   project_member_added: UserPlus,
+  owner_alert: BellRing,
 }
 
 /** Only an in-app path is followed; anything else opens the bell's owner nowhere. */

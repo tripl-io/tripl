@@ -555,7 +555,7 @@ The diff returns one entry per changed entity, each carrying `entity_type`, `kin
 
 To read what changed between two stored revisions of main as Markdown, call `GET /api/v1/projects/{slug}/revisions/{revision_id}/changelog?compare_to={older_revision_id}`. It answers the same comparison as `/diff` in a fixed order (renamed, deprecated, removed, added, changed) with `summary`, `items` and a ready-to-post `markdown`; free text such as descriptions is named but never quoted, and the Markdown escapes every name. Readers with read scope can call it.
 
-Names are not always unique: two events can share a type and name, and two relations can link the same two fields. Each branch copy records the `main` row it was made from, so the diff, the merge and a revert pair such rows one by one: each gets its own entry, and an entry's `entity_id` (the branch row, or the base row for a removal) tells them apart. Only on a branch opened before copies recorded their origin can a name still stand for several rows the server cannot tell apart; an entry for such a name carries a warning in `warnings` telling you to rename one of the events, or remove one of the relations, before changing either.
+Names are not always unique: two events can share a type and name, and two relations can link the same two fields. Each branch copy records the `main` row it was made from, so the diff, the merge and a revert pair such rows one by one: each gets its own entry, and an entry's `entity_id` (the branch row, or the base row for a removal) tells them apart. Branches opened before copies recorded their origin were linked during an upgrade, by likeness where several rows shared a name.
 
 Read the response's `renames` list before interpreting those entries. Entities are keyed by name, so a rename arrives split in two — a removal of the old name beside an addition of the new one — which reads as a deletion your agent never made. Each `renames` element (`entity_type`, `parent`, `removed_name`, `added_name`) names the two entries the merge will treat as **one** renamed row, keeping the entity's id and everything hanging off it. The pairing is stated by the server because it also depends on `main`, which the diff you are holding does not show.
 
@@ -649,7 +649,7 @@ On success the answer is `200` with `updated`, the branch, `applied` counts and 
 | `detail` | Meaning |
 |---|---|
 | `unresolved_conflicts` (with `conflicts`) | Some overlapping field has no choice yet. Resolve them and post again. |
-| `update_blocked` | One of the preview's `blockers`: `ambiguous` (main changed a row the branch holds twice under one name, on a branch cut before origin tracking; copy your changes to a new branch) or `identity_clash` (a row of main's and one of the branch's own would share a name or `source_name`; rename the branch's one). |
+| `update_blocked` | One of the preview's `blockers`: `identity_clash` (a row of main's and one of the branch's own would share a name or `source_name`; rename the branch's one). |
 | `main_moved` | Main changed after the preview that produced `expected_main_hash`, or an inline choice's `main_value_hash` no longer matches main's current value. Preview again and review the new changes. |
 | `incomplete_base_snapshot` | The branch predates complete merge baselines and cannot be updated. `updatable` is already `false` in the preview and in `/conflicts`. Copy your changes to a new branch. |
 | `update_constraint_violation` | The database refused a uniqueness rule the preview could not foresee. |
@@ -1315,9 +1315,9 @@ and `scope_type`. The CLI wraps both as `tripl verdicts summary` and
 
 ## Owner notifications {#owner-notifications}
 
-A rule can email the owners of what it matched, in addition to its destination.
-The switch is `notify_owners` (boolean, default `false`) on the alert rule —
-accepted by create
+A rule can notify the owners of what it matched through the notification centre,
+in addition to its destination. The switch is `notify_owners` (boolean, default
+`false`) on the alert rule — accepted by create
 (`POST /api/v1/projects/{slug}/alert-destinations/{destination_id}/rules`) and
 update (`PATCH …/rules/{rule_id}`), and returned on every rule response.
 
@@ -1325,43 +1325,26 @@ Owners of a matched item are the event type's owners on `main` (for an event,
 its type's owners; for an event type, its own; for any other scope about an
 event or event type — drift, release regression, lifecycle — that type's
 owners) plus, for a catalog metric, the metric's `owner_id`; project total and
-source freshness have none. Only owners who can currently see the project (a
-row, the organization's default access, or an owner or admin of the
-organization) and have an account email are emailed; an owner without access
-or without an email is neither notified nor listed. Each owner gets one plain-text email per rule delivery,
-sent after the rule's delivery is sent, through the project organization's email settings. The
-email uses the default item lines (the digest's lines for a digest), not the
-rule's custom template. A digest that batches several rules sends one email
-per rule delivery, so an owner of items in two of those rules can get two
-emails.
+source freshness have none. Only current project members are notified. After a
+delivery commits as `sent`, each owner receives at most one `owner_alert`
+notification listing up to ten plain-text sentences for the unmuted items they
+own that they do not already know about (deduplicated against notification
+centre alerts and other deliveries). Email follows each owner's personal
+`email_mode` preference.
 
 The delivery detail (`GET /api/v1/projects/{slug}/alert-deliveries/{delivery_id}`)
-carries the result as `owner_notifications`; the list route does not include
-it:
+carries the owners told about it as `owners_told` (names only, sorted by name);
+the list route does not include it:
 
 ```json
 [
-  {"user_id": "8f0c…", "name": "Anna", "email": "anna@example.com", "status": "sent", "error": null, "sent_at": "2026-09-25T18:04:11Z"},
-  {"user_id": "12ab…", "name": "Oleg", "email": "oleg@example.com", "status": "skipped", "error": "SMTP is not configured; owner email skipped.", "sent_at": null}
+  {"user_id": "8f0c…", "name": "Anna"},
+  {"user_id": "12ab…", "name": "Oleg"}
 ]
 ```
 
-`status` is one of:
-
-- `sent` — the email went out;
-- `failed` — the mail server rejected it (see `error`); other owners are still
-  attempted;
-- `skipped` — email was unavailable: no SMTP server or Default From address,
-  or a demo project;
-- `pending` — a short-lived in-progress claim while the send runs; a claim
-  older than 15 minutes is treated as abandoned and reclaimed.
-
-The list is empty when the rule does not notify owners or nothing matched had
-an owner. A `sent` owner is never emailed twice for the same delivery; a
-retried or re-run delivery re-attempts `skipped` and `failed` owners (and stale
-`pending` ones).
-
-Two editor-level routes send a one-off email to the current owners:
+Two editor-level routes ask the current owners to look now by writing `mention`
+notifications (actor = the caller):
 
 ```http
 POST /api/v1/projects/{slug}/alert-inbox/{correlation_group_id}/notify-owners
@@ -1381,24 +1364,21 @@ rule routed — and takes the signal key used by
 }
 ```
 
-Both return the owners they considered, with the same fields as above:
+Both return one entry per owner:
 
 ```json
 {
   "owners": [
-    {"user_id": "8f0c…", "name": "Anna", "email": "anna@example.com", "status": "sent", "error": null, "sent_at": "2026-09-27T09:12:40Z"},
-    {"user_id": "12ab…", "name": "Oleg", "email": "oleg@example.com", "status": "skipped", "error": "notified 4 minutes ago", "sent_at": null}
+    {"user_id": "8f0c…", "name": "Anna", "told": true, "reason": null},
+    {"user_id": "12ab…", "name": "Oleg", "told": false, "reason": "asked less than 10 minutes ago"}
   ]
 }
 ```
 
-A manual notify has a 10-minute cooldown per incident (or signal key) and
-owner: an owner notified by hand within the last 10 minutes is returned as
-`skipped` with an error such as `notified 4 minutes ago`. One request notifies
-at most 20 owners.
-
-Neither route depends on the rule's `notify_owners` setting. See
-[Notifying owners](../use/alerting.md#owner-notifications).
+When `told` is `false`, `reason` is one of `you are the one asking`,
+`muted notifications about this`, `asked less than 10 minutes ago`, or
+`no longer in the project`. Neither route depends on the rule's `notify_owners`
+setting. See [Notifying owners](../use/alerting.md#owner-notifications).
 
 ## Incident summaries {#incident-summaries}
 
@@ -2161,8 +2141,8 @@ Pass `next_cursor` back as `cursor` to get the next (older) page; it is
 |-------|---------|
 | `id` | notification id |
 | `project_id`, `project_slug`, `project_name` | the project it belongs to |
-| `kind` | `comment`, `reply`, `mention`, `open_question`, `signal`, `branch_review_requested`, `branch_approved`, `branch_merged` or `lifecycle` |
-| `entity_type`, `entity_id` | what it is about: `event`, `event_type`, `metric` or `branch`, and its id |
+| `kind` | `comment`, `reply`, `mention`, `open_question`, `signal`, `branch_review_requested`, `branch_approved`, `branch_merged`, `lifecycle`, `property_drift`, `project_member_added` or `owner_alert` |
+| `entity_type`, `entity_id` | what it is about: `event`, `event_type`, `metric`, `branch`, `doc` or `project`, and its id |
 | `title`, `body` | a short title and text |
 | `url` | the in-app path to open |
 | `actor` | who caused it, as `{"id", "name", "email"}`, or `null` (for example a signal, or a deleted user) |
@@ -2229,8 +2209,9 @@ PATCH /api/v1/me/notification-prefs
 ```
 
 `email_mode` is `off`, `instant`, `daily` (the default) or `weekly`;
-`mentions_email` (default `true`) controls email for mentions separately from
-`email_mode`. Both fields are optional in a `PATCH`. The response also carries
+`mentions_email` (default `true`) controls email for mentions and manual
+**Notify owners now** asks separately from `email_mode`. Both fields are
+optional in a `PATCH`. The response also carries
 `email_available`, which is `false` when none of your organizations can send
 mail (each uses its own SMTP settings, or the platform's it inherits):
 the preferences are kept, but nothing is emailed until SMTP is set up, and the
@@ -2274,13 +2255,13 @@ event's discussion home, so watching an event's copy on a plan branch returns
 the id of its main-plan twin. `reasons` lists why the subscription exists:
 `author`, `owner`, `commenter`, `reviewer` and/or `manual`. tripl adds the
 automatic reasons itself (event author on create, event type owners through the
-`event_type` subscription, the first comment on an event, branch author and
-reviewers).
+`event_type` subscription, catalog metric owners through the `metric`
+subscription, the first comment on an event, branch author and reviewers).
 
 A muted subscription stays in place: it still reads `watching: true` with
 `muted: true` and keeps its reasons, but produces no notifications except
-mentions, which always get through. `DELETE` removes the subscription
-entirely, muted or not.
+comment mentions. A **Notify owners now** ask is held back too. `DELETE`
+removes the subscription entirely, muted or not.
 
 Watching an event type brings the signals, lifecycle findings and open
 questions on its events, not their ordinary comments and replies. To follow an
@@ -2301,10 +2282,13 @@ mentioned user has muted the thread.
 |--------|------------|
 | `comment`, `reply` on an event | the event's watchers |
 | `comment`, `reply` on a branch | the branch's watchers |
-| `mention` | the mentioned members |
+| `mention` | the mentioned members, or owners asked via **Notify owners now** who have not muted it |
 | `open_question` | the event's author and its event type's owners |
 | `signal` | watchers of the event, event type or metric; a signal on an event also reaches its event type's watchers |
 | `lifecycle` | watchers of the event and of its event type |
+| `property_drift` | watchers of the event and of its event type |
+| `owner_alert` | owners of items matched by an alert rule with `notify_owners` enabled (unmuted, not already told) |
+| `project_member_added` | the user added to a project |
 | `branch_review_requested` | the requested reviewers |
 | `branch_approved`, `branch_merged` | the branch's author, its reviewers and its watchers |
 
@@ -2415,7 +2399,7 @@ than this parameter:
 | Key | Meaning |
 |-----|---------|
 | `used` | `true`: the calls were judged against the branch merged with main. `false`: against the branch as it stands, for the reason in `unavailable`. |
-| `unavailable` | `main` (the plan checked is main), `branch_ended` (the branch is merged or closed and is read as it ended), `no_base` or `incomplete_base` (the branch has no base, or one from before complete merge baselines, so main's changes since it opened cannot be told apart), `update_blocked` (main changed a row the branch holds more than once under one name, on a branch opened before origin ids). `null` when `used`. |
+| `unavailable` | `main` (the plan checked is main), `branch_ended` (the branch is merged or closed and is read as it ended), `no_base` or `incomplete_base` (the branch has no base, or one from before complete merge baselines, so main's changes since it opened cannot be told apart). `null` when `used`. |
 | `message` | The reason in words, or `null`. |
 | `behind_main` | `true` when main changed since the branch opened or was last updated from main. `null` when that is unknown (`main`, `branch_ended`, `no_base`). |
 | `main_hash` | A hash of main's plan the merge read. Two batches of one run that name different hashes were judged against different versions of main. |

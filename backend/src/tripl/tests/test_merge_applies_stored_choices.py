@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
@@ -21,7 +21,6 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
-from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.services.plan.plan_branch_conflicts import merge_refusals
@@ -500,42 +499,6 @@ async def test_a_photo_choice_lands_one_sides_canvas(client: AsyncClient, choice
     ]
 
 
-@pytest.mark.parametrize("choice", ["ours", "theirs"])
-@pytest.mark.parametrize("kind", ["edited_on_both", "deleted_on_main", "deleted_on_branch"])
-@pytest.mark.parametrize("entity_type", ["event", "relation"])
-async def test_a_branch_opened_before_origin_ids_lands_its_choices_too(
-    client: AsyncClient, entity_type: str, kind: str, choice: str
-) -> None:
-    slug = f"choice-no-origin-{entity_type}-{kind}-{choice}".replace("_", "-")
-    entity, branch_id, main_id, field = await _overlap(client, slug, entity_type, kind)
-    async with TestSessionLocal() as session:
-        for model in (Event, EventTypeRelation):
-            await session.execute(
-                update(model).where(model.branch_id == uuid.UUID(branch_id)).values(origin_id=None)
-            )
-        await session.execute(
-            update(PlanBranch)
-            .where(PlanBranch.id == uuid.UUID(branch_id))
-            .values(origin_ids_complete=False)
-        )
-        await session.commit()
-    await _choose(
-        client, slug, branch_id, entity_type, entity.choice_name, field_name=field, choice=choice
-    )
-    sides = {
-        "ours": await _snapshot(slug, main_id),
-        "theirs": await _snapshot(slug, branch_id),
-    }
-    promised = await _promised(slug, branch_id)
-
-    merged = await _merge(client, slug, branch_id)
-
-    assert merged.status_code == 200, merged.text
-    landed = await _snapshot(slug, main_id)
-    assert _content(landed) == _content(promised)
-    assert _content(entity.find(landed)) == _content(entity.find(sides[choice]))
-
-
 @pytest.mark.parametrize("by_update", [False, True])
 async def test_a_comment_written_on_main_since_the_cut_survives(
     client: AsyncClient, by_update: bool
@@ -644,7 +607,6 @@ def test_what_no_choice_settles_stays_refused_beside_settled_rows() -> None:
             base,
             main,
             branch,
-            origins_complete=True,
             resolutions={("event", "track.purchase", "description"): choice},
         )
         assert plan.unresolved == []

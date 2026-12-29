@@ -108,12 +108,12 @@ def test_both_sides_reordering_is_no_conflict_and_main_wins(entity_type: str) ->
     _reorder(main, entity_type, 2)
     _reorder(branch, entity_type, 3)
 
-    rows = detect_field_conflicts(base, main, branch, origins_complete=True)
+    rows = detect_field_conflicts(base, main, branch)
 
     assert [row for row in rows if row["field"] == "order"] == []
     assert _refused(base, main, branch) == []
     # "Update from main" copies main's position onto the branch.
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
     assert plan.unresolved == []
     assert _order_writes(plan, entity_type) == [2]
 
@@ -152,7 +152,7 @@ def test_production_twin_lists_seven_rows_and_no_order() -> None:
 
     rows = [
         row
-        for row in detect_field_conflicts(base, main, branch, origins_complete=True)
+        for row in detect_field_conflicts(base, main, branch)
         if row["name"] == "track.starting_place"
     ]
 
@@ -171,7 +171,7 @@ def test_production_twin_lists_seven_rows_and_no_order() -> None:
 
     resolutions = {("event", "track.starting_place", row["field"]): "theirs" for row in rows}
     resolutions[("event", "track.starting_place", "description")] = "ours"
-    plan = plan_three_way(base, main, branch, origins_complete=True, resolutions=resolutions)
+    plan = plan_three_way(base, main, branch, resolutions=resolutions)
     assert plan.unresolved == []
     [write] = [
         op
@@ -191,7 +191,7 @@ def test_added_on_both_marks_the_twin_and_not_an_empty_base_value() -> None:
     branch["events"][0]["owner_id"] = "user-branch"
 
     response = conflicts_response(
-        detect_field_conflicts(base, main, branch, origins_complete=True),
+        detect_field_conflicts(base, main, branch),
         {},
         behind=True,
         merge_blocked=True,
@@ -206,9 +206,9 @@ def test_twins_differing_only_in_order_are_one_event_in_main_s_place() -> None:
     main["events"].append(_event("ev-2", "signup", order=20))
     branch["events"].append(_event("b-ev-2", "signup", order=10))
 
-    assert detect_field_conflicts(base, main, branch, origins_complete=True) == []
+    assert detect_field_conflicts(base, main, branch) == []
     assert _refused(base, main, branch) == []
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
     assert _order_writes(plan, "event") == [20]
 
 
@@ -218,14 +218,14 @@ def test_a_one_sided_move_still_lands() -> None:
 
     # Branch only: the update leaves the branch's position alone, the merge
     # has nothing to refuse.
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
     assert _order_writes(plan, "event") == []
     assert _refused(base, main, branch) == []
 
     # Main only: the update brings main's, and it counts as main's change.
     base, main, branch = _sides()
     main["events"][0]["order"] = 9
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
     assert _order_writes(plan, "event") == [9]
     assert plan.main_changes["event"]["changed"] == 1
 
@@ -236,7 +236,7 @@ def test_a_reorder_against_a_deletion_still_asks() -> None:
     main["events"] = []
     branch["events"][0]["order"] = 5
 
-    rows = detect_field_conflicts(base, main, branch, origins_complete=True)
+    rows = detect_field_conflicts(base, main, branch)
 
     assert [(row["name"], row["field"]) for row in rows] == [("track.purchase", PRESENCE_FIELD)]
     assert _refused(base, main, branch)

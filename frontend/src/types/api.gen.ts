@@ -1500,12 +1500,11 @@ export interface paths {
         put?: never;
         /**
          * Notify Alert Inbox Owners
-         * @description Email owners of this incident's event type or metric once.
+         * @description Ask the owners to look, now.
          *
-         *     Requires editor access. Returns one entry per owner, at most 20, or an empty
-         *     list when there are no owners. ``skipped`` and ``failed`` owners are entries,
-         *     not errors. An owner already emailed this way about this incident in the last
-         *     10 minutes is skipped.
+         *     Requires editor access. Writes a ``mention`` notification for each owner of
+         *     the incident's event type or metric who has not muted it and was not asked
+         *     about this incident in the last 10 minutes.
          */
         post: operations["notify_alert_inbox_owners_api_v1_projects__slug__alert_inbox__correlation_group_id__notify_owners_post"];
         delete?: never;
@@ -5561,12 +5560,11 @@ export interface paths {
         put?: never;
         /**
          * Notify Signal Owners
-         * @description Email the owners of a signal's event type or metric now (editor required).
+         * @description Ask the owners to look, now.
          *
-         *     Meant for a signal that no alert rule routed to an incident. Returns one status entry
-         *     per owner, up to 20, or an empty list when there are no owners. An owner already
-         *     emailed about this signal in the last 10 minutes is ``skipped``.
-         *     Returns 404 for an unknown signal.
+         *     Requires editor access. Writes a ``mention`` notification for each owner of
+         *     the signal's event type or metric who has not muted it and was not asked
+         *     about this signal in the last 10 minutes. Returns 404 for an unknown signal.
          */
         post: operations["notify_signal_owners_api_v1_projects__slug__signals_notify_owners_post"];
         delete?: never;
@@ -6160,8 +6158,8 @@ export interface components {
             items: components["schemas"]["AlertDeliveryItemResponse"][];
             /** Matched Count */
             matched_count: number;
-            /** Owner Notifications */
-            owner_notifications?: components["schemas"]["AlertOwnerNotificationResponse"][];
+            /** Owners Told */
+            owners_told?: components["schemas"]["AlertOwnerRef"][];
             /** Payload Snapshot */
             payload_snapshot: {
                 [key: string]: unknown;
@@ -6852,37 +6850,11 @@ export interface components {
          */
         AlertMessageFormat: "plain" | "slack_mrkdwn" | "telegram_html" | "telegram_markdownv2";
         /**
-         * AlertOwnerNotificationResponse
-         * @description One owner email: who, where to, and what became of it.
-         *
-         *     ``user_id`` is NULL once the user was deleted; the address stays on record.
-         *     ``pending`` is a short-lived claim a worker holds while it sends.
-         */
-        AlertOwnerNotificationResponse: {
-            /** Email */
-            email: string;
-            /** Error */
-            error?: string | null;
-            /** Name */
-            name: string | null;
-            /** Sent At */
-            sent_at?: string | null;
-            status: components["schemas"]["AlertOwnerNotificationStatus"];
-            /** User Id */
-            user_id: string | null;
-        };
-        /**
-         * AlertOwnerNotificationStatus
-         * @enum {string}
-         */
-        AlertOwnerNotificationStatus: "pending" | "sent" | "failed" | "skipped";
-        /**
          * AlertOwnerRef
          * @description An owner of the affected event type or catalog metric, for display.
          *
-         *     Only current project members with an email address are listed — exactly the
-         *     people "Notify owners" would email. ``name`` falls back to the local part of
-         *     the address, never to the whole address.
+         *     Only current project members are listed. ``name`` falls back to the local
+         *     part of the address, never to the whole address.
          */
         AlertOwnerRef: {
             /** Name */
@@ -7712,6 +7684,23 @@ export interface components {
             sigma_threshold: number;
             /** Versions */
             versions: components["schemas"]["AppVersionInfo"][];
+        };
+        /**
+         * AskedOwner
+         * @description Result of asking one owner to look at an incident or signal.
+         */
+        AskedOwner: {
+            /** Name */
+            name: string;
+            /** Reason */
+            reason?: string | null;
+            /** Told */
+            told: boolean;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
         };
         /**
          * AthenaSettings
@@ -14372,7 +14361,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "comment" | "reply" | "mention" | "open_question" | "signal" | "branch_review_requested" | "branch_approved" | "branch_merged" | "lifecycle" | "property_drift" | "project_member_added";
+            kind: "comment" | "reply" | "mention" | "open_question" | "signal" | "branch_review_requested" | "branch_approved" | "branch_merged" | "lifecycle" | "property_drift" | "project_member_added" | "owner_alert";
             /**
              * Project Id
              * Format: uuid
@@ -14391,11 +14380,11 @@ export interface components {
         };
         /**
          * NotifyOwnersResponse
-         * @description What a manual "Notify owners" did: one row per owner it tried.
+         * @description What a manual "Notify owners" did: one row per owner.
          */
         NotifyOwnersResponse: {
             /** Owners */
-            owners?: components["schemas"]["AlertOwnerNotificationResponse"][];
+            owners?: components["schemas"]["AskedOwner"][];
         };
         /** ObservabilitySettings */
         ObservabilitySettings: {
@@ -15452,8 +15441,7 @@ export interface components {
          *
          *     When ``used`` is false, the plan was read as it stands and ``unavailable`` says
          *     why: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or
-         *     ``incomplete_base`` (no usable base to compare with main), ``update_blocked``
-         *     (main changed or refers to a row whose name several branch rows share).
+         *     ``incomplete_base`` (no usable base to compare with main).
          *     ``behind_main``: main changed since the branch's base; ``None`` if unknown.
          */
         PlanMergedWithMain: {
@@ -15466,7 +15454,7 @@ export interface components {
             /** Message */
             message?: string | null;
             /** Unavailable */
-            unavailable?: ("main" | "branch_ended" | "no_base" | "incomplete_base" | "update_blocked") | null;
+            unavailable?: ("main" | "branch_ended" | "no_base" | "incomplete_base") | null;
             /** Used */
             used: boolean;
         };
@@ -19263,8 +19251,7 @@ export interface components {
          * @description Reason an update from main cannot run, whatever choices are made.
          *
          *     ``incomplete_base_snapshot``: the branch's base is too old to compare with main.
-         *     ``ambiguous``: main changed or refers to a row whose name several rows on this
-         *     branch share. ``identity_clash``: a row from main and one the branch added or
+         *     ``identity_clash``: a row from main and one the branch added or
          *     renamed would share a name or ``source_name``; rename the branch's row.
          */
         UpdateBlocker: {
@@ -19274,7 +19261,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "incomplete_base_snapshot" | "ambiguous" | "identity_clash";
+            kind: "incomplete_base_snapshot" | "identity_clash";
             /** Message */
             message: string;
             /** Name */

@@ -41,7 +41,6 @@ UNAVAILABLE_MAIN = "main"
 UNAVAILABLE_BRANCH_ENDED = "branch_ended"
 UNAVAILABLE_NO_BASE = "no_base"
 UNAVAILABLE_INCOMPLETE_BASE = "incomplete_base"
-UNAVAILABLE_UPDATE_BLOCKED = "update_blocked"
 
 _MESSAGES = {
     UNAVAILABLE_MAIN: "The plan checked is main; there is nothing to merge.",
@@ -97,8 +96,8 @@ class MergedPlan:
     """The merged plan, or why the branch is checked as it stands.
 
     ``payload`` is None when there is no merged plan: ``unavailable`` names why
-    (``main``, ``branch_ended``, ``no_base``, ``incomplete_base``,
-    ``update_blocked``) and ``message`` says it in words.
+    (``main``, ``branch_ended``, ``no_base``, ``incomplete_base``) and
+    ``message`` says it in words.
     """
 
     payload: dict[str, Any] | None
@@ -251,7 +250,6 @@ async def merged_plan(
         branch = await reader.get(PlanBranch, branch_id, populate_existing=True)
         if branch is None or branch.status not in _DIFF_COUNTED_STATUSES:
             return _unavailable(UNAVAILABLE_BRANCH_ENDED)
-        origins_complete = bool(branch.origin_ids_complete)
         sides = await read_sides(reader, project_id, branch, main_branch_id)
         base = sides.base
         if base is None:
@@ -265,7 +263,6 @@ async def merged_plan(
                 base,
                 sides.main,
                 sides.branch,
-                origins_complete=origins_complete,
                 resolutions=stored,
                 default_choice="theirs",
             )
@@ -274,16 +271,9 @@ async def merged_plan(
     three, stored = await asyncio.to_thread(lambda: settle(plan({}), plan, made))
 
     behind = await asyncio.to_thread(_behind, three, base, sides.main)
-    ambiguous = [blocker for blocker in three.blockers if blocker.get("kind") != "identity_clash"]
-    if ambiguous:
-        # A change of main's the branch's pairing cannot place: there is no
-        # telling which of the branch's namesakes it belongs to.
-        return _unavailable(
-            UNAVAILABLE_UPDATE_BLOCKED, behind=behind, message=str(ambiguous[0]["message"])
-        )
 
     def build() -> tuple[dict[str, Any], str]:
-        merged = apply_ops(sides.branch, sides.main, three.ops, origins_complete=origins_complete)
+        merged = apply_ops(sides.branch, sides.main, three.ops)
         return merge_statuses(merged, sides.main), plan_snapshot_hash(sides.main)
 
     payload, main_hash = await asyncio.to_thread(build)

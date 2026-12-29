@@ -108,13 +108,6 @@ logger = logging.getLogger(__name__)
 
 DIGEST_WINDOW_DAYS = 7
 
-# Cap on the events the daily sunset alert names; ``Count:`` is always the full
-# ``COUNT(*)``. 50 lines of ``String(500)`` names stay under 29k characters, below
-# Slack's 40,000 limit. With a higher cap ``outbound.channels._fit_slack_text``
-# can cut the list and the tail that says how many events are not shown.
-# Escaping can still grow a message past the limit, and that function shortens it.
-_SUNSET_ALERT_MAX_EVENTS = 50
-
 _AI_EXPLANATION_MAX_ITEMS = 10
 
 # A digest is one delivery covering a whole window, so the immediate path's cap
@@ -1180,9 +1173,9 @@ def _build_plan_digest_message(
 def _sunset_overdue_scope(project_id: uuid.UUID, now: datetime) -> tuple[ColumnElement[bool], ...]:
     """Filter clauses for open ``sunset_overdue`` findings joined to their event.
 
-    Shared by the weekly digest and daily sunset alert so both match
-    ``tasks.lifecycle``. No branch filter is needed because lifecycle sweeps
-    only main-branch events; event clauses hide rows retired since the sweep.
+    Used by the weekly digest to match ``tasks.lifecycle``. No branch filter is
+    needed because lifecycle sweeps only main-branch events; event clauses hide
+    rows retired since the sweep.
     """
     return (
         LifecycleFinding.project_id == project_id,
@@ -1193,47 +1186,3 @@ def _sunset_overdue_scope(project_id: uuid.UUID, now: datetime) -> tuple[ColumnE
         Event.sunset_at.is_not(None),
         Event.sunset_at <= now,
     )
-
-
-def _build_sunset_alert_message(
-    session: Session,
-    *,
-    project: Project,
-    now: datetime,
-) -> str | None:
-    """Build the daily plaintext alert for overdue deprecated events, or ``None``.
-
-    ``Count:`` reports the full ``COUNT(*)`` matching ``_sunset_overdue_scope``
-    (matching the weekly digest), while named lines cap at
-    ``_SUNSET_ALERT_MAX_EVENTS`` with a truncation tail when exceeded.
-    """
-    overdue_scope = _sunset_overdue_scope(project.id, now)
-    total = session.execute(
-        select(func.count(LifecycleFinding.id)).where(*overdue_scope)
-    ).scalar_one()
-
-    if not total:
-        return None
-
-    overdue_events = session.execute(
-        select(Event.name, Event.sunset_at, LifecycleFinding.volume_24h)
-        .where(*overdue_scope)
-        .order_by(Event.name, Event.id)
-        .limit(_SUNSET_ALERT_MAX_EVENTS)
-    ).all()
-
-    lines = [
-        f"Deprecated events still receiving data after sunset — {project.name}",
-        f"Count: {total}",
-        "",
-    ]
-    for name, sunset_at, volume_24h in overdue_events:
-        received = "" if volume_24h is None else f", {volume_24h:,} events in the last 24 hours"
-        lines.append(f"- {name} (sunset {sunset_at:%Y-%m-%d}{received})")
-    not_shown = total - len(overdue_events)
-    if not_shown:
-        lines.append(
-            f"… and {not_shown} more not shown "
-            f"(this list is the first {len(overdue_events)} by name)"
-        )
-    return "\n".join(lines)

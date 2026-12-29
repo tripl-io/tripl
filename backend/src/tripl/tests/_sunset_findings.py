@@ -1,10 +1,9 @@
 """Seed the row the daily sunset watch writes for an overdue deprecated event.
 
-Not a test module. The daily sunset alert and the weekly digest's "Deprecated
-events still receiving data" counter read the sunset watch's open
-``sunset_overdue`` findings (``alerts_messages._sunset_overdue_scope``), so a
-test that wants either message to name an event seeds the finding the sweep
-(``tasks.lifecycle.compute_lifecycle_findings``) would have written for it.
+Not a test module. The weekly digest's "Deprecated events still receiving data"
+counter reads the sunset watch's open ``sunset_overdue`` findings
+(``alerts_messages._sunset_overdue_scope``), so tests seed the finding the sweep
+(``tasks.lifecycle.compute_lifecycle_findings``) writes for it.
 """
 
 from __future__ import annotations

@@ -38,8 +38,7 @@ A policy has a name, up to **10 steps** and a repeat count.
   - an organization **group**, each of its members emailed.
 
   Members and groups are emailed through the organization's email relay, from
-  its default From address, the way [owners are
-  notified](../use/alerting.md#owner-notifications). Without a relay these steps
+  its default From address. Without a relay these steps
   are recorded as skipped, with the reason.
 - **Repeat** (0 to 5) runs the whole list again that many more times. The next
   pass starts after the last step: with steps at 5 and 15 minutes and one

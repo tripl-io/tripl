@@ -331,7 +331,11 @@ def reconcile_schedules(
     *,
     now: datetime,
 ) -> None:
-    """Ensure ``worker_schedules`` matches the registered schedule definitions."""
+    """Ensure ``worker_schedules`` matches the registered schedule definitions.
+
+    A queued job of an unregistered schedule goes with it: its task may be
+    unregistered too, and a job no worker can claim would stay queued forever.
+    """
     existing = {row.name: row for row in session.scalars(select(WorkerScheduleRow)).all()}
     for name, entry in schedules.items():
         row = existing.get(name)
@@ -351,6 +355,15 @@ def reconcile_schedules(
     stale_names = set(existing) - set(schedules)
     if stale_names:
         session.execute(delete(WorkerScheduleRow).where(WorkerScheduleRow.name.in_(stale_names)))
+    # Not limited to ``stale_names``: a lost lease can requeue such a job after
+    # its schedule row is gone.
+    session.execute(
+        delete(WorkerJob).where(
+            WorkerJob.status == JOB_STATUS_QUEUED,
+            WorkerJob.schedule_id.is_not(None),
+            WorkerJob.schedule_id.not_in(schedules),
+        )
+    )
     session.commit()
 
 

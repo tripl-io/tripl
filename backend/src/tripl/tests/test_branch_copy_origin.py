@@ -570,10 +570,7 @@ def test_pair_rows_places_by_id_then_by_the_only_row_under_a_key() -> None:
     assert [n["id"] for n in pairing.added] == ["z"]
 
 
-@pytest.mark.parametrize("complete", [False, True])
-def test_pair_rows_leaves_several_unplaced_namesakes_ambiguous_unless_origins_are_complete(
-    complete: bool,
-) -> None:
+def test_pair_rows_treats_several_unplaced_namesakes_as_removed_and_added() -> None:
     old = [{"id": "a", "k": "dup"}, {"id": "b", "k": "dup"}]
     new = [{"id": "x", "k": "dup"}]
     pairing = pair_rows(
@@ -583,16 +580,11 @@ def test_pair_rows_leaves_several_unplaced_namesakes_ambiguous_unless_origins_ar
         key_of_new=lambda item: item["k"],
         id_of_old=lambda item: item["id"],
         ref_of_new=lambda item: item.get("origin_id") or item["id"],
-        unplaced_are_new=complete,
     )
-    if complete:
-        assert ([o["id"] for o in pairing.removed], [n["id"] for n in pairing.added]) == (
-            ["a", "b"],
-            ["x"],
-        )
-        assert pairing.ambiguous == {}
-    else:
-        assert list(pairing.ambiguous) == ["dup"]
+    assert ([o["id"] for o in pairing.removed], [n["id"] for n in pairing.added]) == (
+        ["a", "b"],
+        ["x"],
+    )
 
 
 async def _add_a_twin_of_the_copy(

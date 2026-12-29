@@ -52,9 +52,7 @@ class Landing:
         }
 
 
-def plan_merge(
-    base: Snapshot, main: Snapshot, branch: Snapshot, *, origins_complete: bool
-) -> Landing:
+def plan_merge(base: Snapshot, main: Snapshot, branch: Snapshot) -> Landing:
     """The ops that carry the branch onto main.
 
     In a write ``Op.branch`` is main's row, the one written to, and ``Op.main``
@@ -73,15 +71,7 @@ def plan_merge(
         return _retokened(row, final_names.branch) if entity_type == "event" else row
 
     for entity_type in ENTITY_TYPES:
-        slots = build_slots(
-            entity_type,
-            base,
-            main,
-            branch,
-            origins_complete=origins_complete,
-            blockers=[],
-            last_namesake=True,
-        )
+        slots = build_slots(entity_type, base, main, branch)
         if entity_type == "event":
             slots = _pair_by_identity(slots, main)
         landing.slots[entity_type] = slots

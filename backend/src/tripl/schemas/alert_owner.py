@@ -5,42 +5,29 @@ Kept in its own module so ``schemas/alerting.py`` and
 """
 
 import uuid
-from datetime import datetime
 
 from pydantic import BaseModel, Field
-
-from tripl.models.alert_owner_notification import AlertOwnerNotificationStatus
 
 
 class AlertOwnerRef(BaseModel):
     """An owner of the affected event type or catalog metric, for display.
 
-    Only current project members with an email address are listed — exactly the
-    people "Notify owners" would email. ``name`` falls back to the local part of
-    the address, never to the whole address.
+    Only current project members are listed. ``name`` falls back to the local
+    part of the address, never to the whole address.
     """
 
     user_id: uuid.UUID
     name: str
 
 
-class AlertOwnerNotificationResponse(BaseModel):
-    """One owner email: who, where to, and what became of it.
+class AskedOwner(AlertOwnerRef):
+    """Result of asking one owner to look at an incident or signal."""
 
-    ``user_id`` is NULL once the user was deleted; the address stays on record.
-    ``pending`` is a short-lived claim a worker holds while it sends.
-    """
-
-    user_id: uuid.UUID | None
-    name: str | None
-    email: str
-    status: AlertOwnerNotificationStatus
-    # Why a ``failed`` / ``skipped`` row did not send.
-    error: str | None = None
-    sent_at: datetime | None = None
+    told: bool
+    reason: str | None = None
 
 
 class NotifyOwnersResponse(BaseModel):
-    """What a manual "Notify owners" did: one row per owner it tried."""
+    """What a manual "Notify owners" did: one row per owner."""
 
-    owners: list[AlertOwnerNotificationResponse] = Field(default_factory=list)
+    owners: list[AskedOwner] = Field(default_factory=list)

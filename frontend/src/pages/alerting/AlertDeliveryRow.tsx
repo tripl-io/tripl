@@ -26,11 +26,6 @@ import { ChannelGlyph, channelLabel } from "./channelMeta"
 import { alertDeliveryKey } from "@/lib/queryKeys"
 import { watchRetriedDelivery, type RetryWatchOptions } from "./retryWatch"
 import { useDemoScenarioActions } from "@/demo/demoScenarioContext"
-import {
-  ownerNotificationStatusLabel,
-  ownerNotificationTone,
-  ownerNotificationWho,
-} from "./ownerNotifications"
 import { recurrenceNote, rescoreNote } from "./deliveredItemNotes"
 
 /**
@@ -742,31 +737,10 @@ export function AlertDeliveryRow({
                   </Table>
                 </div>
               )}
-              {/* Owners this delivery's rule emailed besides its destination
-                  (F07, #260): who, at which address, and whether it went. */}
-              {!!detail.owner_notifications?.length && (
-                <div className="rounded-lg border p-3" data-testid="owner-notifications">
-                  <div className="mb-1.5 text-caption font-medium text-fg-tertiary">
-                    Owners notified by email
-                  </div>
-                  <ul className="m-0 grid list-none gap-1 p-0 text-body-sm">
-                    {detail.owner_notifications.map(row => (
-                      <li
-                        key={`${row.user_id ?? ""}:${row.email}`}
-                        className="flex flex-wrap items-center gap-2"
-                      >
-                        <span className="font-medium">{ownerNotificationWho(row)}</span>
-                        {row.name && <span className="text-fg-tertiary">{row.email}</span>}
-                        <Chip tone={ownerNotificationTone(row.status)} variant="outline">
-                          {ownerNotificationStatusLabel(row.status)}
-                        </Chip>
-                        {(row.status === "failed" || row.status === "skipped") && row.error && (
-                          <span className="break-words text-fg-tertiary">{row.error}</span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+              {!!detail.owners_told?.length && (
+                <p className="text-body-sm text-fg-secondary" data-testid="owners-told">
+                  Owners told: {detail.owners_told.map(owner => owner.name).join(', ')}
+                </p>
               )}
               {/* The message exactly as the channel received it. It used to be
                   the "preview" cell in the row above, where 87 visible

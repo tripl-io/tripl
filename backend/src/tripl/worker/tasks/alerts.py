@@ -50,6 +50,7 @@ from tripl.outbound.pagerduty import (
 )
 from tripl.outbound.smtp import EmailConfig, email_sender_for
 from tripl.outbound.teams import build_teams_card_message, send_teams_message
+from tripl.services.alerting import owner_notices
 from tripl.services.alerting.guards import (
     SendRefusedError,
     assert_destination_enabled,
@@ -64,12 +65,8 @@ from tripl.services.orgs.active_org_scope import project_in_active_org
 from tripl.services.settings import app_settings_service
 from tripl.worker.exceptions import RetryTask
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks import alert_owner_notify
 from tripl.worker.tasks._errors import is_transient_send_error
-from tripl.worker.tasks.alerts_digest import (
-    check_deprecated_sunset_events,
-    send_weekly_plan_digest,
-)
+from tripl.worker.tasks.alerts_digest import send_weekly_plan_digest
 from tripl.worker.tasks.alerts_messages import (
     _build_ai_explanation,
     _build_email_subject,
@@ -98,7 +95,6 @@ _NEVER_RETRIED_CHANNELS = frozenset(
 # ``tripl.worker.tasks.alerts.*`` names. Without the import above,
 # ``COMMUNITY_SCHEDULES`` points at tasks no worker knows.
 __all__ = [
-    "check_deprecated_sunset_events",
     "resolve_pagerduty_incidents",
     "send_alert_delivery",
     "send_weekly_plan_digest",
@@ -396,25 +392,6 @@ def _report_finished(session: Session, delivery: AlertDelivery) -> None:
         )
 
 
-def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
-    """Queue owner notifications for a committed sent delivery; never raises.
-
-    Called after committing ``sent`` and on ``already_sent`` re-runs so a crash
-    before queueing still notifies owners. Skips demo projects and rules with
-    ``notify_owners`` disabled; must never raise into the send error handler.
-    """
-    try:
-        rule = session.get(AlertRule, delivery.rule_id)
-        if rule is None or not rule.notify_owners:
-            return
-        project = session.get(Project, delivery.project_id)
-        if project is not None and project.is_demo:
-            return
-        alert_owner_notify.enqueue_owner_notifications(str(delivery.id))
-    except Exception:  # the delivery is sent; the follow-up is best effort
-        logger.exception("Could not queue the owner follow-up for delivery %s", delivery.id)
-
-
 @worker_task(SEND_ALERT_DELIVERY, bind=True)
 def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  # noqa: C901, PLR0915
     """Render and send a single alert delivery to its configured destination."""
@@ -435,8 +412,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         # committed as sent, treat the re-run as a no-op so we don't re-send the
         # message or create a duplicate ticket.
         if delivery.status == AlertDeliveryStatus.sent.value:
-            # Enqueue owner follow-up in case the prior run died before queueing it.
-            _enqueue_owner_followup(session, delivery)
+            owner_notices.tell_owners(session, delivery.id)
             return {"status": "already_sent", "delivery_id": delivery_id}
 
         if not _claim_delivery(session, delivery, now=datetime.now(UTC)):
@@ -932,9 +908,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         _finish_sent(session, delivery, now=datetime.now(UTC))
         session.commit()
         _report_finished(session, delivery)
-        # Queue owner follow-up only after committing ``sent`` so failed
-        # deliveries never email owners; helper skips demos and never raises.
-        _enqueue_owner_followup(session, delivery)
+        owner_notices.tell_owners(session, delivery.id)
         return {"status": "sent", "delivery_id": delivery_id}
     except Exception as exc:
         if isinstance(exc, SimulatedDemoSinkFailure):

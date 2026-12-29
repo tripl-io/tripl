@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,7 +21,6 @@ from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
-from tripl.models.alert_owner_notification import AlertOwnerNotification
 from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
@@ -128,9 +128,23 @@ class _World:
         }
 
 
+# The migration under test updates this table, which the models no longer hold.
+_owner_notifications = sa.Table(
+    "alert_owner_notifications",
+    sa.MetaData(),
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("project_id", sa.Uuid(), nullable=False),
+    sa.Column("correlation_group_id", sa.Uuid(), nullable=True),
+    sa.Column("target_key", sa.String(512), nullable=True),
+    sa.Column("email", sa.String(320), nullable=False),
+    sa.Column("source", sa.String(16), nullable=False),
+)
+
+
 @pytest.fixture(params=["slack"])
 def world(request: pytest.FixtureRequest, sync_session: Session) -> _World:
     session = sync_session
+    _owner_notifications.create(session.connection(), checkfirst=True)
     project = Project(id=uuid.uuid4(), name="Shop", slug=f"shop-{uuid.uuid4().hex[:6]}")
     source = DataSource(
         id=uuid.uuid4(),
@@ -186,14 +200,6 @@ def test_everything_keyed_by_an_incident_moves_to_the_new_id(world: _World) -> N
                 expected_count=95,
                 correlation_group_id=old,
             ),
-            AlertOwnerNotification(
-                id=uuid.uuid4(),
-                project_id=world.project.id,
-                correlation_group_id=old,
-                target_key=f"incident:{old}",
-                email="a@example.com",
-                source="manual",
-            ),
             IncidentSummary(
                 id=uuid.uuid4(),
                 project_id=world.project.id,
@@ -204,6 +210,16 @@ def test_everything_keyed_by_an_incident_moves_to_the_new_id(world: _World) -> N
             ),
         ]
     )
+    world.session.execute(
+        _owner_notifications.insert().values(
+            id=uuid.uuid4(),
+            project_id=world.project.id,
+            correlation_group_id=old,
+            target_key=f"incident:{old}",
+            email="a@example.com",
+            source="manual",
+        )
+    )
 
     _rekey(world.session)
 
@@ -211,8 +227,10 @@ def test_everything_keyed_by_an_incident_moves_to_the_new_id(world: _World) -> N
     assert item.details_path == f"https://t.example/alerting/x?item=y&incident={new}"
     assert world.decisions() == {new: "muted"}
     assert world.session.scalars(select(AlertPendingItem.correlation_group_id)).all() == [new]
-    [notification] = world.session.scalars(select(AlertOwnerNotification))
-    assert (notification.correlation_group_id, notification.target_key) == (new, f"incident:{new}")
+    [notification] = world.session.execute(
+        select(_owner_notifications.c.correlation_group_id, _owner_notifications.c.target_key)
+    ).all()
+    assert tuple(notification) == (new, f"incident:{new}")
     assert world.session.scalars(select(IncidentSummary)).all() == []
     assert world.session.scalars(select(WorkerJob)).all() == []
 

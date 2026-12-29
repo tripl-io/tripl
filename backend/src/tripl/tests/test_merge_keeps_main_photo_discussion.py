@@ -58,7 +58,6 @@ def _drop_comments(branch: Snapshot) -> None:
     branch["events"][0]["photos"][0]["comments"] = []
 
 
-@pytest.mark.parametrize("origins_complete", [True, False])
 @pytest.mark.parametrize(
     ("photos", "edit", "threads"),
     [
@@ -77,16 +76,13 @@ def test_the_new_base_has_a_thread_only_for_photos_the_branch_held(
     photos: list[Snapshot],
     edit: Callable[[Snapshot], None],
     threads: list[list[str]],
-    origins_complete: bool,
 ) -> None:
     base, main, branch = _sides()
     for side in (base, main, branch):
         side["events"][0]["photos"] = copy.deepcopy(photos)
     main["events"][0]["photos"][0]["comments"] += _photo(0, "since the cut")["comments"]
-    if not origins_complete:
-        del branch["events"][0]["origin_id"]
     edit(branch)
-    slots = build_slots("event", base, main, branch, origins_complete=origins_complete, blockers=[])
+    slots = build_slots("event", base, main, branch)
 
     [event] = with_discussion_of(main, slots)["events"]
 

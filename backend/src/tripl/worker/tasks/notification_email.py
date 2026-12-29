@@ -33,6 +33,7 @@ from tripl.models.user_notification_prefs import (
     EmailMode,
     UserNotificationPrefs,
 )
+from tripl.outbound import smtp
 from tripl.outbound.smtp import EmailConfig
 from tripl.services.alerting import alert_owner_routing
 from tripl.services.orgs.active_org_scope import project_in_active_org
@@ -142,8 +143,8 @@ class _OrgSenders:
         if org_id not in self._by_org:
             email_config = app_settings_service.get_email_config_sync(self._session, org_id=org_id)
             try:
-                from_address = alert_owner_routing.owner_email_sender(email_config)
-            except alert_owner_routing.OwnerEmailUnavailable:
+                from_address = smtp.default_sender(email_config)
+            except smtp.SenderUnavailable:
                 self._by_org[org_id] = None
             else:
                 self._by_org[org_id] = (email_config, from_address)
@@ -203,10 +204,10 @@ def _deliver(
             continue
         subject, body = _render(rows_to_send, base_url=base_url, digest=digest)
         try:
-            alert_owner_routing.send_owner_email(
-                email_config,
+            smtp.send(
+                relay=email_config,
                 from_address=from_address,
-                recipient=rows_to_send[0].email,
+                recipients=[rows_to_send[0].email],
                 subject=subject,
                 body=body,
             )
@@ -370,8 +371,10 @@ def _link(base_url: str, path: str) -> str | None:
 
 def _item_lines(row: _Row, base_url: str) -> list[str]:
     lines = [f"- {_single_line(row.title)}"]
-    if row.body.strip():
-        lines.append(f"  {_single_line(row.body)}")
+    for line in row.body.splitlines():
+        stripped = line.strip()
+        if stripped:
+            lines.append(f"  {stripped}")
     link = _link(base_url, row.url)
     if link:
         lines.append(f"  {link}")

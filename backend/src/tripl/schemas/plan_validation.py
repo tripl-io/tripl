@@ -86,9 +86,7 @@ class PlanValidationSummary(BaseModel):
     errors: int = 0
 
 
-PlanMergeUnavailable = Literal[
-    "main", "branch_ended", "no_base", "incomplete_base", "update_blocked"
-]
+PlanMergeUnavailable = Literal["main", "branch_ended", "no_base", "incomplete_base"]
 
 
 class PlanMergeConflict(BaseModel):
@@ -127,8 +125,7 @@ class PlanMergedWithMain(BaseModel):
 
     When ``used`` is false, the plan was read as it stands and ``unavailable`` says
     why: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or
-    ``incomplete_base`` (no usable base to compare with main), ``update_blocked``
-    (main changed or refers to a row whose name several branch rows share).
+    ``incomplete_base`` (no usable base to compare with main).
     ``behind_main``: main changed since the branch's base; ``None`` if unknown.
     """
 

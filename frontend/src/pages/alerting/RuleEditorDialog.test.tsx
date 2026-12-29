@@ -492,16 +492,16 @@ describe('RuleEditorDialog — Lifecycle toggle (#258)', () => {
   })
 })
 
-describe('RuleEditorDialog — notify owners (F07, #260)', () => {
+describe('RuleEditorDialog — notify owners', () => {
   it('offers the toggle off by default, explains it, and submits it', () => {
     const onSubmit = vi.fn()
     renderDialog({ onSubmit })
 
     const toggle = screen.getByRole('checkbox', {
-      name: 'Email the owners of affected events and metrics',
+      name: 'Notify the owners of affected events and metrics',
     })
     expect(toggle).not.toBeChecked()
-    expect(toggle).toHaveAccessibleDescription(/one email per delivery/)
+    expect(toggle).toHaveAccessibleDescription(/one notification per delivery/)
     fireEvent.click(toggle)
     expect(toggle).toBeChecked()
 

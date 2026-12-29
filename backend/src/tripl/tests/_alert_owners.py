@@ -1,4 +1,4 @@
-"""Event owners, their mail and the alerts routed to them."""
+"""Shared fixtures for owner-routing tests."""
 
 from __future__ import annotations
 
@@ -10,11 +10,9 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.config import SMTP_SECURITY_STARTTLS
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
-from tripl.models.alert_owner_notification import AlertOwnerNotification
 from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
@@ -33,25 +31,12 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
-from tripl.outbound.smtp import EmailConfig
-from tripl.services.settings import app_settings_service
 from tripl.tests._alert_digests import slack_post
 from tripl.tests._members import persisted_member_user
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alert_owner_notify, alerts
+from tripl.worker.tasks import alerts
 
 BUCKET = datetime(2026, 9, 27, 9, tzinfo=UTC)
-
-
-def _email_config(host: str = "relay.example.com") -> EmailConfig:
-    return EmailConfig(
-        smtp_host=host,
-        smtp_port=587,
-        smtp_username="",
-        smtp_password="",
-        smtp_security=SMTP_SECURITY_STARTTLS,
-        smtp_from_address="alerts@example.com",
-    )
 
 
 @dataclass(frozen=True)
@@ -80,8 +65,6 @@ def _user(session: Session, email: str, name: str | None) -> uuid.UUID:
 def _build_world(
     session: Session, *, notify_owners: bool = True, email_domain: str = "example.com"
 ) -> World:
-    # ``email_domain`` lets a test build a second world in the same database:
-    # ``users.email`` is unique, so the default addresses can exist only once.
     project = Project(id=uuid.uuid4(), name="Shop", slug=f"shop-{uuid.uuid4().hex[:8]}")
     data_source = DataSource(
         id=uuid.uuid4(),
@@ -119,12 +102,11 @@ def _build_world(
     stranger = _user(session, f"stranger@{email_domain}", "Stranger")
     nomail = _user(session, f"no-address-{uuid.uuid4().hex[:8]}", "Nomail")
     for member in (anna, oleg, nomail):
-        # A row counts only for a member of the project's organization.
         session.add(
             OrganizationMember(organization_id=DEFAULT_ORG_ID, user_id=member, role="member")
         )
         session.add(ProjectMember(project_id=project.id, user_id=member, role="editor"))
-    # ``stranger`` owns the type but is not (or no longer) a member.
+    # ``stranger`` owns the type but is not a member.
     for owner in (anna, stranger, nomail):
         session.add(EventTypeOwner(event_type_id=owned_type.id, user_id=owner))
     metric = MetricDefinition(
@@ -227,15 +209,13 @@ def _delivery(
 @dataclass
 class Harness:
     slack: list[str]
-    emails: list[dict[str, object]]
-    enqueued: list[str]
 
 
 @pytest.fixture
 def harness(
     monkeypatch: pytest.MonkeyPatch, sync_session_factory: sessionmaker[Session]
 ) -> Harness:
-    recorded = Harness(slack=[], emails=[], enqueued=[])
+    recorded = Harness(slack=[])
     monkeypatch.setattr(
         alerts, "_resolve_slack_webhook", lambda destination: "https://hooks.slack.com/x"
     )
@@ -243,11 +223,6 @@ def harness(
         "tripl.outbound.http.post_json",
         lambda _url, body: recorded.slack.append(slack_post(body)[0]),
     )
-    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: recorded.emails.append(kwargs))
-    monkeypatch.setattr(
-        app_settings_service, "get_email_config_sync", lambda *_a, **_k: _email_config()
-    )
-    monkeypatch.setattr(alert_owner_notify, "enqueue_owner_notifications", recorded.enqueued.append)
     return recorded
 
 
@@ -365,6 +340,7 @@ async def _api_world(client: AsyncClient, slug: str) -> ApiWorld:
                 absolute_delta=30,
                 percent_delta=75,
                 correlation_group_id=group_id,
+                told_user_ids=[str(owner.id)],
             )
         )
         session.add(
@@ -381,16 +357,6 @@ async def _api_world(client: AsyncClient, slug: str) -> ApiWorld:
                 direction="drop",
             )
         )
-        session.add(
-            AlertOwnerNotification(
-                project_id=project_id,
-                delivery_id=delivery.id,
-                user_id=owner.id,
-                email=owner.email,
-                status="sent",
-                sent_at=BUCKET,
-            )
-        )
         await session.commit()
     return ApiWorld(
         slug=slug,
@@ -400,24 +366,3 @@ async def _api_world(client: AsyncClient, slug: str) -> ApiWorld:
         metric_id=metric.id,
         owner_id=owner.id,
     )
-
-
-@pytest.fixture
-def mail_org_ids() -> list[uuid.UUID | None]:
-    """The ``org_id`` each email-config lookup asked for, in call order."""
-    return []
-
-
-@pytest.fixture
-def api_mail(
-    monkeypatch: pytest.MonkeyPatch, mail_org_ids: list[uuid.UUID | None]
-) -> list[dict[str, object]]:
-    sent: list[dict[str, object]] = []
-
-    async def config(_session: object, *, org_id: uuid.UUID | None) -> EmailConfig:
-        mail_org_ids.append(org_id)
-        return _email_config()
-
-    monkeypatch.setattr(app_settings_service, "get_email_config", config)
-    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
-    return sent

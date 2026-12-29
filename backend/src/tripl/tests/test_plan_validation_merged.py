@@ -450,44 +450,6 @@ async def test_an_old_base_falls_back_and_still_says_behind(client: AsyncClient)
 
 
 @pytest.mark.asyncio
-async def test_a_change_main_made_to_an_unplaceable_row_falls_back(client: AsyncClient) -> None:
-    """Namesakes on a branch opened before origin ids: main's change has no one home."""
-    s = await seed_validation_plan(client, "pvm-blocked")
-    branch_id = await _branch(client, s.slug)
-    project_id, main_id = await _ids(s.slug)
-    async with TestSessionLocal() as session, session.begin():
-        branch = await session.get(PlanBranch, branch_id)
-        assert branch is not None
-        branch.origin_ids_complete = False
-        copy = await session.scalar(
-            select(Event).where(Event.branch_id == branch_id, Event.name == "shop:open:tap")
-        )
-        assert copy is not None
-        copy.origin_id = None
-        session.add(
-            Event(
-                id=uuid.uuid4(),
-                project_id=project_id,
-                branch_id=branch_id,
-                event_type_id=copy.event_type_id,
-                name="shop:open:tap",
-                source_name="shop:open:tap2",
-                status="live",
-            )
-        )
-    await _edit(Event, main_id, {"source_name": "shop:open:tap"}, description="main edit")
-
-    body = await _validate(client, s, [_se("shop", "open", "tap")], branch_id)
-    report = body["plan"]["merged_with_main"]
-    assert (report["used"], report["unavailable"], report["behind_main"]) == (
-        False,
-        "update_blocked",
-        True,
-    )
-    assert "more than once" in report["message"]
-
-
-@pytest.mark.asyncio
 async def test_an_identity_clash_still_merges_and_is_reported(client: AsyncClient) -> None:
     s = await seed_validation_plan(client, "pvm-clash")
     branch_id = await _branch(client, s.slug)

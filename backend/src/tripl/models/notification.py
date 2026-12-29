@@ -32,6 +32,8 @@ class NotificationKind(enum.StrEnum):
     property_drift = "property_drift"
     # User added to a project via ``project_member_service.add_member`` (``entity_type="project"``).
     project_member_added = "project_member_added"
+    # An alert rule's delivery, told to an owner of what it matched.
+    owner_alert = "owner_alert"
 
 
 NOTIFICATION_KIND_CHECK = "kind IN ({})".format(

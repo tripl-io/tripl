@@ -55,7 +55,6 @@ class _Merged:
         branch: Mapping[str, Any],
         main: Mapping[str, Any],
         *,
-        origins_complete: bool,
         placed: Mapping[str, str] | None,
     ) -> None:
         state = copy.deepcopy(dict(branch))
@@ -81,7 +80,6 @@ class _Merged:
             for type_id, item in self.types.items()
             for fd in item.get("field_definitions") or []
         }
-        self.origins_complete = origins_complete
         self.placed = placed
 
         # The branch's own references, by id where the name names one row.
@@ -344,31 +342,14 @@ class _Merged:
         return self._origin_index
 
     def branch_event_for(self, main_event_id: str | None) -> str | None:
-        """``_Applier.branch_events_for``, one id: the branch copy of main's event, by origin.
-
-        By name only on a branch opened before origin ids, among rows no origin
-        claims; where several share it the applier refuses the whole update,
-        and here nothing is placed.
-        """
+        """``_Applier.branch_events_for``, one id: the branch copy of main's event, by origin."""
         if main_event_id is None:
             return None
         if self.placed is not None:
             landed = self.placed.get(main_event_id, main_event_id)
             return landed if landed in self.events else None
         copies = self._origins().get(main_event_id, [])
-        if len(copies) == 1:
-            return copies[0]
-        if copies or self.origins_complete:
-            return None
-        main_event = self.main_events.get(main_event_id)
-        if main_event is None:
-            return None
-        namesakes = [
-            event_id
-            for event_id, item in self.events.items()
-            if not item.get("origin_id") and _key(item) == _key(main_event)
-        ]
-        return namesakes[0] if len(namesakes) == 1 else None
+        return copies[0] if len(copies) == 1 else None
 
     def write_successor(self, row: dict[str, Any], item: Mapping[str, Any]) -> None:
         main_event = self.main_events.get(str(item.get("id")), item)
@@ -490,7 +471,6 @@ def apply_ops(  # noqa: C901
     main: Mapping[str, Any],
     ops: Sequence[Op],
     *,
-    origins_complete: bool = True,
     placed: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of ``branch`` with ``ops`` applied, matching ``apply_update_plan``.
@@ -501,7 +481,7 @@ def apply_ops(  # noqa: C901
     the branch's as ``main``. A merge sets no ``origin_id`` and copies photos whole,
     while the real merge combines them.
     """
-    state = _Merged(branch, main, origins_complete=origins_complete, placed=placed)
+    state = _Merged(branch, main, placed=placed)
 
     # 1. Deletions, children first. Main's event and field deletions each go
     # in one pass: one event sweeps every override and successor, one field

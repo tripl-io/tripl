@@ -50,7 +50,7 @@ export function NotificationPrefsCard() {
   return (
     <SCard
       title="Notifications"
-      description="Comments, mentions, review requests and signals on what you watch. The bell always shows them; choose how email carries them too."
+      description="Comments, mentions, review requests, signals on what you watch and alerts on what you own. The bell always shows them; choose how email carries them too."
     >
       {prefsQuery.isError ? (
         <p role="alert" className="px-4 py-[15px] text-body-sm text-destructive">
@@ -79,7 +79,7 @@ export function NotificationPrefsCard() {
             />
           </Field>
           <ToggleRow
-            label="Email me when I am mentioned"
+            label="Email me when I am mentioned or asked to look at something"
             hint="Sent right away, whatever the frequency above."
             value={prefs.mentions_email}
             onChange={value => saveMut.mutate({ mentions_email: value })}

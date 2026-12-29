@@ -45,11 +45,11 @@ async def _settled_preview(
 ) -> MergedEventPreview:
     """The preview with every conflict of ``sides`` settled as ``choice``."""
     base, main, branch = sides
-    rows = plan_three_way(base, main, branch, origins_complete=True).rows
+    rows = plan_three_way(base, main, branch).rows
     choices = {(row["entity_type"], row["name"], row["field"]): choice for row in rows}
     assert choices
-    plan = plan_three_way(base, main, branch, origins_complete=True, resolutions=choices)
-    row = SimpleNamespace(status="draft", kind="working", origin_ids_complete=True)
+    plan = plan_three_way(base, main, branch, resolutions=choices)
+    row = SimpleNamespace(status="draft", kind="working")
     for name, answer in {
         "_resolve_project": SimpleNamespace(id=uuid.uuid4()),
         "_get_branch": row,

@@ -7,7 +7,7 @@ in the last 7 days.
 A bucket counts when it overlaps the window (``services.events.lifecycle_rules``).
 Otherwise a daily scan's midnight bucket drops out during the day and the finding
 flaps. This module is the sole writer to ``lifecycle_findings``, which keeps catalog
-chips, API routes, Lifecycle alerts, sunset alerts and weekly digests in sync.
+chips, API routes, Lifecycle alerts and weekly digests in sync.
 """
 
 from __future__ import annotations

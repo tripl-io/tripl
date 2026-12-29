@@ -21,7 +21,7 @@ from tripl.tests._branch_conflicts import _event, _field, _sides, detect_field_c
 
 
 def _rows(base: dict[str, Any], main: dict[str, Any], branch: dict[str, Any]) -> list[dict]:
-    return detect_field_conflicts(base, main, branch, origins_complete=True)
+    return detect_field_conflicts(base, main, branch)
 
 
 def test_every_entity_type_reports_a_same_field_conflict() -> None:
@@ -63,7 +63,7 @@ def test_one_sided_and_convergent_edits_are_not_conflicts() -> None:
     branch["variables"][0]["description"] = "same"
     branch["meta_fields"][0]["display_name"] = "branch only"
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert plan.rows == []
     writes = [op for op in plan.ops if op.kind == "write"]
@@ -75,7 +75,7 @@ def test_different_fields_of_one_entity_merge_without_conflict() -> None:
     main["events"][0]["title"] = "Main title"
     branch["events"][0]["description"] = "branch text"
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert plan.rows == []
     assert [op.fields for op in plan.ops if op.kind == "write"] == [("title",)]
@@ -113,7 +113,7 @@ def test_rename_on_main_plus_edit_on_branch_is_no_conflict() -> None:
     main["variables"][0]["name"] = "currency_code"
     branch["variables"][0]["description"] = "branch"
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert plan.rows == []
     renames = {op.entity_type: op.main["name"] for op in plan.ops if "name" in op.fields}
@@ -138,17 +138,17 @@ def test_main_deleted_what_the_branch_edited_is_a_presence_conflict() -> None:
     main["events"] = []
     branch["events"][0]["description"] = "kept on the branch"
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
     assert [(row["field"], row["base"], row["ours"], row["theirs"]) for row in plan.rows] == [
         (PRESENCE_FIELD, "present", "absent", "present")
     ]
     assert plan.unresolved
 
     key = ("event", "track.purchase", PRESENCE_FIELD)
-    take_main = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "ours"})
+    take_main = plan_three_way(base, main, branch, resolutions={key: "ours"})
     assert [(op.kind, op.entity_type) for op in take_main.ops] == [("delete", "event")]
 
-    keep = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "theirs"})
+    keep = plan_three_way(base, main, branch, resolutions={key: "theirs"})
     assert [(op.kind, op.main) for op in keep.ops] == [("origin", None)]
 
 
@@ -158,9 +158,9 @@ def test_branch_deleted_what_main_edited_recreates_on_take_main() -> None:
     branch["variables"] = []
     key = ("variable", "currency", PRESENCE_FIELD)
 
-    take_main = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "ours"})
+    take_main = plan_three_way(base, main, branch, resolutions={key: "ours"})
     assert [(op.kind, op.entity_type) for op in take_main.ops] == [("create", "variable")]
-    keep = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "theirs"})
+    keep = plan_three_way(base, main, branch, resolutions={key: "theirs"})
     assert keep.ops == []
 
 
@@ -168,7 +168,7 @@ def test_unedited_main_deletion_applies_without_asking() -> None:
     base, main, branch = _sides()
     main["meta_fields"] = []
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert plan.rows == []
     assert [(op.kind, op.entity_type) for op in plan.ops] == [("delete", "meta_field")]
@@ -180,7 +180,7 @@ def test_parent_deleted_on_main_while_branch_adds_a_child() -> None:
     main["relations"] = []
     branch["events"].append(_event("b-new", "opened", et="screen"))
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     # One question about the parent, none about what hangs off it.
     assert [(row["entity_type"], row["name"], row["field"]) for row in plan.rows] == [
@@ -188,11 +188,11 @@ def test_parent_deleted_on_main_while_branch_adds_a_child() -> None:
     ]
     assert plan.rows[0]["dependents"] == 1
     key = ("event_type", "screen", PRESENCE_FIELD)
-    take_main = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "ours"})
+    take_main = plan_three_way(base, main, branch, resolutions={key: "ours"})
     assert [(op.kind, op.entity_type, op.cascade) for op in take_main.ops] == [
         ("delete", "event_type", True)
     ]
-    keep = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "theirs"})
+    keep = plan_three_way(base, main, branch, resolutions={key: "theirs"})
     # The kept relation stops pointing at main's deleted row.
     assert [(op.kind, op.entity_type, op.main) for op in keep.ops] == [("origin", "relation", None)]
 
@@ -203,7 +203,7 @@ def test_main_additions_are_created_and_both_sides_adding_one_event_pairs_it() -
     branch["events"].append(_event("b-ev-2", "signup", description="branch"))
     main["events"].append(_event("ev-3", "logout"))
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert [(row["name"], row["field"], row["base"]) for row in plan.rows] == [
         ("track.signup", "description", None)
@@ -227,7 +227,7 @@ def test_every_listed_overlap_waits_for_a_choice_and_is_settled_by_one() -> None
     branch["variables"][0]["description"] = "branch"
 
     listed = {(row["entity_type"], row["name"], row["field"]) for row in _rows(base, main, branch)}
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
     assert {(r["entity_type"], r["name"], r["field"]) for r in plan.unresolved} == listed
     assert len(listed) == 3
     assert merge_refusals(plan) == []
@@ -237,7 +237,6 @@ def test_every_listed_overlap_waits_for_a_choice_and_is_settled_by_one() -> None
             base,
             main,
             branch,
-            origins_complete=True,
             resolutions=dict.fromkeys(listed, choice),
         )
         assert settled.unresolved == []
@@ -278,7 +277,7 @@ def test_keeping_a_field_main_deleted_keeps_its_event_values() -> None:
     branch["event_types"][0]["field_definitions"][0]["description"] = "branch"
     key = ("field_definition", "track.name", PRESENCE_FIELD)
 
-    plan = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "theirs"})
+    plan = plan_three_way(base, main, branch, resolutions={key: "theirs"})
 
     assert [(row["name"], row["field"]) for row in plan.rows] == [("track.name", PRESENCE_FIELD)]
     # Nothing rewrites the event: its value for the kept field stays.
@@ -295,7 +294,7 @@ def test_keeping_a_meta_field_main_deleted_keeps_its_event_values() -> None:
     branch["meta_fields"][0]["display_name"] = "Squad"
     key = ("meta_field", "team", PRESENCE_FIELD)
 
-    plan = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "theirs"})
+    plan = plan_three_way(base, main, branch, resolutions={key: "theirs"})
 
     assert not plan.unresolved
     assert _values_write(plan, "meta_values") is None
@@ -320,7 +319,7 @@ def test_main_deleting_a_field_is_no_conflict_on_an_event_the_branch_edited() ->
         {"field_name": "name", "value": "edited", "is_authored": True},
     ]
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert plan.rows == []
     assert _values_write(plan, "field_values") is None
@@ -338,42 +337,12 @@ def test_taking_main_for_a_field_the_branch_deleted_restores_its_values() -> Non
     branch["events"][0]["field_values"] = []
     key = ("field_definition", "track.name", PRESENCE_FIELD)
 
-    plan = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "ours"})
+    plan = plan_three_way(base, main, branch, resolutions={key: "ours"})
 
     assert ("create", "field_definition") in {(op.kind, op.entity_type) for op in plan.ops}
     assert _values_write(plan, "field_values") == [
         {"field_name": "name", "value": "x", "is_authored": True}
     ]
-
-
-def test_main_change_to_an_ambiguous_namesake_blocks_the_update() -> None:
-    base, main, branch = _sides()
-    base["events"].append(_event("ev-2", "purchase"))
-    main["events"].append(_event("ev-2", "purchase"))
-    branch["events"].append(_event("b-ev-2", "purchase"))
-    for item in branch["events"]:
-        item.pop("origin_id", None)
-    main["events"][1]["description"] = "main"
-
-    plan = plan_three_way(base, main, branch, origins_complete=False)
-
-    assert [(b["kind"], b["entity_type"], b["name"]) for b in plan.blockers] == [
-        ("ambiguous", "event", "track.purchase")
-    ]
-
-
-def test_untouched_ambiguous_namesakes_do_not_block() -> None:
-    base, main, branch = _sides()
-    base["events"].append(_event("ev-2", "purchase"))
-    main["events"].append(_event("ev-2", "purchase"))
-    branch["events"].append(_event("b-ev-2", "purchase"))
-    for item in branch["events"]:
-        item.pop("origin_id", None)
-    main["variables"][0]["description"] = "main"
-
-    plan = plan_three_way(base, main, branch, origins_complete=False)
-
-    assert plan.blockers == []
 
 
 @pytest.mark.parametrize(
@@ -393,7 +362,7 @@ def test_name_and_source_name_clashes_block_the_update(case: str) -> None:
         branch["variables"][0]["name"] = "x"
         main["variables"].append({**extra, "id": "var-8", "name": "x", "source_name": "S8"})
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert {(b["kind"], b["entity_type"]) for b in plan.blockers} == {
         ("identity_clash", "variable")
@@ -419,7 +388,7 @@ def test_event_name_clashes_block_the_update(case: str) -> None:
         main["events"][0]["name"] = "checkout"
         branch["events"][1]["name"] = "checkout"
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert [(b["kind"], b["entity_type"], b["name"], b["field"]) for b in plan.blockers] == [
         ("identity_clash", "event", "track.checkout", "name")
@@ -431,12 +400,12 @@ def test_event_name_clash_ignores_other_types_and_mains_own_namesakes() -> None:
     base, main, branch = _sides()
     main["events"][0]["name"] = "checkout"
     branch["events"].append(_event("b-ev-9", "checkout", et="screen"))
-    assert plan_three_way(base, main, branch, origins_complete=True).blockers == []
+    assert plan_three_way(base, main, branch).blockers == []
 
     # Main deliberately adding a second namesake while the branch left it alone does not block.
     base, main, branch = _sides()
     main["events"].append(_event("ev-9", "purchase"))
-    assert plan_three_way(base, main, branch, origins_complete=True).blockers == []
+    assert plan_three_way(base, main, branch).blockers == []
 
 
 @pytest.mark.parametrize("case", ["event_deletion", "event_name", "variable_deletion"])
@@ -462,14 +431,12 @@ def test_a_clash_waits_for_the_open_choice_that_may_free_the_name(case: str) -> 
     main[key][-1]["name"] = held
     name = f"track.{held}" if kind == "event" else held
 
-    open_plan = plan_three_way(base, main, branch, origins_complete=True)
+    open_plan = plan_three_way(base, main, branch)
     assert open_plan.unresolved == [{"entity_type": kind, "name": name, "field": field}]
     assert open_plan.blockers == []
 
     def chosen(choice: str) -> list[tuple[str, str]]:
-        plan = plan_three_way(
-            base, main, branch, origins_complete=True, resolutions={(kind, name, field): choice}
-        )
+        plan = plan_three_way(base, main, branch, resolutions={(kind, name, field): choice})
         assert plan.unresolved == []
         return [(b["kind"], b["name"]) for b in plan.blockers]
 
@@ -485,7 +452,7 @@ def test_a_main_swap_of_source_names_is_no_clash() -> None:
     branch["variables"].append({**copy.deepcopy(second), "id": "b-var-2"})
     main["variables"][0]["name"], main["variables"][1]["name"] = "amount", "currency"
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert plan.blockers == []
 
@@ -506,7 +473,7 @@ def test_comment_order_on_main_is_no_branch_change_of_a_deleted_type() -> None:
     main["events"] = []
     main["relations"] = []
 
-    plan = plan_three_way(base, main, branch, origins_complete=True)
+    plan = plan_three_way(base, main, branch)
 
     assert plan.rows == []
     assert ("delete", "event_type") in {(op.kind, op.entity_type) for op in plan.ops}
@@ -520,7 +487,7 @@ def test_a_long_event_name_stays_within_the_resolution_column() -> None:
     main["events"][0]["description"] = "main"
     branch["events"][0]["description"] = "branch"
 
-    [row] = plan_three_way(base, main, branch, origins_complete=True).rows
+    [row] = plan_three_way(base, main, branch).rows
     assert len(row["name"]) <= 255
     assert row["label"] == long_name
     resolution = ResolutionCreate(
@@ -531,7 +498,7 @@ def test_a_long_event_name_stays_within_the_resolution_column() -> None:
         main_value_hash="0" * 64,
     )
     key = (resolution.entity_type, resolution.entity_name, resolution.field_name)
-    plan = plan_three_way(base, main, branch, origins_complete=True, resolutions={key: "ours"})
+    plan = plan_three_way(base, main, branch, resolutions={key: "ours"})
     assert not plan.unresolved
 
 

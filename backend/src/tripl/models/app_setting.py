@@ -8,12 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
-# Well-known setting keys. Service-wide settings share the ``service`` document so
-# the API can return and edit every section together. ``ai`` is a legacy operator
-# document that is still read. An update removes the changed AI fields from it, or
-# a reset field would return to its legacy value.
+# Well-known setting keys. Runtime settings share the ``service`` document so
+# the API returns and edits every section together.
 SERVICE_SETTINGS_KEY = "service"
-AI_SETTINGS_KEY = "ai"
 #: Organization issue-tracker defaults (organization scope only).
 TRACKER_DEFAULTS_KEY = "tracker_defaults"
 

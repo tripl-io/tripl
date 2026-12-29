@@ -130,15 +130,13 @@ def _project(
     *,
     id_: str | None = None,
     key: tuple[str, str] | None = None,
-    origins_complete: bool = True,
 ):
-    blocking = _refused(base, main, branch, origins_complete=origins_complete)
+    blocking = _refused(base, main, branch)
     return project_merged_event(
         base,
         main,
         branch,
         target=EventTarget(id=id_, key=key),
-        origins_complete=origins_complete,
         blocking=blocking,
     ).preview
 
@@ -566,17 +564,12 @@ def test_a_clean_event_while_another_blocks_is_not_blocked() -> None:
     assert _refused(base, main, branch)
 
 
-def test_a_namesake_the_merge_cannot_place_is_ambiguous() -> None:
-    """A branch opened before origin ids, two rows under one key."""
-    base_payload = _base([_ev("e1", "dup"), _ev("e2", "dup")])
-    base = copy.deepcopy(base_payload)
-    main = copy.deepcopy(base_payload)
-    branch = copy.deepcopy(base_payload)
-    for event in branch["events"]:
-        event["id"] = f"b-{event['id']}"
+def test_looking_up_namesakes_by_key_alone_is_ambiguous() -> None:
+    """Two rows share a type and name, so key-only lookup cannot tell them apart."""
+    base, main, branch = _sides(_base([_ev("e1", "dup"), _ev("e2", "dup")]))
 
     with pytest.raises(AmbiguousEvent):
-        _project(base, main, branch, key=("track", "dup"), origins_complete=False)
+        _project(base, main, branch, key=("track", "dup"))
 
 
 def test_a_key_lookup_equals_the_id_lookup() -> None:

@@ -371,6 +371,8 @@ Open findings are shown where they matter:
   retired event and names the quiet successor, rather than flagging the
   successor;
 - `GET /api/v1/projects/{slug}/lifecycle-findings` lists them for the project;
+- in-app lifecycle notifications report newly opened or reopened findings;
+- the weekly plan digest counts open `sunset_overdue` findings;
 - a rule with **Lifecycle** switched on alerts on them — see
   [Lifecycle alerts](./alerting.md#lifecycle).
 
@@ -689,13 +691,14 @@ visible, and @mentions still reach you. See
 event type, metric and plan branch pages.
 
 **Watch** subscribes you to that entity by hand; **Unwatch** removes your
-subscription. When you have muted an event's thread, its header button reads
-**Muted** and offers **Unmute** and **Unwatch**. Watching an event type brings
-the signals, lifecycle findings and open questions on its events, not their
-ordinary comments; watch the event itself for those. You are also subscribed
-automatically as an event's author, an event type's owner, a commenter on an
-event, and a branch's author or reviewer. The rules for what then notifies you
-are in [Notifications & watching](./notifications.md).
+subscription. While you watch, the button reads **Watching**, or **Muted**, and
+opens a menu with **Mute** (or **Unmute**) and **Unwatch**. Watching an event
+type brings the signals, lifecycle findings and open questions on its events,
+not their ordinary comments; watch the event itself for those. You are also
+subscribed automatically as an event's author, the owner of an event type or a
+catalog metric, a commenter on an event, and a branch's author or reviewer. The
+rules for what then notifies you are in
+[Notifications & watching](./notifications.md).
 
 ### Event photos & specs
 
@@ -1117,9 +1120,9 @@ two such events on a branch deletes exactly that one from `main` when the
 branch merges, an edit lands on the row it was made to, and a branch that
 deletes both copies and authors one event in their place leaves `main` with
 just that event. Rows created on the branch are matched to `main` by name, as
-before. A branch opened before this was tracked may still hold namesakes it
-cannot tell apart; its diff row for such a name carries a warning to rename one
-of the events, or remove one of the relations, before changing either. A property renamed on the branch onto the name of a property the branch deleted merges as
+before. Branches opened before this was tracked were linked to their `main` rows
+[during an upgrade](../run/release.md#rollback--upgrade-path), by likeness where
+several rows shared a name. A property renamed on the branch onto the name of a property the branch deleted merges as
 that rename: the deleted property goes, and the renamed one keeps its id, its scan identity
 and its observed values. When the deleted property has no scan identity, or `main` changed
 it after the branch was cut, the merge cannot tell the rename from an edit of that property
@@ -1821,7 +1824,7 @@ reads **Alerts › Rules › &lt;rule&gt;** and the browser tab
 
 The rule editor is four numbered steps — **What to watch**, **When**, **Where**,
 and a collapsed **Customize message** — with an **Add to each alert** section after them
-(AI explanation and owner emails). A rule is switched on and off from the switch on its
+(AI explanation and owner notifications). A rule is switched on and off from the switch on its
 row, not inside the editor; **Replay saved rule** (and **Replay with these edits** once
 the form changes) sits in the editor's footer.
 A new rule alerts when the change is at least **30%**. The cooldown is entered
@@ -1832,12 +1835,12 @@ list reads, for example, **Drops ≥ 70% · Digest: Daily at 10:00**. A rule wit
 drift-style scopes reads **Every finding** there, since direction and thresholds do
 not apply to it. The guided
 setup that creates a first rule includes a step for choosing the scan.
-The editor's **Email the owners of affected events and metrics** switch
-(`notify_owners`, off by default) makes each delivery also email the owners of the
-event types (and catalog metrics) it matched — project members with an email
-only, one plain-text email per owner per rule delivery, using the default item
-lines rather than the rule's custom template — on top of the rule's destination.
-See [Notifying owners](./alerting.md#owner-notifications).
+The editor's **Notify the owners of affected events and metrics** switch
+(`notify_owners`, off by default) makes each sent delivery also write one
+notification per owner in the notification centre with only the unmuted,
+not-already-told items they own (up to ten plain-text sentences) — on top of the
+rule's destination. Email follows each owner's own **Profile › Notifications**
+settings. See [Notifying owners](./alerting.md#owner-notifications).
 
 The rule editor and the monitor detail also mark an enabled drift scope whose
 source data does not exist anywhere in the project — value drift with no
@@ -2462,23 +2465,19 @@ applies to the whole selection or to none of it.
 `correlation_group_ids` plus the single route's action fields and returns the
 rebuilt cards, a **batch id** and `overrides_written` (always `null`); each
 affected incident gets its own audit-log row under that shared batch id. See
-[Acting on several incidents at once](./alerting.md#bulk-actions). **Owner
-routing:** a rule with `notify_owners` on also emails, after its own delivery
-is sent, the owners of the matched items — event-type owners on `main` for event
-and event-type scopes and for other signals about an event or event type (drift,
-release regression, lifecycle), the metric's owner for a catalog metric, nobody
-for project total or source freshness. Owners who cannot see the project or
-have no email are neither notified nor listed; when email is unavailable (no
-SMTP or Default From, or a demo project) owners are recorded as skipped, never
-failing the delivery. One email goes out per rule delivery, so a digest batching
-two rules can mean two emails. Each delivery's detail lists its **owner
-notifications** (sent / failed / skipped / pending — pending being a short
-in-progress claim, reclaimed after 15 minutes); a retried delivery re-attempts
-skipped and failed owners. Incident cards and the drilldown **Signal** card show
-**Event type owners: @…** (a catalog metric's: **Owner: @…**) and, for editors, an **Email owners now** button for a one-off email
-(on a routed signal the button is on its incident card), which also reaches the
-owners of a signal no rule routed; it notifies at most 20 owners and skips an
-owner notified by hand in the last 10 minutes. See
+[Acting on several incidents at once](./alerting.md#bulk-actions). **Owner routing:** a rule with `notify_owners` on writes, after its own
+delivery is sent, one `owner_alert` notification per owner in the notification
+centre listing only the unmuted items they own that they do not already know
+about — event-type owners on `main` for event and event-type scopes and for
+other signals about an event or event type (drift, release regression,
+lifecycle), the metric's owner for a catalog metric, nobody for project total or
+source freshness. Email follows each owner's **Profile › Notifications**
+settings. Each delivery's detail lists **Owners told** (names only). Incident
+cards and the drilldown **Signal** card show **Event type owners: @…** (a
+catalog metric's: **Owner: @…**) and, for editors, a **Notify owners now**
+button (on a routed signal the button is on its incident card), which writes a
+`mention` notification to each current unmuted owner (skipping the caller and
+anyone asked about the same incident or signal in the last 10 minutes). See
 [Notifying owners](./alerting.md#owner-notifications). **Incident
 summary:** with AI on and outside demo projects, each incident card has a
 collapsed **Summary** (open by default on the monitoring page of a signal

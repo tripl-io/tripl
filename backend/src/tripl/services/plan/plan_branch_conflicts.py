@@ -69,8 +69,7 @@ def merge_refusals(plan: ThreeWay) -> list[dict[str, Any]]:
     found = plan.merge_only_overlaps + [
         blocker
         for blocker in plan.blockers
-        if blocker["kind"] == "ambiguous"
-        or (blocker["entity_type"], blocker.get("field")) == ("variable", "name")
+        if (blocker["entity_type"], blocker.get("field")) == ("variable", "name")
     ]
     keys = dict.fromkeys((item["entity_type"], item["name"]) for item in found)
     return [{"entity_type": entity_type, "name": name} for entity_type, name in keys]
@@ -166,7 +165,7 @@ def settle(
         plan, choices = replan(current), current
 
 
-def replan_of(sides: Sides, *, origins_complete: bool) -> Replan:
+def replan_of(sides: Sides) -> Replan:
     base = sides.base
     assert base is not None
 
@@ -175,7 +174,6 @@ def replan_of(sides: Sides, *, origins_complete: bool) -> Replan:
             base,
             sides.main,
             sides.branch,
-            origins_complete=origins_complete,
             resolutions=choices,
         )
 
@@ -190,7 +188,7 @@ async def plan_with_choices(
     What the merge, its preview, the conflicts list and the update preview all
     read, so they agree on what is still open.
     """
-    replan = replan_of(sides, origins_complete=branch.origin_ids_complete)
+    replan = replan_of(sides)
     return settle(replan({}), replan, await load_made_choices(session, branch.id))
 
 
@@ -260,7 +258,7 @@ def conflicts_response(
 
 def is_behind(base: dict[str, Any], main: dict[str, Any]) -> bool:
     """Main changed since the base: the list's ``behind_base`` test, verbatim."""
-    return bool(compute_plan_diff_entries(base, main, origins_complete=True))
+    return bool(compute_plan_diff_entries(base, main))
 
 
 async def get_branch_conflicts(
@@ -350,7 +348,7 @@ async def _require_current(
     sides = await read_sides(session, project_id, branch, main_branch_id)
     if not sides.base:
         raise HTTPException(status_code=409, detail=STALE_MAIN_VALUE_DETAIL)
-    replan = replan_of(sides, origins_complete=branch.origin_ids_complete)
+    replan = replan_of(sides)
     require_current_choices(
         {key: MadeChoice(data.choice, data.main_value_hash) for key, data in items.items()},
         replan({}),

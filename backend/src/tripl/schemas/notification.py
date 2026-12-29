@@ -25,6 +25,7 @@ NotificationKindLiteral = Literal[
     "lifecycle",
     "property_drift",
     "project_member_added",
+    "owner_alert",
 ]
 EmailModeLiteral = Literal["off", "instant", "daily", "weekly"]
 
