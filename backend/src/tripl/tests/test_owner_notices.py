@@ -569,7 +569,9 @@ def test_centre_signal_throttle_applies_at_1h_and_lifts_at_7h(
 
 
 def _add_drift(session: Session, env: _Env, variable: str, now: datetime) -> uuid.UUID:
-    var = Variable(id=uuid.uuid4(), project_id=env.project_id, name=variable, data_type="string")
+    var = Variable(
+        id=uuid.uuid4(), project_id=env.project_id, name=variable, variable_type="string"
+    )
     session.add(var)
     session.flush()
     drift = PropertyDrift(
@@ -580,7 +582,6 @@ def _add_drift(session: Session, env: _Env, variable: str, now: datetime) -> uui
         kind=PropertyDriftKind.new_property.value,
         detail={},
         detected_at=now,
-        last_seen_at=now,
     )
     session.add(drift)
     session.flush()
